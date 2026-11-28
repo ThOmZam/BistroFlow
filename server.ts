@@ -6,6 +6,14 @@ import fs from 'fs';
 import crypto from 'crypto';
 import { initializeApp, getApps } from 'firebase/app';
 import { getFirestore, collection, getDocs, addDoc, query, where } from 'firebase/firestore';
+import {
+  fetchRestaurantSettings,
+  getRequestOrigin,
+  buildSeoPayload,
+  injectMetaTagsIntoHtml,
+  parseDataImageUri,
+  renderFallbackSvgLogo,
+} from './api/_seo-helper.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -637,18 +645,102 @@ async function startServer() {
     }
   });
 
-  // Vite integration
+  // GET /api/og-logo - Serve uploaded restaurant logo from Firestore as real HTTP image for WhatsApp/Twitter/OG
+  app.get('/api/og-logo', async (req, res) => {
+    try {
+      const bypassCache = req.query?.refresh === '1';
+      const settings = await fetchRestaurantSettings({ bypassCache });
+      const rawLogo = typeof settings.logoUrl === 'string' ? settings.logoUrl.trim() : '';
+
+      if (rawLogo.startsWith('data:image/')) {
+        const parsed = parseDataImageUri(rawLogo);
+        if (parsed && parsed.buffer.length > 0) {
+          res.setHeader('Content-Type', parsed.mimeType);
+          res.setHeader('Content-Length', String(parsed.buffer.length));
+          res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+          return res.status(200).send(parsed.buffer);
+        }
+      }
+
+      if (rawLogo.startsWith('https://') || rawLogo.startsWith('http://')) {
+        try {
+          const imgRes = await fetch(rawLogo, { signal: AbortSignal.timeout(3000) });
+          if (imgRes.ok) {
+            const contentType = imgRes.headers.get('content-type') || 'image/jpeg';
+            const buf = Buffer.from(await imgRes.arrayBuffer());
+            res.setHeader('Content-Type', contentType);
+            res.setHeader('Content-Length', String(buf.length));
+            res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+            return res.status(200).send(buf);
+          }
+        } catch {
+          return res.redirect(302, rawLogo);
+        }
+      }
+
+      const svg = renderFallbackSvgLogo(settings.restaurantName, settings.brandColor);
+      res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=120');
+      return res.status(200).send(svg);
+    } catch {
+      const svg = renderFallbackSvgLogo('POS', '#2563eb');
+      res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+      return res.status(200).send(svg);
+    }
+  });
+
+  // Vite integration with dynamic server-side SEO & social share card injection
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
+
+    app.get('*', async (req, res, next) => {
+      const urlPath = req.path || '/';
+      const isPageRoute =
+        req.method === 'GET' &&
+        !urlPath.startsWith('/api/') &&
+        !urlPath.startsWith('/src/') &&
+        !urlPath.startsWith('/@') &&
+        !urlPath.startsWith('/node_modules/') &&
+        !urlPath.startsWith('/assets/') &&
+        !path.extname(urlPath);
+
+      if (!isPageRoute) return next();
+
+      try {
+        const indexPath = path.join(process.cwd(), 'index.html');
+        let html = fs.readFileSync(indexPath, 'utf8');
+        html = await vite.transformIndexHtml(req.originalUrl, html);
+        const settings = await fetchRestaurantSettings({ bypassCache: req.query?.refresh === '1' });
+        const origin = getRequestOrigin(req);
+        const seo = buildSeoPayload(settings, origin, urlPath);
+        html = injectMetaTagsIntoHtml(html, seo);
+        res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(html);
+      } catch (err) {
+        next(err);
+      }
+    });
+
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+    app.use(express.static(distPath, { index: false }));
+    app.get('*', async (req, res) => {
+      try {
+        const indexPath = path.join(distPath, 'index.html');
+        const template = fs.readFileSync(indexPath, 'utf8');
+        const settings = await fetchRestaurantSettings({ bypassCache: req.query?.refresh === '1' });
+        const origin = getRequestOrigin(req);
+        const seo = buildSeoPayload(settings, origin, req.path || '/');
+        const enriched = injectMetaTagsIntoHtml(template, seo);
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=300');
+        return res.status(200).send(enriched);
+      } catch {
+        return res.sendFile(path.join(distPath, 'index.html'));
+      }
     });
   }
 

@@ -246,7 +246,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
       const img = new Image();
       img.onload = async () => {
         const canvas = document.createElement('canvas');
-        const maxSize = 256;
+        const maxSize = 512;
         let { width, height } = img;
         if (width > height) {
           if (width > maxSize) {
@@ -264,7 +264,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
         const ctx = canvas.getContext('2d');
         if (ctx) {
           ctx.drawImage(img, 0, 0, width, height);
-          const compressed = canvas.toDataURL('image/jpeg', 0.85);
+          const compressed = canvas.toDataURL('image/jpeg', 0.88);
           setLogoUrlInput(compressed);
           localStorage.setItem('restaurant_logo', compressed);
           try {

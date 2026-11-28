@@ -1,8 +1,16 @@
 {
+  "functions": {
+    "api/render-meta.js": {
+      "includeFiles": "{dist/index.html,firebase-applet-config.json}"
+    },
+    "api/og-logo.js": {
+      "includeFiles": "firebase-applet-config.json"
+    }
+  },
   "rewrites": [
     {
-      "source": "/((?!api/.*).*)",
-      "destination": "/index.html"
+      "source": "/((?!api/|assets/|index\\.html|.*\\.[a-zA-Z0-9]{2,5}$).*)",
+      "destination": "/api/render-meta"
     }
   ]
 }

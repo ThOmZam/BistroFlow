@@ -106,9 +106,19 @@ export default function App() {
     updateSEOMetadata({
       restaurantName: settings?.restaurantName,
       slogan: settings?.slogan,
-      logoUrl: settings?.logoUrl
+      logoUrl: settings?.logoUrl,
+      restaurantAddress: settings?.restaurantAddress,
+      restaurantPhone: settings?.restaurantPhone,
+      brandColor: settings?.brandColor,
     });
-  }, [settings?.restaurantName, settings?.slogan, settings?.logoUrl]);
+  }, [
+    settings?.restaurantName,
+    settings?.slogan,
+    settings?.logoUrl,
+    settings?.restaurantAddress,
+    settings?.restaurantPhone,
+    settings?.brandColor,
+  ]);
 
   const prevRoleRef = useRef<string | null>(null);
 
