@@ -181,20 +181,16 @@ async function startServer() {
       const tipCents = Math.max(0, Math.round((Number(tipUSD) || 0) * 100));
       const totalCents = subtotalCents + serviceChargeCents + tipCents;
 
-      const rate = Math.max(0.0001, Number(exchangeRate) || 40);
+      const rate = Math.max(0.0001, Number(exchangeRate) || Number(activeRate) || 874.73);
       const totalUSD = totalCents / 100;
       
-      // Calculate total in active currency
-      let totalCurrency = totalUSD;
+      // Strict 1:1 pricing in the active currency selected by the restaurant
+      const totalCurrency = totalUSD;
       let currencySymbol = '$';
       if (currency === 'EUR') {
         currencySymbol = '€';
-        const numUsdRate = Number(usdRate) || 874.73;
-        const numEurRate = Number(activeRate) || 979.08;
-        totalCurrency = (totalUSD * numUsdRate) / numEurRate;
       } else if (currency === 'USDT') {
         currencySymbol = 'USDT';
-        totalCurrency = totalUSD; // 1:1 reference
       }
 
       // Authoritative Bolívares total
@@ -283,15 +279,34 @@ async function startServer() {
   });
 
   // --- SERVER-SIDE AUTHENTICATION & ANTI-BRUTE-FORCE SHIELD ---
-  // Connect to Firestore authoritatively on the backend
+  // Connect to Firestore authoritatively on the backend (supports env vars or firebase-applet-config.json)
   let db: any = null;
   try {
-    const configPath = path.join(process.cwd(), 'firebase-applet-config.json');
-    if (fs.existsSync(configPath)) {
-      const cfg = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    let cfg: any = null;
+    if (process.env.VITE_FIREBASE_CONFIG_JSON) {
+      cfg = JSON.parse(process.env.VITE_FIREBASE_CONFIG_JSON);
+    } else if (process.env.VITE_FIREBASE_PROJECT_ID && process.env.VITE_FIREBASE_API_KEY) {
+      cfg = {
+        apiKey: process.env.VITE_FIREBASE_API_KEY,
+        authDomain: process.env.VITE_FIREBASE_AUTH_DOMAIN || `${process.env.VITE_FIREBASE_PROJECT_ID}.firebaseapp.com`,
+        projectId: process.env.VITE_FIREBASE_PROJECT_ID,
+        storageBucket: process.env.VITE_FIREBASE_STORAGE_BUCKET || `${process.env.VITE_FIREBASE_PROJECT_ID}.firebasestorage.app`,
+        messagingSenderId: process.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '',
+        appId: process.env.VITE_FIREBASE_APP_ID || '',
+        firestoreDatabaseId: process.env.VITE_FIREBASE_DATABASE_ID || ''
+      };
+    } else {
+      const configPath = path.join(process.cwd(), 'firebase-applet-config.json');
+      if (fs.existsSync(configPath)) {
+        cfg = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+      }
+    }
+
+    if (cfg && cfg.projectId && cfg.apiKey) {
       const fbApp = getApps().length === 0 ? initializeApp(cfg) : getApps()[0];
-      db = getFirestore(fbApp, cfg.firestoreDatabaseId);
-      console.log('[RestoFlow OS] Authoritative Server Firestore initialized');
+      const dbId = typeof cfg.firestoreDatabaseId === 'string' ? cfg.firestoreDatabaseId.trim() : '';
+      db = dbId && dbId !== '(default)' ? getFirestore(fbApp, dbId) : getFirestore(fbApp);
+      console.log(`[RestoFlow OS] Authoritative Server Firestore initialized (${cfg.projectId})`);
     }
   } catch (dbErr: any) {
     console.warn('[RestoFlow OS] Server Firestore init warning:', dbErr.message);
@@ -544,17 +559,19 @@ async function startServer() {
         rateLimitMap.delete(ip);
 
         // Audit Trail: Log to activity_logs
-        try {
-          await addDoc(collection(db, 'activity_logs'), {
-            module: 'security',
-            action: 'LOGIN_SUCCESS',
-            userName: matchedEmployee.name,
-            role: matchedEmployee.role,
-            details: 'Acceso concedido vía Correo y PIN de Acceso',
-            ip,
-            timestamp: new Date().toISOString()
-          });
-        } catch {}
+        if (db) {
+          try {
+            await addDoc(collection(db, 'activity_logs'), {
+              module: 'security',
+              action: 'LOGIN_SUCCESS',
+              userName: matchedEmployee.name,
+              role: matchedEmployee.role,
+              details: 'Acceso concedido vía Correo y PIN de Acceso',
+              ip,
+              timestamp: new Date().toISOString()
+            });
+          } catch {}
+        }
 
         const sessionToken = `sess_${crypto.randomUUID()}`;
 
@@ -581,16 +598,18 @@ async function startServer() {
       rateLimitMap.set(ip, record);
 
       // Audit Trail: Log failed attempt
-      try {
-        await addDoc(collection(db, 'activity_logs'), {
-          module: 'security',
-          action: 'LOGIN_FAILED',
-          userName: cleanEmail || 'Desconocido',
-          details: `Intento fallido (${record.attempts}/${MAX_LOGIN_ATTEMPTS})${record.attempts >= MAX_LOGIN_ATTEMPTS ? ' - BLOQUEO DE SEGURIDAD ACTIVADO' : ''}`,
-          ip,
-          timestamp: new Date().toISOString()
-        });
-      } catch {}
+      if (db) {
+        try {
+          await addDoc(collection(db, 'activity_logs'), {
+            module: 'security',
+            action: 'LOGIN_FAILED',
+            userName: cleanEmail || 'Desconocido',
+            details: `Intento fallido (${record.attempts}/${MAX_LOGIN_ATTEMPTS})${record.attempts >= MAX_LOGIN_ATTEMPTS ? ' - BLOQUEO DE SEGURIDAD ACTIVADO' : ''}`,
+            ip,
+            timestamp: new Date().toISOString()
+          });
+        } catch {}
+      }
 
       if (record.attempts >= MAX_LOGIN_ATTEMPTS) {
         return res.status(429).json({

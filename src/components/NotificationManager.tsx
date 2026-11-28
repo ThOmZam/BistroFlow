@@ -23,6 +23,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { playNotificationSound } from '../lib/audio';
 import { getBookmarks, toggleBookmark, Bookmark } from '../lib/bookmarks';
 import { useRestaurantData } from '../hooks/useRestaurantData';
+import { useCurrency } from '../context/CurrencyContext';
 
 interface NotificationManagerProps {
   currentUser: {
@@ -47,6 +48,7 @@ interface InAppAlert {
 export default function NotificationManager({ currentUser, onViewChange, hideFloatingPill = false }: NotificationManagerProps) {
   const isAdmin = currentUser?.role === 'admin';
   const { tables, menu, activeSessions } = useRestaurantData();
+  const { formatPrice } = useCurrency();
   const [isOpen, setIsOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<'alerts' | 'bookmarks'>('alerts');
   
@@ -649,17 +651,17 @@ export default function NotificationManager({ currentUser, onViewChange, hideFlo
                                 statusLabel = 'Mesa Libre 🟢';
                                 statusColor = 'bg-emerald-50 border border-emerald-100 text-emerald-700 font-bold';
                               } else if (realTable.status === 'waiting_bill') {
-                                statusLabel = `Pidiendo Cuenta ($${activeSess?.totalAmount?.toFixed(2) || '0.00'}) 🔔`;
+                                statusLabel = `Pidiendo Cuenta (${formatPrice(activeSess?.totalAmount || 0)}) 🔔`;
                                 statusColor = 'bg-amber-50 border border-amber-100 text-amber-700 font-bold';
                               } else {
-                                statusLabel = `Ocupada ($${activeSess?.totalAmount?.toFixed(2) || '0.00'}) 🔴`;
+                                statusLabel = `Ocupada (${formatPrice(activeSess?.totalAmount || 0)}) 🔴`;
                                 statusColor = 'bg-rose-50 border border-rose-100 text-rose-700 font-bold';
                               }
                             }
                           } else if (b.type === 'menu') {
                             const realMenuItem = menu.find(m => m.id === b.id);
                             if (realMenuItem) {
-                              statusLabel = `$${realMenuItem.price.toFixed(2)} | Categoría: ${realMenuItem.category}`;
+                              statusLabel = `${formatPrice(realMenuItem.price)} | Categoría: ${realMenuItem.category}`;
                               statusColor = 'bg-indigo-50 border border-indigo-100 text-indigo-700 font-bold';
                             }
                           }

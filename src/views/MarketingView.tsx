@@ -172,10 +172,10 @@ export default function MarketingView({ currentUser }: { currentUser?: any }) {
 
       if (editingFlashDeal) {
         await updateDoc(doc(db, 'flash_deals', editingFlashDeal.id), payload);
-        await logAction('system', currentUser?.name || 'Admin', 'Actualizó oferta flash', `Título: ${payload.title} (-${payload.discountValue}${payload.discountType === 'percentage' ? '%' : '$'})`);
+        await logAction('system', currentUser?.name || 'Admin', 'Actualizó oferta flash', `Título: ${payload.title} (-${payload.discountValue}${payload.discountType === 'percentage' ? '%' : ` ${currencySymbol}`})`);
       } else {
         await addDoc(collection(db, 'flash_deals'), payload);
-        await logAction('system', currentUser?.name || 'Admin', 'Creó nueva oferta flash', `Título: ${payload.title} (-${payload.discountValue}${payload.discountType === 'percentage' ? '%' : '$'})`);
+        await logAction('system', currentUser?.name || 'Admin', 'Creó nueva oferta flash', `Título: ${payload.title} (-${payload.discountValue}${payload.discountType === 'percentage' ? '%' : ` ${currencySymbol}`})`);
       }
 
       setIsFlashModalOpen(false);
@@ -445,7 +445,7 @@ export default function MarketingView({ currentUser }: { currentUser?: any }) {
       </div>
 
       {/* Tabs Switcher */}
-      <div className="flex border-b border-slate-200/80 gap-2 sm:gap-6 overflow-x-auto">
+      <div className="flex border-b border-slate-200/80 gap-2 sm:gap-6 overflow-x-auto shrink-0">
         <button
           onClick={() => setActiveTab('flash_deals')}
           className={`pb-3 px-3 sm:px-4 text-xs sm:text-sm font-black whitespace-nowrap transition-colors flex items-center gap-2 cursor-pointer ${
@@ -582,7 +582,7 @@ export default function MarketingView({ currentUser }: { currentUser?: any }) {
                           </div>
 
                           <span className="text-xs font-black bg-rose-500/90 px-2.5 py-1 rounded-xl">
-                            {deal.discountType === 'percentage' ? `-${deal.discountValue}%` : `-$${deal.discountValue}`}
+                            {deal.discountType === 'percentage' ? `-${deal.discountValue}%` : `-${formatPrice(deal.discountValue)}`}
                           </span>
                         </div>
                       </div>
@@ -751,7 +751,7 @@ export default function MarketingView({ currentUser }: { currentUser?: any }) {
                             {coupon.title}
                           </h4>
                           <span className="text-xl font-black text-rose-600 shrink-0">
-                            {coupon.discountType === 'percentage' ? `${coupon.discountValue}% OFF` : `-$${coupon.discountValue}`}
+                            {coupon.discountType === 'percentage' ? `${coupon.discountValue}% OFF` : `-${formatPrice(coupon.discountValue)}`}
                           </span>
                         </div>
                         {coupon.description && (
@@ -875,7 +875,7 @@ export default function MarketingView({ currentUser }: { currentUser?: any }) {
                 </span>
                 <h4 className="font-extrabold text-slate-900 text-sm">Cupón con Consumo Mínimo</h4>
                 <p className="text-xs text-slate-500 leading-relaxed">
-                  Establece cupones de $5.00 con consumo mínimo de $25.00 para incentivar combos familiares y compras de mayor volumen.
+                  Establece cupones de {formatPrice(5)} con consumo mínimo de {formatPrice(25)} para incentivar combos familiares y compras de mayor volumen.
                 </p>
               </div>
             </div>

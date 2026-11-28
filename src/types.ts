@@ -1,5 +1,5 @@
-export const APP_VERSION = "v1.2.5";
-export type Role = 'admin' | 'waiter' | 'cook' | 'client' | 'finance';
+export const APP_VERSION = "v1.3.7";
+export type Role = 'admin' | 'waiter' | 'cook' | 'client' | 'finance' | 'delivery';
 export type TableStatus = 'free' | 'occupied' | 'waiting_bill';
 export type OrderStatus = 'pending' | 'preparing' | 'ready' | 'delivered' | 'enviado';
 export type SessionStatus = 'active' | 'closed';
@@ -10,7 +10,9 @@ export interface User {
   role: Role;
   pin: string;
   email?: string;
+  phone?: string;
   employeeId?: string;
+  isAvailable?: boolean;
 }
 
 export interface Table {
@@ -33,10 +35,21 @@ export interface DeliveryZone {
 export interface Session {
   id: string;
   tableId: string;
+  tableNumber?: number | string;
+  tableName?: string;
+  createdAt?: string;
+  waiterName?: string;
   startTime: string;
   status: SessionStatus;
   totalAmount: number;
-  type?: 'dine-in' | 'delivery';
+  totalUSD?: number;
+  paymentStatus?: string;
+  paymentMethod?: string;
+  paymentReference?: string;
+  paymentReceiptImage?: string;
+  payment?: any;
+  pendingPayment?: any;
+  type?: 'dine-in' | 'delivery' | 'pickup' | 'takeout';
   deliveryType?: 'delivery' | 'pickup';
   customerName?: string;
   customerPhone?: string;
@@ -49,6 +62,22 @@ export interface Session {
   accounts?: { id: string; name: string; status?: 'active' | 'paid' }[];
   tipAmount?: number;
   tipPercent?: number;
+  clientId?: string;
+  rejectionReason?: string;
+  couponCode?: string;
+  couponDiscountUSD?: number;
+  orderNumber?: string;
+  assignedDriverId?: string;
+  assignedDriverName?: string;
+  assignedDriverPhone?: string;
+  deliveryStatus?: 'unassigned' | 'assigned' | 'in_transit' | 'delivered';
+  deliveryDispatchedAt?: string;
+  deliveryDeliveredAt?: string;
+  driverCollectedAmount?: number;
+  driverCollectedMethod?: 'cash_usd' | 'cash_bs' | 'pago_movil' | 'already_paid';
+  driverCollectedRef?: string;
+  driverSettledWithCashier?: boolean;
+  driverSettledAt?: string;
 }
 
 export interface Account {
@@ -128,6 +157,7 @@ export interface Ingredient {
   unit: string;
   stock: number;
   minStock: number;
+  cost?: number;
 }
 
 export interface Transaction {

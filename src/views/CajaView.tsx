@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   collection, 
@@ -14,6 +14,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { logAction } from '../lib/logger';
+import { inventoryService } from '../services/inventoryService';
 import { 
   Check, 
   X, 
@@ -21,6 +22,7 @@ import {
   User, 
   MapPin, 
   Phone, 
+  Truck,
   CreditCard, 
   Clock, 
   FileText,
@@ -44,7 +46,11 @@ import {
   Archive,
   RotateCcw,
   Calculator,
-  ShieldCheck
+  ShieldCheck,
+  Ticket,
+  Copy,
+  Upload,
+  Info
 } from 'lucide-react';
 import { useRestaurantData } from '../hooks/useRestaurantData';
 import { useCurrency } from '../context/CurrencyContext';
@@ -53,7 +59,7 @@ import { playClickSound, playCashSound, playSuccessSound, playErrorSound } from 
 import { printKitchenTicket } from '../lib/printer';
 
 export default function CajaView({ currentUser, onViewChange }: { currentUser?: any; onViewChange?: (view: string) => void }) {
-  const { settings, tables } = useRestaurantData();
+  const { settings, tables, coupons } = useRestaurantData();
   const { 
     activeCurrency, 
     setActiveCurrency, 
@@ -68,12 +74,48 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
     formatBs,
     formatWithBs 
   } = useCurrency();
-  const exchangeRate = currentRateBs || settings?.exchangeRate || 874.73;
+  const exchangeRate = Number(currentRateBs || settings?.exchangeRate || 874.73) || 874.73;
 
   const [activeSessions, setActiveSessions] = useState<any[]>([]);
-  const [validatedSessions, setValidatedSessions] = useState<any[]>([]);
+  const [completedSessions, setCompletedSessions] = useState<any[]>([]);
+  const [deliveryFilter, setDeliveryFilter] = useState<'all' | 'ready' | 'pending' | 'completed'>('all');
   const [isLoading, setIsLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'validation' | 'tables' | 'delivery_pickup' | 'credits' | 'shifts'>('validation');
+
+  // Helper: check if a session is delivery or pickup
+  const isDeliverySession = (s: any) => {
+    return s.type === 'delivery' || 
+           s.type === 'pickup' || 
+           s.type === 'takeout' || 
+           Boolean(s.deliveryType) || 
+           s.tableId === 'delivery' || 
+           s.tableId === 'pickup' || 
+           (typeof s.tableId === 'string' && (s.tableId.startsWith('delivery') || s.tableId.startsWith('pickup')));
+  };
+
+  // Reconciled/validated sessions for today (includes both completed sessions & active validated sessions)
+  const validatedSessions = useMemo(() => {
+    const todayString = new Date().toDateString();
+
+    const activeValidated = activeSessions.filter(s => {
+      if (s.paymentStatus !== 'validated' && !s.payment) return false;
+      const ts = s.payment?.timestamp || s.startTime;
+      if (!ts) return true;
+      return new Date(ts).toDateString() === todayString;
+    });
+
+    const combinedMap = new Map<string, any>();
+    activeValidated.forEach(s => combinedMap.set(s.id, s));
+    completedSessions.forEach(s => combinedMap.set(s.id, s));
+
+    const list = Array.from(combinedMap.values());
+    list.sort((a, b) => {
+      const timeA = new Date(a.payment?.timestamp || a.startTime || 0).getTime();
+      const timeB = new Date(b.payment?.timestamp || b.startTime || 0).getTime();
+      return timeB - timeA;
+    });
+    return list;
+  }, [activeSessions, completedSessions]);
 
   // CASH SHIFT STATES
   const [shiftsList, setShiftsList] = useState<any[]>([]);
@@ -503,8 +545,19 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
     }
   };
 
+  const openUnclosedSessions = useMemo(() => {
+    return activeSessions.filter(s => s.status === 'active');
+  }, [activeSessions]);
+
   const handleCloseShift = async () => {
     if (isSubmittingShift || !activeShift) return;
+
+    if (openUnclosedSessions.length > 0) {
+      playErrorSound();
+      alert(`⚠️ BLOQUEO DE CIERRE DE CAJA:\n\nNo es posible cerrar el turno de caja porque existen ${openUnclosedSessions.length} cuenta(s) o pedido(s) abiertos sin cobro ni cierre registrado.\n\nPor favor, cobra o finaliza todas las cuentas activas antes de procesar el Cierre Z.`);
+      return;
+    }
+
     setIsSubmittingShift(true);
     try {
       const cashier = currentUser?.name || localStorage.getItem('demo_user_name') || 'Caja';
@@ -543,7 +596,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
 
       await updateDoc(doc(db, 'cashShifts', activeShift.id), closedData);
 
-      await logAction('finance', cashier, 'Cierre y Arqueo de Turno de Caja', `Turno: ${activeShift.shiftName} - Dif USD: $${diffUSD.toFixed(2)}`);
+      await logAction('finance', cashier, 'Cierre y Arqueo de Turno de Caja', `Turno: ${activeShift.shiftName} - Dif ${activeCurrency}: ${formatPrice(diffUSD)}`);
       playCashSound();
       showToast('🔒 Turno de Caja cerrado y arqueado correctamente.');
       setIsClosingShiftModalOpen(false);
@@ -559,6 +612,25 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
 
   const [viewingDeliveryOrder, setViewingDeliveryOrder] = useState<any | null>(null);
   const [deliveryOrders, setDeliveryOrders] = useState<any[]>([]);
+
+  // Full-screen Payment and Confirmation State (Matches POS Process Payment Flow)
+  const [cajaPayingSession, setCajaPayingSession] = useState<any | null>(null);
+  const [cajaPayingOrders, setCajaPayingOrders] = useState<any[]>([]);
+  const [cajaPaymentMethod, setCajaPaymentMethod] = useState<string>('pago_movil');
+  const [cajaPaymentRef, setCajaPaymentRef] = useState<string>('');
+  const [cajaReceiptImage, setCajaReceiptImage] = useState<string | null>(null);
+  const [cajaPaymentCurrency, setCajaPaymentCurrency] = useState<'Bs' | 'USD'>('Bs');
+  const [cajaCashReceivedUSD, setCajaCashReceivedUSD] = useState<string>('');
+  const [cajaCashReceivedBs, setCajaCashReceivedBs] = useState<string>('');
+  const [cajaAppliedCoupon, setCajaAppliedCoupon] = useState<any | null>(null);
+  const [cajaCouponCode, setCajaCouponCode] = useState<string>('');
+  const [cajaCouponError, setCajaCouponError] = useState<string | null>(null);
+  const [cajaCrmMode, setCajaCrmMode] = useState<'none' | 'existing' | 'new'>('none');
+  const [cajaSelectedClientId, setCajaSelectedClientId] = useState<string>('');
+  const [cajaNewClientName, setCajaNewClientName] = useState<string>('');
+  const [cajaNewClientPhone, setCajaNewClientPhone] = useState<string>('');
+  const [cajaNewClientCedula, setCajaNewClientCedula] = useState<string>('');
+  const [isSubmittingCajaPayment, setIsSubmittingCajaPayment] = useState<boolean>(false);
 
   const [viewingCompletedSession, setViewingCompletedSession] = useState<any | null>(null);
   const [completedSessionOrders, setCompletedSessionOrders] = useState<any[]>([]);
@@ -647,6 +719,99 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
     );
     return () => unsub();
   }, [viewingDeliveryOrder]);
+
+  useEffect(() => {
+    if (!cajaPayingSession?.id) {
+      setCajaPayingOrders([]);
+      return;
+    }
+    const accounts = Array.isArray(cajaPayingSession.accounts) && cajaPayingSession.accounts.length > 0 
+      ? cajaPayingSession.accounts 
+      : [{ id: 'default' }];
+    const unsubs: (() => void)[] = [];
+    const ordersMap = new Map<string, any>();
+
+    accounts.forEach((acc: any) => {
+      const accId = acc?.id || 'default';
+      const ordersRef = collection(db, 'sessions', cajaPayingSession.id, 'accounts', accId, 'orders');
+      const unsub = onSnapshot(ordersRef, (snap) => {
+        snap.docs.forEach(d => ordersMap.set(d.id, { id: d.id, ...d.data() }));
+        setCajaPayingOrders(Array.from(ordersMap.values()));
+      }, (err) => {
+        console.warn('Orders listener error in CajaView:', err);
+      });
+      unsubs.push(unsub);
+    });
+
+    return () => {
+      unsubs.forEach(u => u());
+    };
+  }, [cajaPayingSession]);
+
+  const cajaPayingTotalUSD = useMemo(() => {
+    if (!cajaPayingSession) return 0;
+    let base = 0;
+    if (cajaPayingOrders && cajaPayingOrders.length > 0) {
+      base = cajaPayingOrders.reduce((sum, o) => sum + ((Number(o?.price) || 0) * (Number(o?.quantity) || 1)), 0);
+    } else {
+      base = Number(cajaPayingSession.totalAmount) || Number(cajaPayingSession.pendingPayment?.totalUSD) || 0;
+    }
+    if (cajaPayingSession.deliveryFee && !cajaPayingOrders.some(o => o?.isDeliveryFee)) {
+      base += Number(cajaPayingSession.deliveryFee) || 0;
+    }
+    if (cajaAppliedCoupon) {
+      if (cajaAppliedCoupon.discountType === 'percentage') {
+        const disc = (base * (Number(cajaAppliedCoupon.discountValue) || 0)) / 100;
+        base = Math.max(0, base - disc);
+      } else {
+        base = Math.max(0, base - (Number(cajaAppliedCoupon.discountValue) || 0));
+      }
+    }
+    return Number.isFinite(base) ? Math.max(0, base) : 0;
+  }, [cajaPayingSession, cajaPayingOrders, cajaAppliedCoupon]);
+
+  const cajaPaymentMethodsList = useMemo(() => {
+    return [
+      { id: 'pago_movil', name: 'Pago Móvil (Bs)', icon: '📱', currency: 'Bs' },
+      { id: 'punto', name: 'Punto de Venta (Bs)', icon: '💳', currency: 'Bs' },
+      { id: 'divisa', name: 'Efectivo / Divisa', icon: '💵', currency: 'USD' },
+      { id: 'zelle', name: 'Zelle ($)', icon: '📧', currency: 'USD' },
+      { id: 'credito', name: 'Crédito', icon: '📜', currency: 'USD' }
+    ];
+  }, []);
+
+  const handleStartCajaPayment = (session: any) => {
+    setCajaPayingSession(session);
+    const tentative = session.paymentMethod?.toLowerCase() || '';
+    if (tentative.includes('efectivo') || tentative === 'cash' || tentative === 'divisa') {
+      setCajaPaymentMethod('divisa');
+      setCajaPaymentCurrency('USD');
+    } else if (tentative.includes('punto')) {
+      setCajaPaymentMethod('punto');
+      setCajaPaymentCurrency('Bs');
+    } else if (tentative.includes('zelle')) {
+      setCajaPaymentMethod('zelle');
+      setCajaPaymentCurrency('USD');
+    } else if (tentative.includes('credito')) {
+      setCajaPaymentMethod('credito');
+      setCajaPaymentCurrency('USD');
+    } else {
+      setCajaPaymentMethod('pago_movil');
+      setCajaPaymentCurrency('Bs');
+    }
+    setCajaPaymentRef(session.paymentReference || '');
+    setCajaReceiptImage(session.paymentReceiptImage || session.payment?.receiptImage || null);
+    setCajaCashReceivedUSD('');
+    setCajaCashReceivedBs('');
+    setCajaAppliedCoupon(null);
+    setCajaCouponCode('');
+    setCajaCouponError(null);
+    setCajaCrmMode('none');
+    setCajaSelectedClientId(session.clientId || '');
+    setCajaNewClientName('');
+    setCajaNewClientPhone('');
+    setCajaNewClientCedula('');
+  };
   
   // Image viewer modal state
   const [viewingReceiptImage, setViewingReceiptImage] = useState<string | null>(null);
@@ -691,7 +856,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
         if (!ts) return false;
         return new Date(ts).toDateString() === todayString;
       });
-      setValidatedSessions(todayCompleted);
+      setCompletedSessions(todayCompleted);
     });
 
     return () => {
@@ -710,12 +875,16 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
   );
 
   const dineInSessions = activeSessions.filter(
-    s => s.paymentStatus !== 'pending_validation' && s.paymentStatus !== 'pending_credit_approval' && s.tableId !== 'delivery' && s.type !== 'delivery' && !s.tableId?.startsWith('delivery')
+    s => s.paymentStatus !== 'pending_validation' && s.paymentStatus !== 'pending_credit_approval' && !isDeliverySession(s)
   );
 
   const deliveryPickupSessions = activeSessions.filter(
-    s => s.paymentStatus !== 'pending_validation' && s.paymentStatus !== 'pending_credit_approval' && (s.tableId === 'delivery' || s.type === 'delivery' || s.tableId?.startsWith('delivery'))
+    s => isDeliverySession(s) && s.paymentStatus !== 'pending_credit_approval'
   );
+
+  const completedDeliveriesToday = useMemo(() => {
+    return completedSessions.filter(s => isDeliverySession(s));
+  }, [completedSessions]);
 
   const [confirmingSession, setConfirmingSession] = useState<{
     session: any;
@@ -724,6 +893,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
   const [rejectionReasonInput, setRejectionReasonInput] = useState('');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [processingSessionId, setProcessingSessionId] = useState<string | null>(null);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -811,17 +981,18 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
 
   const executeApprovePayment = async (session: any) => {
     setIsProcessing(true);
+    setProcessingSessionId(session.id);
     try {
       const shiftId = activeShift?.id || 'turn_principal';
       const shiftName = activeShift?.shiftName || 'Turno Principal';
 
-      const isDelivery = session.type === 'delivery' || session.tableId === 'delivery' || session.tableId?.startsWith('delivery');
+      const isDelivery = session.type === 'delivery' || session.type === 'takeout' || session.type === 'pickup' || session.tableId === 'delivery' || session.tableId?.startsWith('delivery') || !!session.deliveryType;
       
-      const accounts = session.accounts || [{ id: 'default', name: 'Cuenta 1', status: 'active' }];
+      const accounts = (session.accounts && session.accounts.length > 0) ? session.accounts : [{ id: 'default', name: 'Cuenta 1', status: 'active' }];
       const accountId = session.pendingPayment?.accountId || accounts[0]?.id || 'default';
       const paymentMethod = session.pendingPayment?.method || session.paymentMethod || 'pago_movil';
       const paymentRef = session.pendingPayment?.reference || session.paymentReference || 'N/A';
-      const totalAmount = session.pendingPayment?.totalUSD || session.totalAmount || 0;
+      const totalAmount = Number(session.pendingPayment?.totalUSD ?? session.totalAmount ?? 0);
       const receiptImage = session.pendingPayment?.receiptImage || session.paymentReceiptImage || null;
 
       // Mark account as paid. If single account or full session payment, mark all accounts paid
@@ -832,13 +1003,13 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
       // Write audit log
       const reviewerName = currentUser?.name || localStorage.getItem('demo_user_name') || 'Caja';
       const payerName = session.pendingPayment?.creditClient?.nombre || session.customerName || 'Cliente';
-      const tableLabel = isDelivery ? 'Delivery' : `Mesa ${session.tableId}`;
+      const tableLabel = isDelivery ? 'Delivery / Pickup' : `Mesa ${session.tableId}`;
       const actionType = paymentMethod === 'credito' ? 'Aprobó crédito' : 'Validó pago';
       await logAction(
         'finance',
         reviewerName,
         `${actionType} (${tableLabel})`,
-        `Turno: ${shiftName} - Cliente: ${payerName} - Total: $${totalAmount.toFixed(2)} - Método: ${paymentMethod.toUpperCase()}`
+        `Turno: ${shiftName} - Cliente: ${payerName} - Total: ${formatPrice(totalAmount)} ${activeCurrency} - Método: ${paymentMethod.toUpperCase()}`
       );
 
       // Record transaction
@@ -855,7 +1026,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
             method: mp.method,
             reference: mp.reference || null,
             timestamp: new Date().toISOString(),
-            approvedBy: 'Caja'
+            approvedBy: reviewerName
           }).catch(() => {});
         }
       } else {
@@ -867,8 +1038,9 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
           amount: totalAmount,
           amountCents: Math.round(totalAmount * 100),
           method: paymentMethod,
+          reference: paymentRef !== 'N/A' ? paymentRef : null,
           timestamp: new Date().toISOString(),
-          approvedBy: 'Caja'
+          approvedBy: reviewerName
         }).catch(() => {});
       }
 
@@ -893,12 +1065,13 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
           payment: {
             method: paymentMethod,
             reference: paymentRef,
-            currency: session.pendingPayment?.currency || 'USD',
+            currency: session.pendingPayment?.currency || activeCurrency,
             totalUSD: session.totalAmount || totalAmount,
             totalBs: (session.totalAmount || totalAmount) * exchangeRate,
             timestamp: new Date().toISOString(),
             receiptImage: receiptImage,
             mixedPayments: mixedPayments || null,
+            approvedBy: reviewerName,
             creditClient: session.pendingPayment?.creditClient ? {
               ...session.pendingPayment.creditClient,
               clientId: resolvedClientId
@@ -918,12 +1091,13 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
           payment: {
             method: paymentMethod,
             reference: paymentRef,
-            currency: session.pendingPayment?.currency || 'USD',
+            currency: session.pendingPayment?.currency || activeCurrency,
             totalUSD: session.totalAmount || totalAmount,
             totalBs: (session.totalAmount || totalAmount) * exchangeRate,
             timestamp: new Date().toISOString(),
             receiptImage: receiptImage,
             mixedPayments: mixedPayments || null,
+            approvedBy: reviewerName,
             creditClient: session.pendingPayment?.creditClient ? {
               ...session.pendingPayment.creditClient,
               clientId: resolvedClientId
@@ -953,10 +1127,10 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
         }
       }
 
-      // If it is a delivery/pickup session, push orders to kitchen (enviado if direct_print, pending if KDS)
+      // If it is a delivery/pickup session, push orders to kitchen (ready + deduct stock if direct_print, pending if KDS)
       if (isDelivery) {
-        const isDirectPrint = (settings as any)?.kitchenMode === 'direct_print';
-        const targetStatus = isDirectPrint ? 'enviado' : 'pending';
+        const isDirectPrint = (settings as any)?.kitchenMode === 'direct_print' || localStorage.getItem('kitchenMode') === 'direct_print';
+        const targetStatus = isDirectPrint ? 'ready' : 'pending';
         
         const accountsToUpdate = accounts.length > 0 ? accounts : [{ id: 'default' }];
         let allItemsToPrint: any[] = [];
@@ -967,9 +1141,30 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
           const orderSnaps = await getDocs(ordersRef).catch(() => ({ docs: [] } as any));
           
           if (orderSnaps.docs && orderSnaps.docs.length > 0) {
-            const promises = orderSnaps.docs.map((orderDoc: any) => {
+            const promises = orderSnaps.docs.map(async (orderDoc: any) => {
+              const oData = orderDoc.data();
+              // Do not revert orders that were already prepared or delivered
+              if (oData.status === 'ready' || oData.status === 'delivered') return;
+
+              let deductedNow = Boolean(oData.inventoryDeducted);
+              if (isDirectPrint && !deductedNow && oData.menuItemId) {
+                try {
+                  await inventoryService.deductIngredients(
+                    oData.menuItemId,
+                    Number(oData.quantity || 1),
+                    oData.excludedIngredientIds || [],
+                    oData.extras || [],
+                    oData.variantId || undefined
+                  );
+                  deductedNow = true;
+                } catch (invErr) {
+                  console.warn('Caja direct print inventory deduction warning:', invErr);
+                }
+              }
+
               return updateDoc(doc(db, 'sessions', session.id, 'accounts', accId, 'orders', orderDoc.id), {
-                status: targetStatus
+                status: targetStatus,
+                ...(deductedNow ? { inventoryDeducted: true } : {})
               }).catch(() => {});
             });
             await Promise.all(promises);
@@ -990,14 +1185,18 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
 
         // Auto-print thermal kitchen ticket if direct print mode or autoPrint is active
         if ((isDirectPrint || (settings as any)?.autoPrintKitchenTicket !== false) && allItemsToPrint.length > 0) {
-          printKitchenTicket({
-            tableName: `DELIVERY/LLEVAR: ${session.customerName || 'Cliente'}`,
-            waiterName: currentUser?.name || localStorage.getItem('demo_user_name') || 'Caja',
-            timestamp: new Date().toISOString(),
-            items: allItemsToPrint,
-            paperWidth: (settings as any)?.kitchenPaperWidth || '80mm',
-            restaurantName: (settings as any)?.restaurantName || 'BISTROFLOW'
-          });
+          try {
+            printKitchenTicket({
+              tableName: `DELIVERY/LLEVAR: ${session.customerName || 'Cliente'}`,
+              waiterName: currentUser?.name || localStorage.getItem('demo_user_name') || 'Caja',
+              timestamp: new Date().toISOString(),
+              items: allItemsToPrint,
+              paperWidth: (settings as any)?.kitchenPaperWidth || '80mm',
+              restaurantName: (settings as any)?.restaurantName || 'BISTROFLOW'
+            });
+          } catch (printErr) {
+            console.warn('Silent kitchen ticket print fail:', printErr);
+          }
         }
       }
 
@@ -1010,25 +1209,27 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
       showToast('❌ Error al validar el pago.');
     } finally {
       setIsProcessing(false);
+      setProcessingSessionId(null);
     }
   };
 
   const executeRejectPayment = async (session: any) => {
     setIsProcessing(true);
+    setProcessingSessionId(session.id);
     try {
-      const isDelivery = session.type === 'delivery' || session.tableId === 'delivery';
+      const isDelivery = session.type === 'delivery' || session.type === 'takeout' || session.type === 'pickup' || session.tableId === 'delivery' || session.tableId?.startsWith('delivery') || !!session.deliveryType;
 
       // Write audit log
       const reviewerName = currentUser?.name || localStorage.getItem('demo_user_name') || 'Caja';
       const payerName = session.customerName || 'Cliente';
-      const tableLabel = isDelivery ? 'Delivery' : `Mesa ${session.tableId}`;
+      const tableLabel = isDelivery ? 'Delivery / Pickup' : `Mesa ${session.tableId}`;
       const reasonStr = rejectionReasonInput || 'Pago rechazado por caja';
       const totalAmount = session.pendingPayment?.totalUSD || session.totalAmount || 0;
       await logAction(
         'finance',
         reviewerName,
         `Rechazó pago (${tableLabel})`,
-        `Cliente: ${payerName} - Total: $${totalAmount.toFixed(2)} - Razón: ${reasonStr}`
+        `Cliente: ${payerName} - Total: ${formatPrice(totalAmount)} ${activeCurrency} - Razón: ${reasonStr}`
       );
 
       if (isDelivery) {
@@ -1038,17 +1239,21 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
           rejectionReason: rejectionReasonInput || 'Pago no verificado'
         });
 
-        const accountId = 'default';
-        const ordersRef = collection(db, 'sessions', session.id, 'accounts', accountId, 'orders');
-        const orderSnaps = await getDocs(ordersRef);
+        const accounts = (session.accounts && session.accounts.length > 0) ? session.accounts : [{ id: 'default' }];
+        for (const acc of accounts) {
+          const accId = acc.id || 'default';
+          const ordersRef = collection(db, 'sessions', session.id, 'accounts', accId, 'orders');
+          const orderSnaps = await getDocs(ordersRef).catch(() => ({ docs: [] } as any));
 
-        const promises = orderSnaps.docs.map(orderDoc => {
-          return updateDoc(doc(db, 'sessions', session.id, 'accounts', accountId, 'orders', orderDoc.id), {
-            status: 'rejected'
-          });
-        });
-
-        await Promise.all(promises);
+          if (orderSnaps.docs) {
+            const promises = orderSnaps.docs.map((orderDoc: any) => {
+              return updateDoc(doc(db, 'sessions', session.id, 'accounts', accId, 'orders', orderDoc.id), {
+                status: 'rejected'
+              }).catch(() => {});
+            });
+            await Promise.all(promises);
+          }
+        }
       } else {
         // Dine-in: just clear the pending payment and restore occupied status
         await updateDoc(doc(db, 'sessions', session.id), {
@@ -1057,8 +1262,8 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
           rejectionReason: rejectionReasonInput || 'Pago rechazado por caja'
         });
 
-        if (session.tableId && session.tableId !== 'delivery') {
-          await updateDoc(doc(db, 'tables', session.tableId), { status: 'occupied' });
+        if (session.tableId && session.tableId !== 'delivery' && !session.tableId?.startsWith('delivery')) {
+          await updateDoc(doc(db, 'tables', session.tableId), { status: 'occupied' }).catch(() => {});
         }
       }
 
@@ -1072,6 +1277,221 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
       showToast('❌ Error al rechazar el pago.');
     } finally {
       setIsProcessing(false);
+      setProcessingSessionId(null);
+    }
+  };
+
+  const handleMarkDeliveryAsDelivered = async (sessionToDeliver: any) => {
+    // If order has not been validated/paid, it MUST be declared in cash register before finishing
+    if (sessionToDeliver.paymentStatus !== 'validated') {
+      handleStartCajaPayment(sessionToDeliver);
+      return;
+    }
+
+    try {
+      const ordersRef = collection(db, 'sessions', sessionToDeliver.id, 'accounts', 'default', 'orders');
+      const orderSnaps = await getDocs(ordersRef).catch(() => ({ docs: [] } as any));
+      const existingTotal = Number(sessionToDeliver.payment?.totalUSD || sessionToDeliver.totalAmount || 0);
+      let calculatedTotal = existingTotal;
+      if (calculatedTotal <= 0 && orderSnaps.docs && orderSnaps.docs.length > 0) {
+        calculatedTotal = orderSnaps.docs.reduce((sum: number, d: any) => {
+          const dat = d.data();
+          return sum + ((dat.price || 0) * (dat.quantity || 1));
+        }, 0);
+      }
+      
+      await updateDoc(doc(db, 'sessions', sessionToDeliver.id), {
+        status: 'completed',
+        paymentStatus: 'validated',
+        'payment.totalUSD': calculatedTotal,
+        'payment.timestamp': sessionToDeliver.payment?.timestamp || new Date().toISOString()
+      });
+
+      if (orderSnaps.docs && orderSnaps.docs.length > 0) {
+        const promises = orderSnaps.docs.map((orderDoc: any) => {
+          return updateDoc(doc(db, 'sessions', sessionToDeliver.id, 'accounts', 'default', 'orders', orderDoc.id), {
+            status: 'delivered'
+          }).catch(() => {});
+        });
+        await Promise.all(promises);
+      }
+
+      if (viewingDeliveryOrder?.id === sessionToDeliver.id) {
+        setViewingDeliveryOrder(null);
+      }
+      playSuccessSound();
+      showToast('✅ Pedido de delivery/pickup marcado como entregado y finalizado.');
+    } catch (err) {
+      console.error('Error closing delivery session:', err);
+      alert('Error al marcar como entregado.');
+    }
+  };
+
+  const handleConfirmCajaPayment = async () => {
+    if (!cajaPayingSession || isSubmittingCajaPayment) return;
+    if (!activeShift) {
+      playErrorSound();
+      alert('⚠️ Operación Bloqueada: No hay un turno de caja abierto en este momento. Es obligatorio abrir la caja antes de registrar cobros.');
+      return;
+    }
+
+    const isDigital = cajaPaymentMethod === 'pago_movil' || cajaPaymentMethod === 'punto' || cajaPaymentMethod === 'zelle' || cajaPaymentMethod === 'transferencia';
+    if (isDigital && !cajaPaymentRef.trim()) {
+      alert('Por favor ingresa el número de referencia bancaria.');
+      return;
+    }
+
+    setIsSubmittingCajaPayment(true);
+    try {
+      const shiftId = activeShift?.id || 'turn_principal';
+      const shiftName = activeShift?.shiftName || 'Turno Principal';
+      const reviewerName = currentUser?.name || localStorage.getItem('demo_user_name') || 'Caja';
+      const isDelivery = isDeliverySession(cajaPayingSession);
+      
+      const payerName = cajaCrmMode === 'new' && cajaNewClientName.trim()
+        ? cajaNewClientName.trim()
+        : cajaCrmMode === 'existing' && cajaSelectedClientId
+          ? (clientsList.find(c => c.id === cajaSelectedClientId)?.name || cajaPayingSession.customerName || 'Cliente')
+          : (cajaPayingSession.customerName || cajaPayingSession.accounts?.[0]?.name || 'Cliente');
+
+      const totalUSD = cajaPayingTotalUSD;
+      const totalBs = totalUSD * exchangeRate;
+
+      // If registered as new CRM client
+      let finalClientId = cajaSelectedClientId || cajaPayingSession.clientId || null;
+      if (cajaCrmMode === 'new' && cajaNewClientName.trim()) {
+        try {
+          const clientRef = await addDoc(collection(db, 'clients'), {
+            name: cajaNewClientName.trim(),
+            phone: cajaNewClientPhone.trim(),
+            cedula: cajaNewClientCedula.trim(),
+            createdAt: new Date().toISOString(),
+            totalSpent: totalUSD,
+            totalOrders: 1,
+            notes: 'Registrado desde Caja'
+          });
+          finalClientId = clientRef.id;
+        } catch (e) {
+          console.error('Error saving new client:', e);
+        }
+      }
+
+      // Record transaction
+      await addDoc(collection(db, 'transactions'), {
+        sessionId: cajaPayingSession.id,
+        accountId: 'default',
+        shiftId: shiftId,
+        shiftName: shiftName,
+        amount: totalUSD,
+        amountCents: Math.round(totalUSD * 100),
+        method: cajaPaymentMethod,
+        reference: cajaPaymentRef.trim() || null,
+        receiptImage: cajaReceiptImage || null,
+        timestamp: new Date().toISOString(),
+        approvedBy: reviewerName,
+        clientName: payerName,
+        clientId: finalClientId
+      });
+
+      // Update session to completed & validated
+      const accounts = cajaPayingSession.accounts || [{ id: 'default', name: 'Cuenta 1' }];
+      const paidAccounts = accounts.map((a: any) => ({ ...a, status: 'paid' }));
+
+      await updateDoc(doc(db, 'sessions', cajaPayingSession.id), {
+        status: 'completed',
+        paymentStatus: 'validated',
+        paymentMethod: cajaPaymentMethod,
+        paymentReference: cajaPaymentRef.trim() || null,
+        customerName: payerName,
+        clientId: finalClientId,
+        accounts: paidAccounts,
+        totalAmount: totalUSD,
+        payment: {
+          method: cajaPaymentMethod,
+          reference: cajaPaymentRef.trim() || 'N/A',
+          receiptImage: cajaReceiptImage || null,
+          currency: cajaPaymentCurrency,
+          totalUSD: totalUSD,
+          totalBs: totalBs,
+          timestamp: new Date().toISOString(),
+          approvedBy: reviewerName
+        }
+      });
+
+      // If dine-in table: free table
+      if (!isDelivery && cajaPayingSession.tableId) {
+        const matchingTables = tables.filter(t => t.id === cajaPayingSession.tableId || String(t.number) === String(cajaPayingSession.tableNumber));
+        for (const mt of matchingTables) {
+          await updateDoc(doc(db, 'tables', mt.id), { status: 'free' }).catch(() => {});
+        }
+        await updateDoc(doc(db, 'tables', cajaPayingSession.tableId), { status: 'free' }).catch(() => {});
+      }
+
+      // If delivery: mark orders as delivered
+      if (isDelivery) {
+        const ordersRef = collection(db, 'sessions', cajaPayingSession.id, 'accounts', 'default', 'orders');
+        const orderSnaps = await getDocs(ordersRef).catch(() => ({ docs: [] } as any));
+        if (orderSnaps.docs && orderSnaps.docs.length > 0) {
+          const promises = orderSnaps.docs.map((orderDoc: any) => {
+            return updateDoc(doc(db, 'sessions', cajaPayingSession.id, 'accounts', 'default', 'orders', orderDoc.id), {
+              status: 'delivered'
+            }).catch(() => {});
+          });
+          await Promise.all(promises);
+        }
+      }
+
+      // Log action in audit bitácora
+      const targetLabel = isDelivery ? 'Delivery / Pick Up' : `Mesa ${cajaPayingSession.tableNumber || cajaPayingSession.tableId}`;
+      await logAction(
+        'finance',
+        reviewerName,
+        `Cobro y Cierre en Caja (${targetLabel})`,
+        `Turno: ${shiftName} - Cliente: ${payerName} - Total: ${formatPrice(totalUSD)} ${activeCurrency} (${cajaPaymentMethod.toUpperCase()})`
+      );
+
+      playCashSound();
+      showToast(`✅ Pago de ${formatPrice(totalUSD)} procesado y ${isDelivery ? 'pedido entregado' : 'mesa liberada'}.`);
+      setCajaPayingSession(null);
+      if (viewingDeliveryOrder?.id === cajaPayingSession.id) {
+        setViewingDeliveryOrder(null);
+      }
+    } catch (err) {
+      console.error('Error confirming payment in Caja:', err);
+      playErrorSound();
+      alert('Error al procesar el pago.');
+    } finally {
+      setIsSubmittingCajaPayment(false);
+    }
+  };
+
+  const handlePrintDeliveryKitchenTicket = async (sessionToPrint: any) => {
+    try {
+      const ordersRef = collection(db, 'sessions', sessionToPrint.id, 'accounts', 'default', 'orders');
+      const snap = await getDocs(ordersRef).catch(() => ({ docs: [] } as any));
+      const itemsList = snap.docs.map((d: any) => {
+        const od = d.data();
+        return {
+          itemName: od.itemName || od.name || 'Producto',
+          quantity: od.quantity || 1,
+          price: od.price || 0,
+          note: od.note || od.notes || '',
+          extras: od.extras || []
+        };
+      });
+
+      printKitchenTicket({
+        tableName: `DELIVERY/LLEVAR: ${sessionToPrint.customerName || 'Cliente'}`,
+        waiterName: currentUser?.name || localStorage.getItem('demo_user_name') || 'Caja',
+        timestamp: new Date().toISOString(),
+        items: itemsList,
+        paperWidth: (settings as any)?.kitchenPaperWidth || '80mm',
+        restaurantName: (settings as any)?.restaurantName || 'BISTROFLOW'
+      });
+      showToast('🖨️ Ticket de cocina enviado a impresión.');
+    } catch (err) {
+      console.error('Error printing kitchen ticket:', err);
+      alert('Error al imprimir ticket.');
     }
   };
 
@@ -1127,9 +1547,9 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                 </div>
                 <div className="flex items-baseline gap-4 pt-1 flex-wrap">
                   <div>
-                    <span className="text-[10px] text-slate-400 uppercase font-bold block">Fondo Inicial ($ / Bs)</span>
+                    <span className="text-[10px] text-slate-400 uppercase font-bold block">Fondo Inicial ({currencySymbol} / Bs)</span>
                     <span className="text-xl font-black text-white">
-                      ${(Number(activeShift.initialCashUSD) || 0).toFixed(2)}
+                      {formatPrice(Number(activeShift.initialCashUSD) || 0)}
                       <span className="text-xs text-emerald-400 font-bold ml-1.5">
                         (Bs. {(Number(activeShift.initialCashBs) || 0).toFixed(2)})
                       </span>
@@ -1138,7 +1558,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                   <div className="border-l border-white/10 pl-4">
                     <span className="text-[10px] text-slate-400 uppercase font-bold block">Efectivo Esperado en Caja</span>
                     <span className="text-xl font-black text-emerald-400">
-                      ${expectedShiftCashUSD.toFixed(2)}
+                      {formatPrice(expectedShiftCashUSD)}
                       <span className="text-xs text-slate-300 font-bold ml-1.5">
                         (Bs. {expectedShiftCashBs.toFixed(2)})
                       </span>
@@ -1200,63 +1620,98 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
         )}
       </div>
 
-      {/* METRIC CARDS */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-5 mb-8">
-        <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs flex flex-col justify-between">
+      {/* METRIC CARDS - 2 per line on mobile for high density and visibility */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4 mb-5 sm:mb-8">
+        {/* 1. Total Conciliado Hoy */}
+        <div className="bg-white p-3.5 sm:p-5 rounded-2xl sm:rounded-3xl border border-slate-200/80 shadow-xs flex flex-col justify-between">
           <div>
-            <div className="flex items-center justify-between mb-1">
-              <span className="text-[10px] uppercase tracking-wider text-slate-400 font-extrabold block">
-                Total Conciliado Hoy
+            <div className="flex items-center justify-between mb-1 gap-1">
+              <span className="text-[9px] sm:text-[10px] uppercase tracking-wider text-slate-400 font-extrabold block truncate">
+                Total Conciliado
               </span>
-              <span className="w-2 h-2 rounded-full bg-emerald-500" />
+              <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
             </div>
-            <div className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
+            <div className="text-lg sm:text-2xl lg:text-3xl font-black text-slate-900 tracking-tight truncate">
               {formatPrice(totalReconciled)}
             </div>
           </div>
-          <div className="text-xs text-slate-500 font-medium mt-2 pt-2 border-t border-slate-100 flex items-center justify-between">
-            <span>Pagos procesados y validados</span>
-            <span className="text-emerald-600 font-bold">✓ Al día</span>
+          <div className="text-[10px] sm:text-xs text-slate-500 font-medium mt-2 pt-1.5 border-t border-slate-100 flex items-center justify-between">
+            <span className="truncate">Pagos procesados</span>
+            <span className="text-emerald-600 font-bold shrink-0 ml-1">✓ Al día</span>
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs flex flex-col justify-between">
+        {/* 2. Por Validar (Digitales) */}
+        <div 
+          onClick={() => setActiveTab('validation')}
+          className="bg-white p-3.5 sm:p-5 rounded-2xl sm:rounded-3xl border border-slate-200/80 shadow-xs flex flex-col justify-between cursor-pointer hover:border-indigo-300 transition-all"
+        >
           <div>
-            <div className="flex items-center justify-between mb-1">
-              <span className="text-[10px] uppercase tracking-wider text-slate-400 font-extrabold block">
-                Por Validar (Digitales)
+            <div className="flex items-center justify-between mb-1 gap-1">
+              <span className="text-[9px] sm:text-[10px] uppercase tracking-wider text-slate-400 font-extrabold block truncate">
+                Por Validar
               </span>
               {pendingSessions.length > 0 && (
-                <span className="w-2.5 h-2.5 bg-indigo-500 rounded-full animate-ping" />
+                <span className="w-2 h-2 bg-indigo-500 rounded-full animate-ping shrink-0" />
               )}
             </div>
-            <div className="text-2xl sm:text-3xl font-black text-indigo-600 tracking-tight flex items-center gap-2">
+            <div className="text-lg sm:text-2xl lg:text-3xl font-black text-indigo-600 tracking-tight flex items-baseline gap-1.5 truncate">
               {pendingSessions.length}
-              <span className="text-xs text-slate-400 font-bold">transacciones</span>
+              <span className="text-[10px] sm:text-xs text-slate-400 font-bold truncate">trans.</span>
             </div>
           </div>
-          <p className="text-xs text-slate-500 mt-2 pt-2 border-t border-slate-100 font-medium">
-            Pago Móvil / Zelle / Punto esperando confirmación.
+          <p className="text-[10px] sm:text-xs text-slate-500 mt-2 pt-1.5 border-t border-slate-100 font-medium truncate">
+            {pendingSessions.length > 0 ? 'Pago Móvil / Zelle / Punto' : 'Sin pendientes'}
           </p>
         </div>
 
-        <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs flex flex-col justify-between">
+        {/* 3. Por Cobrar (Sala / Delivery) */}
+        <div 
+          onClick={() => setActiveTab('tables')}
+          className="bg-white p-3.5 sm:p-5 rounded-2xl sm:rounded-3xl border border-slate-200/80 shadow-xs flex flex-col justify-between cursor-pointer hover:border-amber-300 transition-all"
+        >
           <div>
-            <div className="flex items-center justify-between mb-1">
-              <span className="text-[10px] uppercase tracking-wider text-slate-400 font-extrabold block">
-                Por Cobrar (Sala / Delivery)
+            <div className="flex items-center justify-between mb-1 gap-1">
+              <span className="text-[9px] sm:text-[10px] uppercase tracking-wider text-slate-400 font-extrabold block truncate">
+                Por Cobrar
               </span>
-              <span className="text-[10px] font-black bg-amber-100 text-amber-800 px-2 py-0.5 rounded-md">
-                {dineInSessions.length + deliveryPickupSessions.length} cuentas
+              <span className="text-[8px] sm:text-[9px] font-black bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded shrink-0">
+                {dineInSessions.length + deliveryPickupSessions.length} ctas
               </span>
             </div>
-            <div className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
-              ${totalOpenBalanceUSD.toFixed(2)}
+            <div className="text-lg sm:text-2xl lg:text-3xl font-black text-slate-900 tracking-tight truncate">
+              {formatPrice(totalOpenBalanceUSD)}
             </div>
           </div>
-          <div className="text-xs text-slate-500 font-medium mt-2 pt-2 border-t border-slate-100 flex items-center justify-between">
-            <span>Cuentas abiertas en atención</span>
-            <span className="text-amber-600 font-bold">En consumo</span>
+          <div className="text-[10px] sm:text-xs text-slate-500 font-medium mt-2 pt-1.5 border-t border-slate-100 flex items-center justify-between">
+            <span className="truncate">Mesas & Delivery</span>
+            <span className="text-amber-600 font-bold shrink-0 ml-1">En consumo</span>
+          </div>
+        </div>
+
+        {/* 4. Efectivo en Gaveta / Caja */}
+        <div 
+          onClick={() => setActiveTab('shifts')}
+          className="bg-white p-3.5 sm:p-5 rounded-2xl sm:rounded-3xl border border-slate-200/80 shadow-xs flex flex-col justify-between cursor-pointer hover:border-emerald-300 transition-all"
+        >
+          <div>
+            <div className="flex items-center justify-between mb-1 gap-1">
+              <span className="text-[9px] sm:text-[10px] uppercase tracking-wider text-slate-400 font-extrabold block truncate">
+                Efectivo en Caja ({activeCurrency})
+              </span>
+              <span className={`text-[8px] sm:text-[9px] font-black px-1.5 py-0.5 rounded shrink-0 ${
+                activeShift ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'
+              }`}>
+                {activeShift ? 'Turno' : 'Cerrada'}
+              </span>
+            </div>
+            <div className="text-lg sm:text-2xl lg:text-3xl font-black text-emerald-600 tracking-tight truncate">
+              {formatPrice(expectedShiftCashUSD)}
+            </div>
+          </div>
+          <div className="text-[10px] sm:text-xs text-slate-500 font-medium mt-2 pt-1.5 border-t border-slate-100 flex items-center justify-between">
+            <span className="truncate">{formatBs(expectedShiftCashBs)}</span>
+            <span className="text-slate-400 font-medium shrink-0 ml-1">Gaveta</span>
           </div>
         </div>
       </div>
@@ -1440,7 +1895,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                     </div>
                     <div className="text-right">
                       <span className="text-[10px] text-slate-400 font-bold uppercase block">Fondo Inicial</span>
-                      <span className="text-sm font-black text-slate-900">${(Number(activeShift.initialCashUSD) || 0).toFixed(2)} USD</span>
+                      <span className="text-sm font-black text-slate-900">{formatPrice(Number(activeShift.initialCashUSD) || 0)} {activeCurrency}</span>
                       <span className="text-xs text-rose-600 font-bold block">Bs. {(Number(activeShift.initialCashBs) || 0).toFixed(2)}</span>
                     </div>
                   </div>
@@ -1448,27 +1903,27 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                   {/* Breakdown grid */}
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                     <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100">
-                      <span className="text-[10px] font-bold text-slate-400 uppercase block">💵 Efectivo USD / Bs</span>
-                      <span className="text-base font-black text-slate-900">${shiftCashUSD.toFixed(2)}</span>
+                      <span className="text-[10px] font-bold text-slate-400 uppercase block">💵 Efectivo {activeCurrency} / Bs</span>
+                      <span className="text-base font-black text-slate-900">{formatPrice(shiftCashUSD)}</span>
                       <span className="text-[10px] font-bold text-rose-600 block">Bs. {shiftCashBs.toFixed(2)}</span>
                     </div>
                     <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100">
                       <span className="text-[10px] font-bold text-slate-400 uppercase block">📱 Pago Móvil</span>
-                      <span className="text-base font-black text-slate-900">${shiftPagoMovilUSD.toFixed(2)}</span>
+                      <span className="text-base font-black text-slate-900">{formatPrice(shiftPagoMovilUSD)}</span>
                       <span className="text-[10px] font-bold text-slate-500 block">Bs. {(shiftPagoMovilUSD * exchangeRate).toFixed(2)}</span>
                     </div>
                     <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100">
                       <span className="text-[10px] font-bold text-slate-400 uppercase block">📧 Zelle</span>
-                      <span className="text-base font-black text-slate-900">${shiftZelleUSD.toFixed(2)}</span>
+                      <span className="text-base font-black text-slate-900">{formatPrice(shiftZelleUSD)}</span>
                     </div>
                     <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100">
                       <span className="text-[10px] font-bold text-slate-400 uppercase block">💳 Punto de Venta</span>
-                      <span className="text-base font-black text-slate-900">${shiftTarjetaUSD.toFixed(2)}</span>
+                      <span className="text-base font-black text-slate-900">{formatPrice(shiftTarjetaUSD)}</span>
                       <span className="text-[10px] font-bold text-slate-500 block">Bs. {(shiftTarjetaUSD * exchangeRate).toFixed(2)}</span>
                     </div>
                     <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100">
                       <span className="text-[10px] font-bold text-slate-400 uppercase block">📜 Créditos por Cobrar</span>
-                      <span className="text-base font-black text-amber-700">${shiftCreditoUSD.toFixed(2)}</span>
+                      <span className="text-base font-black text-amber-700">{formatPrice(shiftCreditoUSD)}</span>
                     </div>
                     <div className="bg-emerald-50 p-4 rounded-2xl border border-emerald-100">
                       <span className="text-[10px] font-bold text-emerald-800 uppercase block">📦 Pedidos Cobrados</span>
@@ -1508,7 +1963,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                               </span>
                             </div>
                             <div className="font-bold font-mono">
-                              {m.type === 'in' ? '+' : '-'}${Number(m.amountUSD || 0).toFixed(2)} USD
+                              {m.type === 'in' ? '+' : '-'}{formatPrice(Number(m.amountUSD || 0))} {activeCurrency}
                               {m.amountBs > 0 && <span className="text-[10px] text-slate-400 ml-1">(Bs. {m.amountBs})</span>}
                             </div>
                           </div>
@@ -1558,7 +2013,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                               <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full uppercase tracking-wider ${
                                 isExact ? 'bg-emerald-50 text-emerald-700' : isSurplus ? 'bg-blue-50 text-blue-700' : 'bg-rose-50 text-rose-700'
                               }`}>
-                                {isExact ? '✨ Cuadrado' : isSurplus ? `🟢 Sobrante +$${diffUSD.toFixed(2)}` : `🔴 Faltante -$${Math.abs(diffUSD).toFixed(2)}`}
+                                {isExact ? '✨ Cuadrado' : isSurplus ? `🟢 Sobrante +${formatPrice(diffUSD)}` : `🔴 Faltante -${formatPrice(Math.abs(diffUSD))}`}
                               </span>
                             </div>
                             <p className="text-xs text-slate-400 font-medium">
@@ -1569,7 +2024,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                           <div className="flex items-center gap-4 w-full sm:w-auto justify-between sm:justify-end border-t sm:border-t-0 pt-3 sm:pt-0 border-slate-100">
                             <div className="text-right">
                               <span className="text-[10px] text-slate-400 uppercase font-bold block">Consolidado Total</span>
-                              <span className="text-sm font-black text-slate-900">${(s.salesSummary?.totalCollectedUSD || 0).toFixed(2)}</span>
+                              <span className="text-sm font-black text-slate-900">{formatPrice(s.salesSummary?.totalCollectedUSD || 0)}</span>
                             </div>
                             <button
                               onClick={() => setViewingShiftDetails(s)}
@@ -1615,8 +2070,9 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                         key={session.id} 
                         session={session} 
                         exchangeRate={exchangeRate}
+                        isProcessing={isProcessing && processingSessionId === session.id}
                         onShowReceipt={(src) => setViewingReceiptImage(src)}
-                        onApprove={() => setConfirmingSession({ session, type: 'approve' })}
+                        onApprove={() => executeApprovePayment(session)}
                         onReject={() => {
                           setConfirmingSession({ session, type: 'reject' });
                           setRejectionReasonInput('');
@@ -1658,11 +2114,370 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                         setTargetTableId('');
                         setTransferActionType('move');
                       }}
+                      onPayAndCloseSession={(s) => handleStartCajaPayment(s)}
                     />
                   ))}
                 </div>
               )}
             </>
+          )}
+
+          {activeTab === 'delivery_pickup' && (
+            <div className="space-y-6">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                <div className="flex items-center gap-2">
+                  <ShoppingBag className="text-amber-600" size={20} />
+                  <h3 className="font-bold text-lg text-slate-900">Pedidos de Delivery & Pick Up</h3>
+                  <span className="text-xs font-bold bg-amber-50 text-amber-800 px-2.5 py-0.5 rounded-full border border-amber-200/60">
+                    {deliveryPickupSessions.length} activos
+                  </span>
+                </div>
+
+                {/* Sub-filter chips */}
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
+                  {[
+                    { id: 'all', label: 'Todos', count: deliveryPickupSessions.length + completedDeliveriesToday.length },
+                    { id: 'ready', label: 'Validados / En Cocina', count: deliveryPickupSessions.filter(s => s.paymentStatus === 'validated').length },
+                    { id: 'pending', label: 'Por Validar', count: deliveryPickupSessions.filter(s => s.paymentStatus === 'pending_validation').length },
+                    { id: 'completed', label: 'Entregados Hoy', count: completedDeliveriesToday.length }
+                  ].map(f => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setDeliveryFilter(f.id as any)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shrink-0 ${
+                        deliveryFilter === f.id
+                          ? 'bg-black text-white shadow-xs'
+                          : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
+                      }`}
+                    >
+                      <span>{f.label}</span>
+                      <span className={`text-[10px] font-black px-1.5 py-0.2 rounded-full ${
+                        deliveryFilter === f.id ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
+                      }`}>
+                        {f.count}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Direct Access to Delivery Dispatch Tower */}
+              {onViewChange && (
+                <div className="bg-gradient-to-r from-amber-500 via-amber-600 to-amber-700 p-4 rounded-2xl shadow-sm text-slate-950 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-2">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-slate-950/10 flex items-center justify-center shrink-0">
+                      <Truck size={22} className="text-slate-950" />
+                    </div>
+                    <div>
+                      <h4 className="font-black text-sm text-slate-950">Torre de Control & Despacho Delivery</h4>
+                      <p className="text-xs text-slate-900/80 font-medium">Asigna pedidos a motorizados, envía alertas por WhatsApp con link GPS y arquea el efectivo en mano.</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onViewChange('delivery_dispatch')}
+                    className="w-full sm:w-auto bg-slate-950 hover:bg-slate-900 text-amber-400 font-black text-xs px-4 py-2.5 rounded-xl shadow transition-transform active:scale-95 flex items-center justify-center gap-2 cursor-pointer shrink-0"
+                  >
+                    <span>Abrir Torre de Despacho</span>
+                    <ExternalLink size={13} />
+                  </button>
+                </div>
+              )}
+
+              {/* Delivery Orders List */}
+              {(() => {
+                let displayed = deliveryPickupSessions;
+                if (deliveryFilter === 'ready') {
+                  displayed = deliveryPickupSessions.filter(s => s.paymentStatus === 'validated');
+                } else if (deliveryFilter === 'pending') {
+                  displayed = deliveryPickupSessions.filter(s => s.paymentStatus === 'pending_validation');
+                } else if (deliveryFilter === 'completed') {
+                  displayed = completedDeliveriesToday;
+                } else {
+                  displayed = [...deliveryPickupSessions, ...completedDeliveriesToday];
+                }
+
+                if (displayed.length === 0) {
+                  return (
+                    <div className="bg-white rounded-[32px] p-12 text-center border border-slate-100 shadow-sm space-y-3">
+                      <ShoppingBag size={48} className="mx-auto text-amber-500/60" />
+                      <div>
+                        <p className="font-bold text-lg text-slate-800">No hay pedidos en esta sección</p>
+                        <p className="text-slate-400 text-xs mt-1">
+                          Los pedidos generados desde el menú digital de clientes o desde el POS aparecerán aquí en tiempo real.
+                        </p>
+                      </div>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {displayed.map(session => {
+                      const isPickup = session.deliveryType === 'pickup' || session.type === 'pickup' || session.tableId === 'pickup';
+                      const isCompleted = session.status === 'completed';
+                      const isValidated = session.paymentStatus === 'validated' || (isCompleted && session.payment);
+                      const isPending = session.paymentStatus === 'pending_validation';
+                      
+                      const totalUSD = session.totalAmount || session.payment?.totalUSD || session.pendingPayment?.totalUSD || 0;
+                      const totalBs = totalUSD * exchangeRate;
+                      const orderNum = session.orderNumber || session.id.slice(-4).toUpperCase();
+                      const paymentMethodStr = session.payment?.method || session.pendingPayment?.method || session.paymentMethod || 'Pago';
+                      const paymentRefStr = session.payment?.reference || session.pendingPayment?.reference || session.paymentReference || '';
+
+                      return (
+                        <div
+                          key={session.id}
+                          className={`bg-white rounded-2xl p-5 border shadow-sm transition-all flex flex-col justify-between gap-4 relative overflow-hidden ${
+                            isPending 
+                              ? 'border-amber-300 ring-2 ring-amber-100' 
+                              : isValidated && !isCompleted
+                                ? 'border-emerald-200'
+                                : 'border-slate-100 opacity-90'
+                          }`}
+                        >
+                          {/* Top indicator stripe */}
+                          <div className={`absolute top-0 left-0 right-0 h-1.5 ${
+                            isPending ? 'bg-amber-500' : isCompleted ? 'bg-slate-300' : 'bg-emerald-500'
+                          }`} />
+
+                          <div className="space-y-3">
+                            {/* Card Header: Type Badge, ID, Time, Status */}
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <div className="flex items-center gap-1.5">
+                                <span className={`text-[10px] font-black px-2.5 py-1 rounded-full uppercase tracking-wider flex items-center gap-1 ${
+                                  isPickup ? 'bg-purple-50 text-purple-700 border border-purple-200' : 'bg-amber-50 text-amber-800 border border-amber-200'
+                                }`}>
+                                  {isPickup ? '🛍️ Retiro en Local' : '🛵 Delivery Express'}
+                                </span>
+                                <span className="font-mono font-bold text-xs text-slate-700">
+                                  #{orderNum}
+                                </span>
+                              </div>
+
+                              <div>
+                                {isPending ? (
+                                  <span className="text-[10px] font-black bg-amber-100 text-amber-900 border border-amber-300 px-2 py-0.5 rounded-full flex items-center gap-1">
+                                    <Clock size={11} className="animate-spin" /> Por Validar Pago
+                                  </span>
+                                ) : isCompleted ? (
+                                  <span className="text-[10px] font-black bg-slate-100 text-slate-700 px-2 py-0.5 rounded-full flex items-center gap-1">
+                                    <CheckCircle2 size={11} className="text-slate-500" /> Entregado
+                                  </span>
+                                ) : (
+                                  <span className="text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-300 px-2 py-0.5 rounded-full flex items-center gap-1">
+                                    <CheckCircle2 size={11} className="text-emerald-600" /> Pago Validado
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Client & Address Info */}
+                            <div className="bg-slate-50 p-3 rounded-xl border border-slate-100 space-y-1.5 text-xs">
+                              <div className="flex items-center justify-between">
+                                <span className="font-bold text-slate-900 flex items-center gap-1.5">
+                                  <User size={13} className="text-slate-500 shrink-0" />
+                                  {session.customerName || 'Cliente'}
+                                </span>
+                                {session.customerPhone && (
+                                  <a 
+                                    href={`tel:${session.customerPhone}`}
+                                    className="font-mono font-semibold text-indigo-600 hover:underline flex items-center gap-1 text-[11px]"
+                                  >
+                                    <Phone size={11} /> {session.customerPhone}
+                                  </a>
+                                )}
+                              </div>
+
+                              {!isPickup && (
+                                <div className="space-y-0.5 text-[11px] text-slate-600 border-t border-slate-200/60 pt-1.5">
+                                  <div className="flex items-center justify-between text-slate-800 font-semibold">
+                                    <span className="flex items-center gap-1 text-amber-900">
+                                      <MapPin size={12} className="text-amber-600 shrink-0" />
+                                      {session.deliveryZoneName ? `Zona: ${session.deliveryZoneName}` : 'Zona General'}
+                                    </span>
+                                    {session.deliveryFee > 0 && (
+                                      <span className="text-[10px] text-slate-500 font-mono">
+                                        Envío: +${Number(session.deliveryFee).toFixed(2)}
+                                      </span>
+                                    )}
+                                  </div>
+                                  {session.customerAddress && (
+                                    <p className="text-slate-600 leading-tight">
+                                      {session.customerAddress}
+                                    </p>
+                                  )}
+                                  {session.deliveryReference && (
+                                    <p className="text-[10px] text-amber-800 bg-amber-50/70 p-1 rounded font-medium">
+                                      Ref: {session.deliveryReference}
+                                    </p>
+                                  )}
+                                  {session.whatsappLocation && (
+                                    <a
+                                      href={session.whatsappLocation}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="inline-flex items-center gap-1 text-[10px] text-emerald-700 font-bold hover:underline mt-0.5"
+                                    >
+                                      <ExternalLink size={10} /> Ubicación GPS / Mapa
+                                    </a>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Driver Assignment Badge */}
+                            {!isPickup && (
+                              <div className="pt-0.5">
+                                {session.assignedDriverName ? (
+                                  <div className="flex items-center justify-between bg-amber-50/80 border border-amber-200/80 px-2.5 py-1.5 rounded-xl text-xs">
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="text-amber-800 font-medium">Repartidor:</span>
+                                      <span className="font-bold text-slate-900 flex items-center gap-1">
+                                        🛵 {session.assignedDriverName}
+                                      </span>
+                                    </div>
+                                    <span className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
+                                      session.deliveryStatus === 'delivered'
+                                        ? 'bg-emerald-100 text-emerald-800'
+                                        : session.deliveryStatus === 'in_transit'
+                                          ? 'bg-sky-100 text-sky-800 animate-pulse'
+                                          : 'bg-amber-100 text-amber-900'
+                                    }`}>
+                                      {session.deliveryStatus === 'delivered' ? '✓ Entregado' : session.deliveryStatus === 'in_transit' ? '🛵 En Ruta' : '⏳ Asignado'}
+                                    </span>
+                                  </div>
+                                ) : (
+                                  <div className="flex items-center justify-between bg-slate-50 border border-slate-100 px-2.5 py-1.5 rounded-xl text-[11px] text-slate-500">
+                                    <span className="flex items-center gap-1">
+                                      <Truck size={12} className="text-slate-400" /> Sin repartidor asignado
+                                    </span>
+                                    {onViewChange && (
+                                      <button
+                                        type="button"
+                                        onClick={() => onViewChange('delivery_dispatch')}
+                                        className="font-bold text-amber-600 hover:text-amber-700 hover:underline cursor-pointer"
+                                      >
+                                        Asignar ➔
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
+                            {/* Payment summary */}
+                            <div className="flex items-center justify-between pt-1">
+                              <div>
+                                <span className="text-[10px] uppercase font-bold text-slate-400 block">Total a Cobrar</span>
+                                <span className="text-base font-black text-slate-900">
+                                  {formatPrice(totalUSD)}
+                                  <span className="text-xs text-slate-500 font-medium ml-1">
+                                    (Bs. {totalBs.toFixed(2)})
+                                  </span>
+                                </span>
+                              </div>
+
+                              <div className="text-right">
+                                <span className="text-[10px] uppercase font-bold text-slate-400 block">Método</span>
+                                <span className="text-xs font-bold text-slate-700">
+                                  {paymentMethodStr.toUpperCase()}
+                                  {paymentRefStr && paymentRefStr !== 'N/A' && ` #${paymentRefStr}`}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Action Buttons Footer */}
+                          <div className="border-t border-slate-100 pt-3 flex flex-wrap gap-2">
+                            {isPending ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => executeApprovePayment(session)}
+                                  className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white py-2 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer shadow-xs"
+                                >
+                                  <Check size={14} />
+                                  <span>Aprobar Pago</span>
+                                </button>
+                                {(session.pendingPayment?.receiptImage || session.paymentReceiptImage) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setViewingReceiptImage(session.pendingPayment?.receiptImage || session.paymentReceiptImage)}
+                                    className="bg-slate-100 hover:bg-slate-200 text-slate-700 p-2 rounded-xl transition-colors cursor-pointer"
+                                    title="Ver Comprobante"
+                                  >
+                                    <Eye size={15} />
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setConfirmingSession({ session, type: 'reject' });
+                                    setRejectionReasonInput('');
+                                  }}
+                                  className="bg-rose-50 hover:bg-rose-100 text-rose-600 py-2 px-2.5 rounded-xl font-bold text-xs transition-colors cursor-pointer"
+                                  title="Rechazar"
+                                >
+                                  <X size={15} />
+                                </button>
+                              </>
+                            ) : !isCompleted ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handlePrintDeliveryKitchenTicket(session)}
+                                  className="bg-amber-500 hover:bg-amber-600 text-slate-950 py-2 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer shadow-xs"
+                                  title="Imprimir comanda térmica para cocina"
+                                >
+                                  <Printer size={14} />
+                                  <span>Ticket</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => setViewingDeliveryOrder(session)}
+                                  className="bg-slate-100 hover:bg-slate-200 text-slate-800 py-2 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                                  title="Ver detalle del pedido"
+                                >
+                                  <Eye size={14} />
+                                  <span>Detalle</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (session.paymentStatus !== 'validated') {
+                                      handleStartCajaPayment(session);
+                                    } else {
+                                      handleMarkDeliveryAsDelivered(session);
+                                    }
+                                  }}
+                                  className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white py-2 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer shadow-xs"
+                                >
+                                  <CheckCircle2 size={14} />
+                                  <span>{session.paymentStatus === 'validated' ? 'Entregado' : 'Cobrar y Entregar'}</span>
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setViewingCompletedSession(session)}
+                                className="w-full bg-slate-100 hover:bg-slate-200 text-slate-700 py-2 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                              >
+                                <Eye size={14} />
+                                <span>Ver Historial de Cobro</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+            </div>
           )}
 
           {activeTab === 'credits' && (
@@ -1779,7 +2594,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                       
                       <div className="text-right">
                         <span className="text-sm font-black text-slate-900 block">
-                          +${totalUSD.toFixed(2)}
+                          +{formatPrice(totalUSD)}
                         </span>
                         <span className="text-[9px] text-slate-400 font-medium font-mono block">
                           Bs. {totalBs.toFixed(2)}
@@ -2060,10 +2875,10 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                           
                           <div className="text-right">
                             <span className="font-mono font-bold text-slate-900 block">
-                              ${((order.price || 0) * (order.quantity || 1)).toFixed(2)}
+                              {formatPrice((order.price || 0) * (order.quantity || 1))}
                             </span>
                             <span className="text-[9px] text-slate-400 block">
-                              (${ (order.price || 0).toFixed(2) } c/u)
+                              ({formatPrice(order.price || 0)} c/u)
                             </span>
                           </div>
                         </div>
@@ -2074,13 +2889,13 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                         <div>
                           <span className="text-[9px] text-slate-400 uppercase font-black block">Total Consumido</span>
                           <span className="text-2xl font-black text-indigo-600">
-                            ${(viewingCompletedSession.payment?.totalUSD || viewingCompletedSession.totalAmount || 0).toFixed(2)}
+                            {formatPrice(viewingCompletedSession.payment?.totalUSD || viewingCompletedSession.totalAmount || 0)}
                           </span>
                         </div>
                         <div className="text-right">
                           <span className="text-[9px] text-slate-400 uppercase font-black block">En Bolívares</span>
                           <span className="text-sm font-bold text-slate-700">
-                            Bs. {((viewingCompletedSession.payment?.totalUSD || viewingCompletedSession.totalAmount || 0) * exchangeRate).toFixed(2)}
+                            {formatBs(toBolivares(viewingCompletedSession.payment?.totalUSD || viewingCompletedSession.totalAmount || 0))}
                           </span>
                         </div>
                       </div>
@@ -2106,33 +2921,34 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
       {/* CONFIRMATION APPROVED/REJECTED MODALS */}
       <AnimatePresence>
         {confirmingSession && (
-          <div className="absolute inset-0 -m-4 sm:-m-6 md:-m-8 -mb-28 md:-mb-8 z-50 bg-[#F8F9FA] flex flex-col overflow-y-auto">
+          <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-[100] flex items-center justify-center p-4 overflow-y-auto">
             <motion.div 
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="bg-[#F8F9FA] p-6 sm:p-8 w-full h-full flex flex-col justify-between relative"
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="bg-white rounded-[32px] p-6 sm:p-8 max-w-lg w-full shadow-2xl border border-slate-100 flex flex-col relative text-left"
             >
-              <div className="flex items-center gap-3 mb-4 shrink-0 pb-3 border-b border-slate-200">
+              <div className="flex items-center justify-between mb-4 shrink-0 pb-3 border-b border-slate-100">
+                <h3 className="text-base font-black text-slate-900">
+                  {confirmingSession.type === 'approve' ? 'Validación de Pago' : 'Rechazar Transacción'}
+                </h3>
                 <button 
                   onClick={() => setConfirmingSession(null)}
-                  className="px-3.5 py-2 bg-slate-200/80 hover:bg-slate-300 text-slate-800 rounded-xl font-bold text-xs flex items-center gap-1.5 cursor-pointer shrink-0"
+                  className="p-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-full cursor-pointer transition-colors"
                   disabled={isProcessing}
                 >
-                  <ArrowLeft size={16} />
-                  <span>Atrás</span>
+                  <X size={16} />
                 </button>
-                <h3 className="text-lg font-black text-slate-900">Validación de Transacción / Caja</h3>
               </div>
 
               {confirmingSession.type === 'approve' ? (
                 <>
-                  <div className="w-12 h-12 bg-emerald-50 rounded-full flex items-center justify-center mb-6">
-                    <Check size={24} className="text-emerald-500" />
+                  <div className="w-12 h-12 bg-emerald-50 rounded-2xl flex items-center justify-center mb-4 text-emerald-600">
+                    <Check size={24} />
                   </div>
-                  <h3 className="text-xl font-bold mb-2">¿Aprobar Pago / Crédito y Enviar a Cocina?</h3>
-                  <p className="text-sm text-slate-500 mb-6 leading-relaxed">
-                    Se validará la transacción de <strong className="text-slate-900">${(confirmingSession.session.pendingPayment?.totalUSD || confirmingSession.session.totalAmount || 0).toFixed(2)} USD</strong> (Bs. {((confirmingSession.session.pendingPayment?.totalUSD || confirmingSession.session.totalAmount || 0) * exchangeRate).toFixed(2)}) para <strong>{
+                  <h3 className="text-lg font-black mb-2 text-slate-900">¿Aprobar Pago y Enviar a Cocina?</h3>
+                  <p className="text-xs text-slate-500 mb-6 leading-relaxed">
+                    Se validará la transacción de <strong className="text-slate-900">{formatPrice(confirmingSession.session.pendingPayment?.totalUSD || confirmingSession.session.totalAmount || 0)}</strong> ({formatBs(toBolivares(confirmingSession.session.pendingPayment?.totalUSD || confirmingSession.session.totalAmount || 0))}) para <strong>{
                       confirmingSession.session.pendingPayment?.creditClient?.nombre || 
                       confirmingSession.session.customerName || 
                       confirmingSession.session.accounts?.find((a: any) => a.id === confirmingSession.session.pendingPayment?.accountId || a.status === 'paid')?.name || 
@@ -2144,30 +2960,38 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                   <div className="flex gap-3">
                     <button
                       onClick={() => setConfirmingSession(null)}
-                      className="flex-1 py-4 px-5 bg-slate-50 hover:bg-slate-100 text-slate-500 font-bold text-xs uppercase tracking-wider rounded-xl transition-colors"
+                      className="flex-1 py-3.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs uppercase tracking-wider rounded-xl transition-colors cursor-pointer"
                       disabled={isProcessing}
                     >
                       Cancelar
                     </button>
                     <button
                       onClick={() => executeApprovePayment(confirmingSession.session)}
-                      className="flex-1 py-4 px-5 bg-black hover:bg-slate-800 text-white font-bold text-xs uppercase tracking-wider rounded-xl transition-colors flex items-center justify-center gap-2"
+                      className="flex-1 py-3.5 px-4 bg-black hover:bg-emerald-600 text-white font-bold text-xs uppercase tracking-wider rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-black/10"
                       disabled={isProcessing}
                     >
                       {isProcessing ? (
-                        <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                      ) : 'Sí, Validar'}
+                        <>
+                          <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                          <span>Validando...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Check size={14} />
+                          <span>Sí, Validar</span>
+                        </>
+                      )}
                     </button>
                   </div>
                 </>
               ) : (
                 <>
-                  <div className="w-12 h-12 bg-rose-50 rounded-full flex items-center justify-center mb-6">
-                    <AlertCircle size={24} className="text-rose-500" />
+                  <div className="w-12 h-12 bg-rose-50 rounded-2xl flex items-center justify-center mb-4 text-rose-500">
+                    <AlertCircle size={24} />
                   </div>
-                  <h3 className="text-xl font-bold mb-2">Rechazar Transacción</h3>
-                  <p className="text-sm text-slate-500 mb-4 leading-relaxed">
-                    ¿Estás seguro de que deseas rechazar esta solicitud de <strong className="text-slate-900">${(confirmingSession.session.pendingPayment?.totalUSD || confirmingSession.session.totalAmount || 0).toFixed(2)} USD</strong>? El mesero recibirá la notificación de rechazo.
+                  <h3 className="text-lg font-black mb-2 text-slate-900">Rechazar Transacción</h3>
+                  <p className="text-xs text-slate-500 mb-4 leading-relaxed">
+                    ¿Estás seguro de que deseas rechazar esta solicitud de <strong className="text-slate-900">{formatPrice(confirmingSession.session.pendingPayment?.totalUSD || confirmingSession.session.totalAmount || 0)}</strong>? El mesero recibirá la notificación de rechazo.
                   </p>
 
                   <div className="mb-6">
@@ -2177,27 +3001,36 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                       value={rejectionReasonInput}
                       onChange={e => setRejectionReasonInput(e.target.value)}
                       placeholder="Ej. Comprobante ilegible, monto equivocado..."
-                      className="w-full bg-slate-50 border border-slate-100 rounded-2xl p-4 outline-none focus:border-black font-medium text-sm"
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 outline-none focus:border-black font-medium text-xs text-slate-900"
                       disabled={isProcessing}
+                      autoFocus
                     />
                   </div>
 
                   <div className="flex gap-3">
                     <button
                       onClick={() => setConfirmingSession(null)}
-                      className="flex-1 py-4 px-5 bg-slate-50 hover:bg-slate-100 text-slate-500 font-bold text-xs uppercase tracking-wider rounded-xl transition-colors"
+                      className="flex-1 py-3.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs uppercase tracking-wider rounded-xl transition-colors cursor-pointer"
                       disabled={isProcessing}
                     >
                       Cancelar
                     </button>
                     <button
                       onClick={() => executeRejectPayment(confirmingSession.session)}
-                      className="flex-1 py-4 px-5 bg-rose-500 hover:bg-rose-600 text-white font-bold text-xs uppercase tracking-wider rounded-xl transition-colors flex items-center justify-center gap-2"
+                      className="flex-1 py-3.5 px-4 bg-rose-500 hover:bg-rose-600 text-white font-bold text-xs uppercase tracking-wider rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-rose-500/20"
                       disabled={isProcessing}
                     >
                       {isProcessing ? (
-                        <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                      ) : 'Rechazar Pago'}
+                        <>
+                          <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                          <span>Rechazando...</span>
+                        </>
+                      ) : (
+                        <>
+                          <X size={14} />
+                          <span>Rechazar Pago</span>
+                        </>
+                      )}
                     </button>
                   </div>
                 </>
@@ -2388,41 +3221,568 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                   <Printer size={18} />
                   <span>Imprimir Comanda</span>
                 </button>
-                <button 
-                  onClick={async () => {
-                    try {
-                      const totalUSD = deliveryOrders.reduce((sum, o) => sum + (o.price * o.quantity), 0);
-                      
-                      // Mark as completed
-                      await updateDoc(doc(db, 'sessions', viewingDeliveryOrder.id), {
-                        status: 'completed',
-                        paymentStatus: 'validated',
-                        'payment.totalUSD': totalUSD,
-                        'payment.timestamp': new Date().toISOString()
-                      });
-
-                      // Mark all orders as delivered
-                      const ordersRef = collection(db, 'sessions', viewingDeliveryOrder.id, 'accounts', 'default', 'orders');
-                      const orderSnaps = await getDocs(ordersRef);
-                      const promises = orderSnaps.docs.map(orderDoc => {
-                        return updateDoc(doc(db, 'sessions', viewingDeliveryOrder.id, 'accounts', 'default', 'orders', orderDoc.id), {
-                          status: 'delivered'
-                        });
-                      });
-                      await Promise.all(promises);
-
+                {viewingDeliveryOrder.paymentStatus === 'validated' ? (
+                  <button 
+                    onClick={() => handleMarkDeliveryAsDelivered(viewingDeliveryOrder)}
+                    className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white p-4 rounded-xl font-bold text-sm transition-all hover:scale-[1.02] flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/10 cursor-pointer"
+                  >
+                    <CheckCircle2 size={16} />
+                    <span>Marcar como Entregado</span>
+                  </button>
+                ) : (
+                  <button 
+                    onClick={() => {
+                      handleStartCajaPayment(viewingDeliveryOrder);
                       setViewingDeliveryOrder(null);
-                      showToast('✅ Pedido entregado y cerrado exitosamente.');
-                    } catch (err) {
-                      console.error('Error closing delivery session:', err);
-                      alert('Error al marcar como entregado.');
-                    }
-                  }}
-                  className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white p-4 rounded-xl font-bold text-sm transition-all hover:scale-[1.02] flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/10"
-                >
-                  <CheckCircle2 size={16} />
-                  Marcar como Entregado
-                </button>
+                    }}
+                    className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white p-4 rounded-xl font-bold text-sm transition-all hover:scale-[1.02] flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/10 cursor-pointer"
+                  >
+                    <DollarSign size={16} />
+                    <span>Cobrar y Entregar</span>
+                  </button>
+                )}
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* CAJA COMPREHENSIVE PAYMENT & CONFIRMATION PANEL (MATCHES POS GATEWAY IMAGE) */}
+      <AnimatePresence>
+        {cajaPayingSession && (
+          <div className="absolute inset-0 -m-4 sm:-m-6 md:-m-8 -mb-28 md:-mb-8 z-40 bg-[#F8F9FA] flex flex-col overflow-y-auto min-h-full">
+            <motion.div 
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="bg-[#F8F9FA] w-full min-h-full flex flex-col relative text-left"
+            >
+              {/* Header bar */}
+              <div className="bg-white px-6 sm:px-8 py-5 border-b border-slate-200/80 flex items-center justify-between gap-4 shrink-0 flex-wrap shadow-xs">
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setCajaPayingSession(null)}
+                    disabled={isSubmittingCajaPayment}
+                    className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <ArrowLeft size={15} />
+                    <span>Atrás</span>
+                  </button>
+
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight">
+                        Procesar Pago y Confirmación
+                      </h3>
+                      <span className="text-[9px] bg-slate-950 text-white font-black px-2 py-0.5 rounded-md uppercase tracking-wider">
+                        PASO FINAL
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-500 font-medium">
+                      {cajaPayingSession.type === 'delivery' || cajaPayingSession.deliveryType
+                        ? `Delivery / Pick Up • ${cajaPayingSession.customerName || 'Cliente'}`
+                        : `Mesa ${cajaPayingSession.tableNumber || cajaPayingSession.tableId} • Verificación de Cobro`
+                      }
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 bg-emerald-50 text-emerald-800 border border-emerald-200 px-3.5 py-1.5 rounded-full text-xs font-bold">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                  <span>Turno: {activeShift ? activeShift.shiftName : 'Turno General'}</span>
+                </div>
+              </div>
+
+              {/* Page Body - 2 Columns */}
+              <div className="p-6 sm:p-8 space-y-6 flex-1 max-w-7xl w-full mx-auto">
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+                  
+                  {/* LEFT COLUMN: Hero card, Coupon, Payment Methods */}
+                  <div className="space-y-5">
+                    {/* Dark Hero Card */}
+                    <div className="bg-[#0B1523] text-white rounded-3xl p-6 shadow-xl relative overflow-hidden">
+                      <div className="absolute top-0 right-0 w-48 h-48 bg-indigo-500/10 rounded-full blur-2xl pointer-events-none" />
+
+                      <div className="flex items-center justify-between mb-4 relative z-10">
+                        <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">
+                          RESUMEN TOTAL DE COMANDA
+                        </span>
+                        <span className="text-[10px] font-extrabold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 px-2.5 py-1 rounded-full font-mono">
+                          1 {activeCurrency} = {exchangeRate.toFixed(2)} Bs
+                        </span>
+                      </div>
+
+                      <div className="mb-5 relative z-10">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block mb-1">
+                          MONTO TOTAL ({activeCurrency})
+                        </span>
+                        <div className="text-4xl sm:text-5xl font-black text-white tracking-tight">
+                          {formatPrice(cajaPayingTotalUSD)}
+                        </div>
+                      </div>
+
+                      <div className="bg-[#142338] border border-slate-700/60 rounded-2xl p-4 flex items-center justify-between relative z-10">
+                        <div>
+                          <span className="text-[9px] font-black uppercase tracking-wider text-slate-400 block mb-0.5">
+                            EQUIVALENTE BOLÍVARES (VES)
+                          </span>
+                          <span className="text-2xl font-black text-emerald-400 font-mono">
+                            Bs. {(cajaPayingTotalUSD * exchangeRate).toFixed(2)}
+                          </span>
+                        </div>
+                        <Receipt size={26} className="text-slate-500 shrink-0" />
+                      </div>
+                    </div>
+
+                    {/* Coupon Box */}
+                    <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-xs space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-black uppercase tracking-wider text-indigo-700 flex items-center gap-1.5">
+                          <Ticket size={14} /> Cupón de Descuento
+                        </span>
+                        {cajaAppliedCoupon && (
+                          <span className="text-[10px] font-extrabold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+                            Aplicado: -{cajaAppliedCoupon.discountType === 'percentage' ? `${cajaAppliedCoupon.discountValue}%` : formatPrice(cajaAppliedCoupon.discountValue)}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={cajaCouponCode}
+                          onChange={e => {
+                            setCajaCouponCode(e.target.value.toUpperCase());
+                            setCajaCouponError(null);
+                          }}
+                          placeholder="CÓDIGO (EJ: BISTRO20)"
+                          className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold uppercase tracking-wider outline-none focus:border-indigo-600 focus:bg-white"
+                        />
+                        {cajaAppliedCoupon ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCajaAppliedCoupon(null);
+                              setCajaCouponCode('');
+                            }}
+                            className="bg-rose-50 hover:bg-rose-100 text-rose-700 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer border border-rose-200"
+                          >
+                            Quitar
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!cajaCouponCode.trim()) return;
+                              const found = (coupons || []).find((c: any) => c.code?.toUpperCase() === cajaCouponCode.trim().toUpperCase() && c.isActive);
+                              if (!found) {
+                                setCajaCouponError('Cupón inválido o inactivo');
+                                setCajaAppliedCoupon(null);
+                                return;
+                              }
+                              setCajaAppliedCoupon(found);
+                              setCajaCouponError(null);
+                              playSuccessSound();
+                            }}
+                            className="bg-slate-900 hover:bg-black text-white px-4 py-2 rounded-xl text-xs font-black transition-colors cursor-pointer"
+                          >
+                            Aplicar
+                          </button>
+                        )}
+                      </div>
+
+                      {cajaCouponError && (
+                        <p className="text-[10px] text-rose-600 font-bold">{cajaCouponError}</p>
+                      )}
+                    </div>
+
+                    {/* 1. Payment Method Selector */}
+                    <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-xs space-y-3">
+                      <span className="text-[11px] font-black uppercase tracking-wider text-slate-800 block">
+                        1. Selecciona Método de Pago
+                      </span>
+
+                      <div className="grid grid-cols-2 gap-2.5">
+                        {[
+                          { id: 'pago_movil', label: 'Pago Móvil', icon: '📱', badge: 'BS', defaultCurr: 'Bs' },
+                          { id: 'punto', label: 'Punto de Venta', icon: '💳', badge: 'BS', defaultCurr: 'Bs' },
+                          { id: 'divisa', label: 'Efectivo / Divisa', icon: '💵', badge: '$', defaultCurr: 'USD' },
+                          { id: 'efectivo_bs', label: 'Efectivo Bs', icon: '💵', badge: 'BS', defaultCurr: 'Bs' },
+                          { id: 'zelle', label: 'Zelle', icon: '📧', badge: '$', defaultCurr: 'USD' },
+                          { id: 'credito', label: 'Crédito (CRM)', icon: '📜', badge: 'CRM', defaultCurr: 'USD' }
+                        ].map(method => {
+                          const isSelected = cajaPaymentMethod === method.id;
+                          return (
+                            <button
+                              key={method.id}
+                              type="button"
+                              onClick={() => {
+                                setCajaPaymentMethod(method.id);
+                                setCajaPaymentCurrency(method.defaultCurr as 'Bs' | 'USD');
+                              }}
+                              className={`p-3 rounded-xl border text-left transition-all cursor-pointer relative flex flex-col justify-between h-16 ${
+                                isSelected
+                                  ? 'bg-[#0B1523] border-[#0B1523] text-white shadow-md'
+                                  : 'bg-slate-50 hover:bg-white border-slate-200 text-slate-700'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between w-full">
+                                <span className="text-base">{method.icon}</span>
+                                <span className={`text-[9px] font-black px-1.5 py-0.5 rounded ${
+                                  isSelected ? 'bg-white/20 text-white' : 'bg-slate-200/80 text-slate-700'
+                                }`}>
+                                  {method.badge}
+                                </span>
+                              </div>
+                              <span className="text-xs font-extrabold truncate">{method.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* RIGHT COLUMN: Official Bank Details, Transaction Verification, CRM, Confirm */}
+                  <div className="space-y-5">
+                    
+                    {/* Official Bank Info Card (Pago Móvil / Zelle) */}
+                    {cajaPaymentMethod === 'pago_movil' && (
+                      <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-4 space-y-3">
+                        <div className="flex items-center justify-between pb-2 border-b border-emerald-200/80">
+                          <div className="flex items-center gap-2">
+                            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
+                            <span className="text-[11px] font-black text-emerald-950 uppercase tracking-wider">
+                              Datos Pago Móvil Oficial
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const bank = (settings as any)?.pagoMovilBank || 'Banesco';
+                              const phone = (settings as any)?.pagoMovilPhone || '0412-1234567';
+                              const id = (settings as any)?.pagoMovilId || 'V-12345678';
+                              const amt = (cajaPayingTotalUSD * exchangeRate).toFixed(2);
+                              const text = `Banco: ${bank}\nTel: ${phone}\nCédula: ${id}\nMonto: Bs. ${amt}`;
+                              navigator.clipboard?.writeText(text);
+                              showToast('📋 Datos de Pago Móvil copiados');
+                            }}
+                            className="px-2.5 py-1 bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg text-[10px] font-black uppercase tracking-wider flex items-center gap-1 transition-colors cursor-pointer"
+                          >
+                            <Copy size={11} />
+                            <span>Copiar Datos 📋</span>
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                          <div className="bg-white/80 p-2.5 rounded-xl border border-emerald-100">
+                            <span className="text-[9px] uppercase font-black text-slate-400 block mb-0.5">Banco</span>
+                            <span className="font-extrabold text-slate-900 block truncate">{(settings as any)?.pagoMovilBank || 'Banesco'}</span>
+                          </div>
+                          <div className="bg-white/80 p-2.5 rounded-xl border border-emerald-100">
+                            <span className="text-[9px] uppercase font-black text-slate-400 block mb-0.5">Teléfono</span>
+                            <span className="font-mono font-bold text-slate-900 block truncate">{(settings as any)?.pagoMovilPhone || '0412-1234567'}</span>
+                          </div>
+                          <div className="bg-white/80 p-2.5 rounded-xl border border-emerald-100">
+                            <span className="text-[9px] uppercase font-black text-slate-400 block mb-0.5">Cédula / RIF</span>
+                            <span className="font-mono font-bold text-slate-900 block truncate">{(settings as any)?.pagoMovilId || 'V-12345678'}</span>
+                          </div>
+                          <div className="bg-white/80 p-2.5 rounded-xl border border-emerald-100">
+                            <span className="text-[9px] uppercase font-black text-slate-400 block mb-0.5">Monto Total Bs</span>
+                            <span className="font-mono font-black text-emerald-700 block truncate">Bs. {(cajaPayingTotalUSD * exchangeRate).toFixed(2)}</span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {cajaPaymentMethod === 'zelle' && (
+                      <div className="bg-indigo-50/70 border border-indigo-200 rounded-2xl p-4 space-y-3">
+                        <div className="flex items-center justify-between pb-2 border-b border-indigo-200/80">
+                          <div className="flex items-center gap-2">
+                            <span className="w-2.5 h-2.5 rounded-full bg-indigo-500" />
+                            <span className="text-[11px] font-black text-indigo-950 uppercase tracking-wider">
+                              Datos Zelle Oficial
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const email = (settings as any)?.zelleEmail || 'pagos@restaurante.com';
+                              const holder = (settings as any)?.zelleHolder || 'BistroFlow Inversiones';
+                              const amt = cajaPayingTotalUSD.toFixed(2);
+                              const text = `Zelle: ${email}\nTitular: ${holder}\nMonto: ${formatPrice(cajaPayingTotalUSD)} ${activeCurrency}`;
+                              navigator.clipboard?.writeText(text);
+                              showToast('📋 Datos de Zelle copiados');
+                            }}
+                            className="px-2.5 py-1 bg-white hover:bg-indigo-100 text-indigo-800 border border-indigo-300 rounded-lg text-[10px] font-black uppercase tracking-wider flex items-center gap-1 transition-colors cursor-pointer"
+                          >
+                            <Copy size={11} />
+                            <span>Copiar Datos 📋</span>
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-3 text-xs">
+                          <div className="bg-white/80 p-2.5 rounded-xl border border-indigo-100">
+                            <span className="text-[9px] uppercase font-black text-slate-400 block mb-0.5">Correo Zelle</span>
+                            <span className="font-mono font-bold text-slate-900 block truncate">{(settings as any)?.zelleEmail || 'pagos@restaurante.com'}</span>
+                          </div>
+                          <div className="bg-white/80 p-2.5 rounded-xl border border-indigo-100">
+                            <span className="text-[9px] uppercase font-black text-slate-400 block mb-0.5">Titular</span>
+                            <span className="font-extrabold text-slate-900 block truncate">{(settings as any)?.zelleHolder || 'BistroFlow Inversiones'}</span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* 2. Transaction Verification Box */}
+                    <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs space-y-4">
+                      <span className="text-[11px] font-black uppercase tracking-wider text-slate-800 block">
+                        2. Verificación de Transacción
+                      </span>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
+                            Moneda Recibida
+                          </label>
+                          <select
+                            value={cajaPaymentCurrency}
+                            onChange={e => setCajaPaymentCurrency(e.target.value as 'Bs' | 'USD')}
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:border-indigo-600 focus:bg-white cursor-pointer"
+                          >
+                            <option value="Bs">Bolívares (Bs)</option>
+                            <option value="USD">{activeCurrency === 'EUR' ? 'Euros (€ EUR)' : activeCurrency === 'USDT' ? 'USDT (Cripto)' : 'Dólares ($ USD)'}</option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
+                            Nº de Referencia {['pago_movil', 'punto', 'zelle'].includes(cajaPaymentMethod) && <span className="text-rose-500">*</span>}
+                          </label>
+                          <input
+                            type="text"
+                            value={cajaPaymentRef}
+                            onChange={e => setCajaPaymentRef(e.target.value)}
+                            placeholder="Ej. 849201"
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold font-mono text-slate-900 outline-none focus:border-indigo-600 focus:bg-white"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Cash Calculator if cash or divisa */}
+                      {(cajaPaymentMethod === 'divisa' || cajaPaymentMethod === 'efectivo_bs') && (
+                        <div className="bg-emerald-50/60 border border-emerald-100 rounded-2xl p-4 space-y-3">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[10px] font-black uppercase tracking-wider text-emerald-950">
+                              Calculadora de Vuelto (Efectivo {activeCurrency})
+                            </span>
+                            <div className="flex gap-1">
+                              {[10, 20, 50, 100].map(bill => (
+                                <button
+                                  key={bill}
+                                  type="button"
+                                  onClick={() => {
+                                    if (cajaPaymentCurrency === 'USD') setCajaCashReceivedUSD(String(bill));
+                                    else setCajaCashReceivedBs(String((bill * exchangeRate).toFixed(0)));
+                                  }}
+                                  className="px-2 py-0.5 bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded text-[10px] font-bold transition-colors cursor-pointer"
+                                >
+                                  +{activeCurrency === 'EUR' ? `${bill}€` : `${currencySymbol}${bill}`}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="text-[10px] font-bold text-slate-600 uppercase block mb-1">
+                              Monto Entregado por el Cliente ({cajaPaymentCurrency === 'USD' ? activeCurrency : 'Bs'})
+                            </label>
+                            <input
+                              type="number"
+                              step="any"
+                              value={cajaPaymentCurrency === 'USD' ? cajaCashReceivedUSD : cajaCashReceivedBs}
+                              onChange={e => {
+                                if (cajaPaymentCurrency === 'USD') setCajaCashReceivedUSD(e.target.value);
+                                else setCajaCashReceivedBs(e.target.value);
+                              }}
+                              placeholder={cajaPaymentCurrency === 'USD' ? formatPrice(cajaPayingTotalUSD) : formatBs(toBolivares(cajaPayingTotalUSD))}
+                              className="w-full bg-white border border-emerald-200 rounded-xl px-3 py-2 text-sm font-bold text-slate-900 outline-none focus:border-emerald-500 font-mono"
+                            />
+                          </div>
+
+                          {/* Calculated Change */}
+                          {(() => {
+                            const received = cajaPaymentCurrency === 'USD' ? Number(cajaCashReceivedUSD) : Number(cajaCashReceivedBs);
+                            const target = cajaPaymentCurrency === 'USD' ? cajaPayingTotalUSD : toBolivares(cajaPayingTotalUSD);
+                            if (received > target) {
+                              const change = received - target;
+                              return (
+                                <div className="pt-2 border-t border-emerald-200/60 flex items-center justify-between text-xs">
+                                  <span className="font-extrabold text-emerald-900">Vuelto a devolver:</span>
+                                  <span className="font-black text-emerald-800 bg-white px-2.5 py-1 rounded-lg border border-emerald-200 font-mono">
+                                    {cajaPaymentCurrency === 'USD' 
+                                      ? `${formatPrice(change)} (o ${formatBs(toBolivares(change))})`
+                                      : `${formatBs(change)} (o ${formatPrice(change / exchangeRate)})`
+                                    }
+                                  </span>
+                                </div>
+                              );
+                            }
+                            return null;
+                          })()}
+                        </div>
+                      )}
+
+                      {/* Voucher Upload Box */}
+                      <div>
+                        <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1.5">
+                          Comprobante / Captura de Pago (Opcional)
+                        </label>
+                        {cajaReceiptImage ? (
+                          <div className="relative rounded-2xl overflow-hidden border border-slate-200 bg-slate-50 p-2 flex items-center justify-between">
+                            <div className="flex items-center gap-3">
+                              <img src={cajaReceiptImage} alt="Voucher" className="w-12 h-12 object-cover rounded-xl border border-slate-200" />
+                              <span className="text-xs font-bold text-slate-700">Comprobante adjuntado</span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setCajaReceiptImage(null)}
+                              className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg text-xs font-bold transition-colors cursor-pointer"
+                            >
+                              <X size={14} />
+                            </button>
+                          </div>
+                        ) : (
+                          <label className="border-2 border-dashed border-slate-200 hover:border-indigo-400 rounded-2xl p-4 flex flex-col items-center justify-center gap-1.5 cursor-pointer bg-slate-50/50 hover:bg-indigo-50/30 transition-all text-center">
+                            <Upload size={18} className="text-slate-400" />
+                            <span className="text-xs font-bold text-slate-700">Adjuntar Foto de Comprobante / Voucher</span>
+                            <span className="text-[10px] text-slate-400">Soporta PNG, JPG o fotos tomadas con cámara</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={e => {
+                                const file = e.target.files?.[0];
+                                if (file) {
+                                  const reader = new FileReader();
+                                  reader.onloadend = () => setCajaReceiptImage(reader.result as string);
+                                  reader.readAsDataURL(file);
+                                }
+                              }}
+                            />
+                          </label>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* 3. CRM Client Control Box */}
+                    <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs space-y-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-black uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
+                          <User size={13} /> Control de Cliente (CRM)
+                        </span>
+                        <span className="text-[10px] font-bold text-slate-400 uppercase">(Opcional)</span>
+                      </div>
+
+                      {/* 3 Pills */}
+                      <div className="grid grid-cols-3 gap-2">
+                        {[
+                          { id: 'none', label: 'Sin Registro' },
+                          { id: 'existing', label: 'Elegir CRM' },
+                          { id: 'new', label: 'Nuevo Cliente' }
+                        ].map(mode => (
+                          <button
+                            key={mode.id}
+                            type="button"
+                            onClick={() => setCajaCrmMode(mode.id as any)}
+                            className={`py-2 px-2 text-center rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                              cajaCrmMode === mode.id
+                                ? 'bg-[#0B1523] text-white shadow-xs'
+                                : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                            }`}
+                          >
+                            {mode.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      {cajaCrmMode === 'existing' && (
+                        <div className="space-y-1 pt-1">
+                          <label className="text-[10px] font-bold text-slate-500 uppercase block">Seleccionar Cliente Registrado</label>
+                          <select
+                            value={cajaSelectedClientId}
+                            onChange={e => setCajaSelectedClientId(e.target.value)}
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:border-indigo-600 focus:bg-white cursor-pointer"
+                          >
+                            <option value="">-- Buscar / Seleccionar cliente --</option>
+                            {clientsList.map(c => (
+                              <option key={c.id} value={c.id}>
+                                {c.name || c.nombre} {c.phone ? `(${c.phone})` : ''} {c.cedula ? `- ${c.cedula}` : ''}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+
+                      {cajaCrmMode === 'new' && (
+                        <div className="space-y-2.5 pt-1">
+                          <div>
+                            <label className="text-[10px] font-bold text-slate-500 uppercase block mb-0.5">Nombre Completo *</label>
+                            <input
+                              type="text"
+                              value={cajaNewClientName}
+                              onChange={e => setCajaNewClientName(e.target.value)}
+                              placeholder="Ej. Juan Pérez"
+                              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:border-indigo-600 focus:bg-white"
+                            />
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label className="text-[10px] font-bold text-slate-500 uppercase block mb-0.5">Teléfono / WhatsApp</label>
+                              <input
+                                type="tel"
+                                value={cajaNewClientPhone}
+                                onChange={e => setCajaNewClientPhone(e.target.value)}
+                                placeholder="04141234567"
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:border-indigo-600 focus:bg-white"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-[10px] font-bold text-slate-500 uppercase block mb-0.5">Cédula / RIF</label>
+                              <input
+                                type="text"
+                                value={cajaNewClientCedula}
+                                onChange={e => setCajaNewClientCedula(e.target.value)}
+                                placeholder="V-12345678"
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:border-indigo-600 focus:bg-white"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Confirm Button */}
+                    <button
+                      type="button"
+                      onClick={handleConfirmCajaPayment}
+                      disabled={isSubmittingCajaPayment}
+                      className="w-full bg-[#0B1523] hover:bg-emerald-600 text-white py-4 px-6 rounded-2xl font-black text-sm uppercase tracking-wider flex items-center justify-center gap-2 transition-all shadow-xl shadow-slate-950/20 cursor-pointer disabled:opacity-50"
+                    >
+                      {isSubmittingCajaPayment ? (
+                        <>
+                          <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                          <span>Procesando y Sincronizando...</span>
+                        </>
+                      ) : (
+                        <>
+                          <CheckCircle2 size={18} className="text-emerald-400" />
+                          <span>Confirmar Pago ({formatPrice(cajaPayingTotalUSD)})</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
               </div>
             </motion.div>
           </div>
@@ -2497,9 +3857,9 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="text-xs font-bold text-slate-700 uppercase block mb-1">Fondo Inicial ($ USD)</label>
+                    <label className="text-xs font-bold text-slate-700 uppercase block mb-1">Fondo Inicial ({currencySymbol} {activeCurrency})</label>
                     <div className="relative">
-                      <span className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-slate-400">$</span>
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-slate-400">{currencySymbol}</span>
                       <input
                         type="number"
                         step="0.01"
@@ -2614,9 +3974,9 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                 {/* Amounts Dual */}
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="text-[10px] font-black uppercase text-slate-500 block mb-1">Monto en USD ($) *</label>
+                    <label className="text-[10px] font-black uppercase text-slate-500 block mb-1">Monto en {activeCurrency} ({currencySymbol}) *</label>
                     <div className="relative">
-                      <DollarSign size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-slate-400 text-xs">{currencySymbol}</span>
                       <input
                         type="number"
                         step="0.01"
@@ -2855,6 +4215,59 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
               </div>
 
               <div className="p-6 space-y-6 overflow-y-auto scrollbar-thin flex-1 min-h-0">
+                {/* Blocking banner if open unclosed accounts exist */}
+                {openUnclosedSessions.length > 0 && (
+                  <div className="bg-rose-50 border-2 border-rose-300 rounded-2xl p-5 space-y-3 shadow-xs">
+                    <div className="flex items-center gap-2.5 text-rose-700 font-black text-sm">
+                      <AlertTriangle size={20} className="shrink-0 text-rose-600 animate-bounce" />
+                      <span>⛔ CIERRE DE CAJA BLOQUEADO ({openUnclosedSessions.length} Cuentas / Pedidos Abiertos)</span>
+                    </div>
+                    <p className="text-xs text-rose-800 leading-relaxed font-medium">
+                      No es posible realizar el Cierre y Arqueo de Caja porque aún existen cuentas abiertas o con cobro pendiente. Por favor procesa o liquida el pago de estas cuentas antes de cerrar el turno.
+                    </p>
+
+                    <div className="bg-white rounded-xl p-3 border border-rose-200 space-y-2 max-h-48 overflow-y-auto">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-rose-500 block">Listado de Cuentas Pendientes:</span>
+                      {openUnclosedSessions.map(s => {
+                        const isDelivery = isDeliverySession(s);
+                        const matchedTable = tables.find(t => t.id === s.tableId || String(t.number) === String(s.tableNumber) || String(t.number) === String(s.tableId));
+                        const label = isDelivery 
+                          ? `🛵 Delivery/Pickup: ${s.customerName || 'Cliente'} (#${s.orderNumber || s.id.slice(-4).toUpperCase()})`
+                          : `🪑 ${matchedTable ? `Mesa ${matchedTable.number}` : s.tableName || (s.tableNumber ? `Mesa ${s.tableNumber}` : `Mesa ${s.tableId}`)}`;
+                        const totalUSD = s.totalAmount || s.pendingPayment?.totalUSD || 0;
+
+                        return (
+                          <div key={s.id} className="flex justify-between items-center text-xs p-2.5 bg-rose-50/50 rounded-xl border border-rose-100/80">
+                            <div className="flex flex-col">
+                              <span className="font-extrabold text-slate-900">{label}</span>
+                              <span className="text-[10px] text-slate-500 font-medium">
+                                {s.paymentStatus === 'pending_validation' ? '🟡 Pago Por Validar' : '🔴 Sin Cobrar / Mesa Abierta'}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-black text-rose-700 font-mono">{formatPrice(totalUSD)}</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setIsClosingShiftModalOpen(false);
+                                  if (isDelivery) {
+                                    setActiveTab('delivery_pickup');
+                                  } else {
+                                    setActiveTab('tables');
+                                  }
+                                }}
+                                className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[10px] font-bold cursor-pointer transition-colors"
+                              >
+                                Ir a Cuenta ➔
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {/* System calculated expected totals */}
                 <div className="bg-slate-50 p-5 rounded-2xl border border-slate-200/80 space-y-3">
                   <h4 className="text-xs font-black uppercase tracking-widest text-slate-500 flex items-center justify-between">
@@ -2866,39 +4279,39 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
 
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
                     <div className="bg-white p-3 rounded-xl border border-slate-100">
-                      <span className="text-[10px] text-slate-400 font-bold uppercase block">Efectivo USD</span>
-                      <span className="font-black text-slate-900">${shiftCashUSD.toFixed(2)}</span>
+                      <span className="text-[10px] text-slate-400 font-bold uppercase block">Efectivo {activeCurrency}</span>
+                      <span className="font-black text-slate-900">{formatPrice(shiftCashUSD)}</span>
                     </div>
                     <div className="bg-white p-3 rounded-xl border border-slate-100">
                       <span className="text-[10px] text-slate-400 font-bold uppercase block">Efectivo Bs</span>
-                      <span className="font-black text-slate-900">Bs. {shiftCashBs.toFixed(2)}</span>
+                      <span className="font-black text-slate-900">{formatBs(shiftCashBs)}</span>
                     </div>
                     <div className="bg-white p-3 rounded-xl border border-slate-100">
                       <span className="text-[10px] text-slate-400 font-bold uppercase block">Pago Móvil</span>
-                      <span className="font-black text-slate-900">${shiftPagoMovilUSD.toFixed(2)}</span>
+                      <span className="font-black text-slate-900">{formatPrice(shiftPagoMovilUSD)}</span>
                     </div>
                     <div className="bg-white p-3 rounded-xl border border-slate-100">
                       <span className="text-[10px] text-slate-400 font-bold uppercase block">Zelle</span>
-                      <span className="font-black text-slate-900">${shiftZelleUSD.toFixed(2)}</span>
+                      <span className="font-black text-slate-900">{formatPrice(shiftZelleUSD)}</span>
                     </div>
                     <div className="bg-white p-3 rounded-xl border border-slate-100">
                       <span className="text-[10px] text-slate-400 font-bold uppercase block">Punto de Venta</span>
-                      <span className="font-black text-slate-900">${shiftTarjetaUSD.toFixed(2)}</span>
+                      <span className="font-black text-slate-900">{formatPrice(shiftTarjetaUSD)}</span>
                     </div>
                     <div className="bg-white p-3 rounded-xl border border-slate-100">
                       <span className="text-[10px] text-slate-400 font-bold uppercase block">Crédito</span>
-                      <span className="font-black text-amber-700">${shiftCreditoUSD.toFixed(2)}</span>
+                      <span className="font-black text-amber-700">{formatPrice(shiftCreditoUSD)}</span>
                     </div>
                   </div>
 
                   <div className="pt-2 border-t border-slate-200 grid grid-cols-2 gap-3 font-mono">
                     <div>
-                      <span className="text-[10px] text-slate-500 uppercase font-bold block">Esperado en Caja ($ USD)</span>
-                      <span className="text-lg font-black text-slate-900">${expectedShiftCashUSD.toFixed(2)}</span>
+                      <span className="text-[10px] text-slate-500 uppercase font-bold block">Esperado en Caja ({currencySymbol} {activeCurrency})</span>
+                      <span className="text-lg font-black text-slate-900">{formatPrice(expectedShiftCashUSD)}</span>
                     </div>
                     <div>
                       <span className="text-[10px] text-slate-500 uppercase font-bold block">Esperado en Caja (Bs.)</span>
-                      <span className="text-lg font-black text-rose-600">Bs. {expectedShiftCashBs.toFixed(2)}</span>
+                      <span className="text-lg font-black text-rose-600">{formatBs(expectedShiftCashBs)}</span>
                     </div>
                   </div>
                 </div>
@@ -2912,9 +4325,9 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <label className="text-xs font-bold text-slate-700 uppercase block mb-1">Efectivo Contado ($ USD) *</label>
+                      <label className="text-xs font-bold text-slate-700 uppercase block mb-1">Efectivo Contado ({currencySymbol} {activeCurrency}) *</label>
                       <div className="relative">
-                        <span className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-slate-400">$</span>
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-slate-400">{currencySymbol}</span>
                         <input
                           type="number"
                           step="0.01"
@@ -2953,13 +4366,13 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                       isExact ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : isSurplus ? 'bg-blue-50 border-blue-200 text-blue-900' : 'bg-rose-50 border-rose-200 text-rose-900'
                     }`}>
                       <div>
-                        <span className="text-[10px] uppercase font-black tracking-wider block">Resultado del Arqueo ($ USD)</span>
+                        <span className="text-[10px] uppercase font-black tracking-wider block">Resultado del Arqueo ({currencySymbol} {activeCurrency})</span>
                         <span className="font-black text-lg">
-                          {isExact ? '✨ Caja Cuadrada Exacta' : isSurplus ? `🟢 Sobrante de Caja: +$${diffUSD.toFixed(2)}` : `🔴 Faltante de Caja: -$${Math.abs(diffUSD).toFixed(2)}`}
+                          {isExact ? '✨ Caja Cuadrada Exacta' : isSurplus ? `🟢 Sobrante de Caja: +${formatPrice(diffUSD)}` : `🔴 Faltante de Caja: -${formatPrice(Math.abs(diffUSD))}`}
                         </span>
                       </div>
                       <div className="text-right font-mono font-bold text-sm">
-                        Diferencia: {diffUSD >= 0 ? '+' : ''}${diffUSD.toFixed(2)}
+                        Diferencia: {diffUSD >= 0 ? '+' : '-'}{formatPrice(Math.abs(diffUSD))}
                       </div>
                     </div>
                   );
@@ -2979,17 +4392,24 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
 
               <div className="p-4 pb-6 sm:p-6 bg-slate-50 border-t border-slate-100 flex gap-3 shrink-0 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
                 <button
+                  type="button"
                   onClick={() => setIsClosingShiftModalOpen(false)}
-                  className="flex-1 py-3 px-4 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-xl font-bold text-xs uppercase tracking-wider"
+                  className="flex-1 py-3 px-4 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-xl font-bold text-xs uppercase tracking-wider cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
+                  type="button"
                   onClick={handleCloseShift}
-                  className="flex-1 py-3 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-black text-xs uppercase tracking-wider shadow-lg transition-all flex items-center justify-center gap-2"
+                  disabled={openUnclosedSessions.length > 0 || isSubmittingShift}
+                  className={`flex-1 py-3 px-4 rounded-xl font-black text-xs uppercase tracking-wider shadow-lg transition-all flex items-center justify-center gap-2 ${
+                    openUnclosedSessions.length > 0 || isSubmittingShift
+                      ? 'bg-slate-300 text-slate-500 cursor-not-allowed shadow-none border border-slate-300'
+                      : 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer'
+                  }`}
                 >
                   <Lock size={16} />
-                  <span>Confirmar Cierre Z</span>
+                  <span>{openUnclosedSessions.length > 0 ? `⛔ Bloqueado (${openUnclosedSessions.length} Cuentas)` : 'Confirmar Cierre Z'}</span>
                 </button>
               </div>
             </motion.div>
@@ -3120,15 +4540,24 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
   );
 }
 
-function PendingPaymentCard({ session, exchangeRate, onShowReceipt, onApprove, onReject }: { 
+function PendingPaymentCard({ 
+  session, 
+  exchangeRate, 
+  onShowReceipt, 
+  onApprove, 
+  onReject,
+  isProcessing = false
+}: { 
   key?: any;
   session: any; 
   exchangeRate: number; 
   onShowReceipt: (src: string) => void;
   onApprove: () => void; 
   onReject: () => void; 
+  isProcessing?: boolean;
 }) {
   const { tables } = useRestaurantData();
+  const { formatPrice, activeCurrency, currencySymbol } = useCurrency();
   const [items, setItems] = useState<any[]>([]);
 
   useEffect(() => {
@@ -3165,7 +4594,7 @@ function PendingPaymentCard({ session, exchangeRate, onShowReceipt, onApprove, o
               'bg-emerald-50 text-emerald-700'
             }`}>
               {paymentMethod === 'zelle' ? '📧 Zelle' : 
-               ['cash', 'efectivo', 'divisa', 'efectivo_usd'].includes(paymentMethod.toLowerCase()) ? '💵 Divisa / Efectivo $' :
+               ['cash', 'efectivo', 'divisa', 'efectivo_usd'].includes(paymentMethod.toLowerCase()) ? `💵 Divisa / Efectivo ${currencySymbol}` :
                paymentMethod === 'mixto' ? '🔄 Mixto' : '📱 Pago Móvil'}
             </span>
             {paymentMethod === 'mixto' ? (
@@ -3236,7 +4665,7 @@ function PendingPaymentCard({ session, exchangeRate, onShowReceipt, onApprove, o
             <button 
               type="button"
               onClick={() => onShowReceipt(receiptImage)}
-              className="flex items-center gap-1.5 text-xs text-indigo-600 font-extrabold hover:underline bg-indigo-50 border border-indigo-100 px-3 py-1.5 rounded-xl transition-all"
+              className="flex items-center gap-1.5 text-xs text-indigo-600 font-extrabold hover:underline bg-indigo-50 border border-indigo-100 px-3 py-1.5 rounded-xl transition-all cursor-pointer"
             >
               <Eye size={14} />
               Ver Imagen de Comprobante
@@ -3251,7 +4680,7 @@ function PendingPaymentCard({ session, exchangeRate, onShowReceipt, onApprove, o
                   <span className="uppercase font-bold text-slate-700">{p.method.replace('_', ' ')}</span>
                   <div className="flex gap-2">
                     <span className="text-slate-400 font-mono">{p.reference || '-'}</span>
-                    <span className="font-bold text-slate-900">${p.amountUSD.toFixed(2)} <span className="text-[9px] text-slate-400 font-medium">({p.currency === "Bs" ? `Bs. ${(p.amountUSD * exchangeRate).toFixed(2)}` : "USD"})</span></span>
+                    <span className="font-bold text-slate-900">{formatPrice(p.amountUSD)} <span className="text-[9px] text-slate-400 font-medium">({p.currency === "Bs" ? `Bs. ${(p.amountUSD * exchangeRate).toFixed(2)}` : activeCurrency})</span></span>
                   </div>
                 </div>
               ))}
@@ -3265,11 +4694,11 @@ function PendingPaymentCard({ session, exchangeRate, onShowReceipt, onApprove, o
             {session.couponCode && (
               <div className="flex items-center justify-between text-xs text-emerald-700 font-bold mb-1 bg-emerald-50 px-2 py-0.5 rounded-lg border border-emerald-200">
                 <span>🏷️ Cupón ({session.couponCode}):</span>
-                <span>-${(session.couponDiscountUSD || 0).toFixed(2)}</span>
+                <span>-{formatPrice(session.couponDiscountUSD || 0)}</span>
               </div>
             )}
             <div className="flex items-baseline justify-between">
-              <span className="text-2xl font-black text-black">${totalAmount.toFixed(2)}</span>
+              <span className="text-2xl font-black text-black">{formatPrice(totalAmount)}</span>
               <span className="text-xs font-bold text-slate-500">Bs. {(totalAmount * exchangeRate).toFixed(2)}</span>
             </div>
           </div>
@@ -3283,7 +4712,7 @@ function PendingPaymentCard({ session, exchangeRate, onShowReceipt, onApprove, o
                 items.map((item, idx) => (
                   <div key={idx} className="flex justify-between text-xs text-slate-700">
                     <span className="font-semibold">{item.quantity}x <span className="font-normal text-slate-600">{item.itemName}</span></span>
-                    <span className="font-mono text-slate-500">${(item.price * item.quantity).toFixed(2)}</span>
+                    <span className="font-mono text-slate-500">{formatPrice(item.price * item.quantity)}</span>
                   </div>
                 ))
               )}
@@ -3295,25 +4724,37 @@ function PendingPaymentCard({ session, exchangeRate, onShowReceipt, onApprove, o
       <div className="flex flex-col sm:flex-row gap-3 pt-6 sm:justify-end">
         <button 
           onClick={onReject}
-          className="w-full sm:w-auto px-5 py-3 rounded-xl border border-slate-100 hover:border-rose-100 hover:bg-rose-50 text-rose-500 font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all"
+          disabled={isProcessing}
+          className="w-full sm:w-auto px-5 py-3 rounded-xl border border-slate-200 hover:border-rose-100 hover:bg-rose-50 text-rose-500 font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <X size={14} />
-          Rechazar Pago
+          <span>Rechazar Pago</span>
         </button>
 
         <button 
           onClick={onApprove}
-          className="w-full sm:w-auto px-6 py-3 rounded-xl bg-black hover:bg-indigo-600 hover:scale-[1.01] text-white font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all shadow-lg shadow-black/10"
+          disabled={isProcessing}
+          className="w-full sm:w-auto px-6 py-3 rounded-xl bg-black hover:bg-emerald-600 hover:scale-[1.01] text-white font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-all shadow-lg shadow-black/10 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
         >
-          <Check size={14} />
-          Validar Pago
+          {isProcessing ? (
+            <>
+              <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+              <span>Validando...</span>
+            </>
+          ) : (
+            <>
+              <Check size={14} />
+              <span>Validar Pago</span>
+            </>
+          )}
         </button>
       </div>
     </motion.div>
   );
 }
 
-function CajaTableSessionCard({ session, tables, exchangeRate, onViewDelivery, onOpenTransfer }: { key?: any; session: any; tables: any[]; exchangeRate: number; onViewDelivery?: (session: any) => void; onOpenTransfer?: (session: any) => void }) {
+function CajaTableSessionCard({ session, tables, exchangeRate, onViewDelivery, onOpenTransfer, onPayAndCloseSession }: { key?: any; session: any; tables: any[]; exchangeRate: number; onViewDelivery?: (session: any) => void; onOpenTransfer?: (session: any) => void; onPayAndCloseSession?: (session: any) => void }) {
+  const { formatPrice } = useCurrency();
   const isDelivery = session.type === 'delivery' || session.tableId?.startsWith('delivery');
   const [orders, setOrders] = useState<any[]>([]);
 
@@ -3377,7 +4818,7 @@ function CajaTableSessionCard({ session, tables, exchangeRate, onViewDelivery, o
           <div className="bg-white p-4 rounded-2xl border border-amber-100/50 flex justify-between items-center">
             <div>
               <span className="text-[9px] text-slate-400 uppercase font-black block">Total del Pedido</span>
-              <span className="text-lg font-black text-slate-900">${totalUSD.toFixed(2)}</span>
+              <span className="text-lg font-black text-slate-900">{formatPrice(totalUSD)}</span>
             </div>
             <div className="text-right">
               <span className="text-[9px] text-slate-400 uppercase font-black block">En Bolívares</span>
@@ -3429,7 +4870,7 @@ function CajaTableSessionCard({ session, tables, exchangeRate, onViewDelivery, o
           <div className="flex items-center gap-1.5 flex-wrap justify-end">
             <button
               onClick={() => onOpenTransfer?.(session)}
-              className="px-3 py-1 rounded-xl bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 font-extrabold text-xs flex items-center gap-1.5 transition-colors cursor-pointer border border-slate-200/60"
+              className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 font-extrabold text-xs flex items-center gap-1.5 transition-colors cursor-pointer border border-slate-200/60"
               title="Mover de mesa o unir cuentas"
             >
               <RotateCcw size={13} className="rotate-90 text-indigo-500" />
@@ -3437,42 +4878,12 @@ function CajaTableSessionCard({ session, tables, exchangeRate, onViewDelivery, o
             </button>
 
             <button
-              onClick={async () => {
-                const tblNum = session.tableNumber || session.tableId;
-                if (!confirm(`¿Estás seguro de forzar el cierre y liberar la Mesa ${tblNum}?`)) return;
-
-                const activeSnap = await getDocs(query(collection(db, 'sessions'), where('status', '==', 'active')));
-                const activeList = activeSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-
-                const matchingSessions = activeList.filter((s: any) => 
-                  s.tableId === session.tableId || 
-                  String(s.tableNumber) === String(session.tableNumber) || 
-                  s.tableId === String(session.tableNumber) || 
-                  s.tableId === `table-${session.tableNumber}` || 
-                  s.tableId === `Mesa ${session.tableNumber}`
-                );
-
-                for (const s of matchingSessions) {
-                  await updateDoc(doc(db, 'sessions', s.id), { status: 'completed', paymentStatus: 'validated' }).catch(() => {});
-                }
-
-                const matchingTables = tables.filter(t => t.id === session.tableId || String(t.number) === String(session.tableNumber));
-                for (const mt of matchingTables) {
-                  await updateDoc(doc(db, 'tables', mt.id), { status: 'free' }).catch(() => {});
-                }
-                await updateDoc(doc(db, 'tables', session.tableId), { status: 'free' }).catch(() => {});
-
-                const reviewerName = localStorage.getItem('demo_user_name') || 'Caja';
-                await logAction('finance', reviewerName, 'Liberó mesa manualmente', `Mesa ${tblNum}`);
-
-                playSuccessSound();
-                alert(`⚡ Mesa ${tblNum} liberada y cerrada exitosamente.`);
-              }}
-              className="px-2.5 py-1 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-extrabold text-xs flex items-center gap-1 transition-colors cursor-pointer border border-rose-200/60"
-              title="Forzar liberación de esta mesa"
+              onClick={() => onPayAndCloseSession?.(session)}
+              className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs flex items-center gap-1.5 transition-all shadow-sm shadow-emerald-600/20 cursor-pointer"
+              title="Cobrar cuenta en caja y cerrar/liberar mesa"
             >
-              <X size={13} className="text-rose-600" />
-              <span>Liberar Mesa</span>
+              <DollarSign size={13} className="text-white" />
+              <span>Cobrar y Cerrar Mesa</span>
             </button>
           </div>
         </div>
@@ -3488,6 +4899,7 @@ function CajaTableSessionCard({ session, tables, exchangeRate, onViewDelivery, o
 }
 
 function CajaAccountRow({ sessionId, account, exchangeRate }: { key?: any; sessionId: string; account: any; exchangeRate: number }) {
+  const { formatPrice } = useCurrency();
   const [orders, setOrders] = useState<any[]>([]);
 
   useEffect(() => {
@@ -3539,7 +4951,7 @@ function CajaAccountRow({ sessionId, account, exchangeRate }: { key?: any; sessi
       </div>
 
       <div className="text-right flex flex-col items-end shrink-0">
-        <span className="text-sm font-black text-slate-900">${totalUSD.toFixed(2)}</span>
+        <span className="text-sm font-black text-slate-900">{formatPrice(totalUSD)}</span>
         <span className="text-[9px] font-bold text-rose-600">Bs. {totalBs.toFixed(2)}</span>
       </div>
     </div>
@@ -3555,6 +4967,7 @@ function CreditApprovalCard({ session, exchangeRate, currentUser, onApprove, onR
   onReject: () => void; 
 }) {
   const { tables, settings } = useRestaurantData();
+  const { formatPrice } = useCurrency();
   const client = session.pendingPayment?.creditClient || {};
   const totalAmount = session.pendingPayment?.totalUSD || session.totalAmount || 0;
 
@@ -3628,7 +5041,7 @@ function CreditApprovalCard({ session, exchangeRate, currentUser, onApprove, onR
           <div>
             <span className="text-[9px] font-black uppercase tracking-widest text-slate-400 block mb-1">Monto del Crédito</span>
             <div className="flex items-baseline justify-between">
-              <span className="text-2xl font-black text-rose-700">${totalAmount.toFixed(2)}</span>
+              <span className="text-2xl font-black text-rose-700">{formatPrice(totalAmount)}</span>
               <span className="text-xs font-bold text-slate-500">Bs. {(totalAmount * exchangeRate).toFixed(2)}</span>
             </div>
           </div>

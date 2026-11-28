@@ -68,16 +68,36 @@ export const inventoryService = {
           }
         }
 
-        // A.2) Process Combo items directly matching inventory (e.g. drinks, bottles)
+        // A.2) Process Combo items: deduct both child menu item recipes AND direct inventory matches (e.g. drinks, bottles)
         if (menuItem.isCombo && menuItem.comboItems && Array.isArray(menuItem.comboItems)) {
           for (const ci of menuItem.comboItems) {
-            const matchedDirect = allIngredients.find(ing => 
-              ing.name.toLowerCase().trim() === ci.name.toLowerCase().trim() ||
-              ci.name.toLowerCase().includes(ing.name.toLowerCase().trim())
-            );
-            if (matchedDirect && !deductionsMap.has(matchedDirect.id)) {
-              const currentQty = deductionsMap.get(matchedDirect.id) || 0;
-              deductionsMap.set(matchedDirect.id, currentQty + ((ci.quantity || 1) * quantity));
+            const comboItemQty = (ci.quantity || 1) * quantity;
+            let deductedFromRecipe = false;
+
+            if (ci.menuItemId && ci.menuItemId !== menuItemId) {
+              const childDoc = await transaction.get(doc(db, 'menu', ci.menuItemId));
+              if (childDoc.exists()) {
+                const childItem = childDoc.data() as MenuItem;
+                if (childItem.recipe && Array.isArray(childItem.recipe) && childItem.recipe.length > 0) {
+                  for (const rItem of childItem.recipe) {
+                    if (excludedIngredientIds.includes(rItem.ingredientId)) continue;
+                    const currentQty = deductionsMap.get(rItem.ingredientId) || 0;
+                    deductionsMap.set(rItem.ingredientId, currentQty + (rItem.quantity * comboItemQty));
+                    deductedFromRecipe = true;
+                  }
+                }
+              }
+            }
+
+            if (!deductedFromRecipe) {
+              const matchedDirect = allIngredients.find(ing => 
+                ing.name.toLowerCase().trim() === ci.name.toLowerCase().trim() ||
+                ci.name.toLowerCase().includes(ing.name.toLowerCase().trim())
+              );
+              if (matchedDirect) {
+                const currentQty = deductionsMap.get(matchedDirect.id) || 0;
+                deductionsMap.set(matchedDirect.id, currentQty + comboItemQty);
+              }
             }
           }
         }

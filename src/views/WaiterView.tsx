@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
+import { inventoryService } from '../services/inventoryService';
 import { 
   Users, 
   Plus, 
@@ -24,6 +25,7 @@ import {
   Star,
   Scissors,
   UserCheck,
+  UserPlus,
   Lock,
   AlertTriangle,
   Ticket,
@@ -135,6 +137,16 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
       console.error('Error loading ready orders:', err);
     });
     return () => unsub();
+  }, []);
+
+  // CRM Clients state
+  const [clients, setClients] = useState<any[]>([]);
+
+  useEffect(() => {
+    const unsubClients = onSnapshot(collection(db, 'clients'), (snap) => {
+      setClients(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+    });
+    return () => unsubClients();
   }, []);
 
   const categories = ['All', ...new Set(menu.map(m => m.category))];
@@ -277,6 +289,44 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
   const [deliveryPaymentReference, setDeliveryPaymentReference] = useState('');
   const [deliveryReceiptImage, setDeliveryReceiptImage] = useState<string | null>(null);
 
+  // Delivery CRM & Creation states
+  const [deliveryClientMode, setDeliveryClientMode] = useState<'crm' | 'new'>('crm');
+  const [crmClientSearch, setCrmClientSearch] = useState('');
+  const [selectedDeliveryCrmClient, setSelectedDeliveryCrmClient] = useState<any | null>(null);
+  const [saveNewClientToCrm, setSaveNewClientToCrm] = useState(true);
+  const [deliveryPaymentChoice, setDeliveryPaymentChoice] = useState<'on_delivery' | 'preset'>('on_delivery');
+
+  const filteredCrmClients = useMemo(() => {
+    if (!crmClientSearch.trim()) {
+      return (clients || []).slice(0, 10);
+    }
+    const q = crmClientSearch.toLowerCase().trim();
+    return (clients || []).filter(c => {
+      const matchName = c.name?.toLowerCase().includes(q);
+      const matchPhone = c.phone?.toLowerCase().includes(q);
+      const matchCedula = c.cedula?.toString().toLowerCase().includes(q);
+      const matchAddress = c.address?.toLowerCase().includes(q);
+      return matchName || matchPhone || matchCedula || matchAddress;
+    }).slice(0, 15);
+  }, [clients, crmClientSearch]);
+
+  const handleSelectDeliveryClient = (c: any) => {
+    setSelectedDeliveryCrmClient(c);
+    setDeliveryName(c.name || '');
+    setDeliveryPhone(c.phone || '');
+    if (c.address) {
+      setDeliveryAddress(c.address);
+    }
+  };
+
+  const handleClearSelectedDeliveryClient = () => {
+    setSelectedDeliveryCrmClient(null);
+    setDeliveryName('');
+    setDeliveryPhone('');
+    setDeliveryAddress('');
+    setCrmClientSearch('');
+  };
+
   // Editing delivery states
   const [isEditingDeliveryInfo, setIsEditingDeliveryInfo] = useState<any | null>(null);
   const [editCustomerName, setEditCustomerName] = useState('');
@@ -339,16 +389,9 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
 
   const createDelivery = async () => {
     if (isSubmittingDelivery) return;
-    if (!deliveryName.trim()) return;
-    if (deliveryPaymentMethod !== 'Efectivo') {
-      if (!deliveryPaymentReference.trim()) {
-        alert('Por favor ingresa la referencia de pago.');
-        return;
-      }
-      if (!deliveryReceiptImage) {
-        alert('Es obligatorio adjuntar la captura o foto del comprobante de pago.');
-        return;
-      }
+    if (!deliveryName.trim()) {
+      alert('Por favor ingresa o selecciona el nombre del cliente.');
+      return;
     }
 
     setIsSubmittingDelivery(true);
@@ -363,21 +406,42 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
       const isDeliveryMode = deliveryType === 'delivery';
       const fee = isDeliveryMode ? (activeZone?.priceUSD || 0) : 0;
 
+      // If user opted to register a new client into CRM
+      let savedClientId = selectedDeliveryCrmClient?.id || null;
+      if (!selectedDeliveryCrmClient && saveNewClientToCrm && deliveryName.trim()) {
+        try {
+          const newDocRef = await addDoc(collection(db, 'clients'), {
+            name: deliveryName.trim(),
+            phone: deliveryPhone.trim(),
+            address: isDeliveryMode ? deliveryAddress.trim() : '',
+            createdAt: new Date().toISOString(),
+            sentiment: 'happy',
+            notes: 'Registrado desde Pedido Express / Delivery',
+            totalOrders: 1,
+            totalSpent: fee
+          });
+          savedClientId = newDocRef.id;
+        } catch (e) {
+          console.error("Error guardando cliente en CRM:", e);
+        }
+      }
+
       const docRef = await addDoc(collection(db, 'sessions'), {
         tableId: 'delivery',
         type: 'delivery',
+        clientId: savedClientId,
         customerName: deliveryName.trim(),
         deliveryType: deliveryType,
         customerPhone: deliveryPhone.trim(),
-        customerAddress: isDeliveryMode ? deliveryAddress.trim() : 'Retiro en Local (Pick Up)',
+        customerAddress: isDeliveryMode ? (deliveryAddress.trim() || 'Dirección por confirmar') : 'Retiro en Local (Pick Up)',
         deliveryZoneId: isDeliveryMode ? (activeZone?.id || '') : '',
         deliveryZoneName: isDeliveryMode ? (activeZone?.name || '') : '',
         deliveryFee: fee,
         deliveryReference: isDeliveryMode ? deliveryReference.trim() : '',
         whatsappLocation: isDeliveryMode ? deliveryWhatsappLocation.trim() : '',
-        paymentMethod: deliveryPaymentMethod,
-        paymentReference: deliveryPaymentReference.trim(),
-        paymentReceiptImage: deliveryPaymentMethod === 'Efectivo' ? null : deliveryReceiptImage,
+        paymentMethod: deliveryPaymentChoice === 'preset' ? deliveryPaymentMethod : 'Por Cobrar',
+        paymentReference: deliveryPaymentChoice === 'preset' ? deliveryPaymentReference.trim() : '',
+        paymentReceiptImage: (deliveryPaymentChoice === 'preset' && deliveryPaymentMethod !== 'Efectivo') ? deliveryReceiptImage : null,
         paymentStatus: 'pending',
         orderNumber: Math.floor(1000 + Math.random() * 9000),
         startTime: new Date().toISOString(),
@@ -390,8 +454,9 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
       });
       
       const waiterName = currentUser?.name || localStorage.getItem('demo_user_name') || 'Mesero';
-      await logAction('order', waiterName, 'Creó delivery manual', `Para: ${deliveryName.trim()} | Tipo: ${deliveryType === 'delivery' ? 'Delivery' : 'Pick Up'} | Fee: $${fee.toFixed(2)}`);
+      await logAction('order', waiterName, 'Creó pedido express / delivery', `Para: ${deliveryName.trim()} | Tipo: ${deliveryType === 'delivery' ? 'Delivery' : 'Pick Up'} | Envío: ${formatPrice(fee)} ${activeCurrency}`);
 
+      // Instantly open the order comanda so they can load dishes & beverages!
       setSelectedTable({ id: 'delivery-' + docRef.id, number: deliveryName.trim(), capacity: 1, status: 'occupied' });
       setActiveAccountId('default');
       setIsCreatingDelivery(false);
@@ -403,8 +468,12 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
       setDeliveryPaymentMethod('Efectivo');
       setDeliveryPaymentReference('');
       setDeliveryReceiptImage(null);
+      setSelectedDeliveryCrmClient(null);
+      setCrmClientSearch('');
+      setDeliveryPaymentChoice('on_delivery');
     } catch (err) {
       console.error(err);
+      alert('Error creando el pedido: ' + (err as Error).message);
     } finally {
       setIsSubmittingDelivery(false);
     }
@@ -559,6 +628,22 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
           extras: entry.selectedExtras || []
         });
 
+        let deductedNow = false;
+        if (isDirectPrint) {
+          try {
+            await inventoryService.deductIngredients(
+              entry.item.id,
+              entry.qty,
+              entry.excludedIngredientIds || [],
+              entry.selectedExtras || [],
+              entry.selectedVariant?.id
+            );
+            deductedNow = true;
+          } catch (invErr) {
+            console.warn('Direct print inventory deduction warning:', invErr);
+          }
+        }
+
         await addDoc(ordersRef, {
           menuItemId: entry.item.id,
           itemName: displayItemName,
@@ -569,6 +654,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
           price: itemPrice,
           quantity: entry.qty,
           status: initialStatus,
+          inventoryDeducted: deductedNow,
           timestamp: new Date().toISOString(),
           note: entry.note || '',
           course: entry.course || entry.item.course || 'main',
@@ -837,7 +923,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
       await logAction(
         'finance',
         waiterName,
-        `Procesó pago parcial por consumo ($${partialTotal.toFixed(2)})`,
+        `Procesó pago parcial por consumo (${formatPrice(partialTotal)} ${activeCurrency})`,
         `Mesa ${selectedTable.number} - Cliente: ${payerName} - Método: ${paymentMethod.toUpperCase()}`
       );
 
@@ -859,10 +945,10 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
         if (session.tableId && session.tableId !== 'delivery' && !session.tableId.startsWith('delivery')) {
           await updateDoc(doc(db, 'tables', selectedTable.id), { status: 'free' });
         }
-        alert(`🎉 ¡Pago de $${partialTotal.toFixed(2)} por ${payerName} procesado! Todos los consumos de la mesa fueron saldados. Mesa liberada.`);
+        alert(`🎉 ¡Pago de ${formatPrice(partialTotal)} por ${payerName} procesado! Todos los consumos de la mesa fueron saldados. Mesa liberada.`);
         setSelectedTable(null);
       } else {
-        alert(`✅ Pago de $${partialTotal.toFixed(2)} por ${payerName} procesado con éxito. Se restaron los ítems de la cuenta de la mesa.`);
+        alert(`✅ Pago de ${formatPrice(partialTotal)} por ${payerName} procesado con éxito. Se restaron los ítems de la cuenta de la mesa.`);
       }
 
       playSuccessSound();
@@ -877,39 +963,16 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
     }
   };
 
-  // Delivery view modal states
-  const [viewingDeliveryInfo, setViewingDeliveryInfo] = useState<Session | null>(null);
-  const [deliveryInfoOrders, setDeliveryInfoOrders] = useState<any[]>([]);
-
-  React.useEffect(() => {
-    if (!viewingDeliveryInfo) {
-      setDeliveryInfoOrders([]);
-      return;
-    }
-    const unsub = onSnapshot(collection(db, 'sessions', viewingDeliveryInfo.id, 'accounts', 'default', 'orders'), (snap) => {
-      setDeliveryInfoOrders(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    });
-    return () => unsub();
-  }, [viewingDeliveryInfo]);
-
   // Sync full-screen view state across all active waiter panels (tables, deliveries, customization)
   React.useEffect(() => {
-    const isAnyPanelOpen = !!selectedTable || isCreatingDelivery || !!isEditingDeliveryInfo || !!viewingDeliveryInfo || !!selectedItem;
+    const isAnyPanelOpen = !!selectedTable || isCreatingDelivery || !!isEditingDeliveryInfo || !!selectedItem;
     window.dispatchEvent(new CustomEvent('table_modal_state', { detail: { isOpen: isAnyPanelOpen } }));
-  }, [selectedTable, isCreatingDelivery, isEditingDeliveryInfo, viewingDeliveryInfo, selectedItem]);
+  }, [selectedTable, isCreatingDelivery, isEditingDeliveryInfo, selectedItem]);
 
   // Credit registration states
-  const [clients, setClients] = useState<any[]>([]);
   const [selectedClientIdForCredit, setSelectedClientIdForCredit] = useState<string>('');
   const [clientSearchQuery, setClientSearchQuery] = useState('');
   const [nonCreditClientMode, setNonCreditClientMode] = useState<'none' | 'existing' | 'new'>('none');
-
-  useEffect(() => {
-    const unsubClients = onSnapshot(collection(db, 'clients'), (snap) => {
-      setClients(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    });
-    return () => unsubClients();
-  }, []);
 
   const [creditName, setCreditName] = useState('');
   const [creditPhone, setCreditPhone] = useState('');
@@ -1019,7 +1082,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
       if (paymentMethod === 'mixto') {
         const totalMixed = mixedPayments.reduce((sum, p) => sum + p.amountUSD, 0);
         if (Math.abs(totalMixed - finalTotal) > 0.01) {
-          alert(`El total de los pagos mixtos (${totalMixed.toFixed(2)}) debe coincidir con el total a cobrar (${finalTotal.toFixed(2)}).`);
+          alert(`El total de los pagos mixtos (${formatPrice(totalMixed)}) debe coincidir con el total a cobrar (${formatPrice(finalTotal)}).`);
           return;
         }
       }
@@ -1167,7 +1230,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
       if (instantApproved) {
         // Log instant approval payment
         const waiterName = currentUser?.name || localStorage.getItem('demo_user_name') || 'Mesero';
-        const logMsg = `Procesó pago instantáneo ($${finalTotal.toFixed(2)})`;
+        const logMsg = `Procesó pago instantáneo (${formatPrice(finalTotal)} ${activeCurrency})`;
         await logAction('finance', waiterName, logMsg, `Mesa ${selectedTable.number} - Método: ${paymentMethod.toUpperCase()}`);
 
         // If an associated client exists, update the specific account's name to the client's name so it is saved in ledger/accounts
@@ -1286,9 +1349,9 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
         // Log non-instant payment
         const waiterName = currentUser?.name || localStorage.getItem('demo_user_name') || 'Mesero';
         if (paymentMethod === 'credito') {
-          await logAction('finance', waiterName, 'Solicitó crédito para cliente', `Mesa ${selectedTable.number} - Cliente: ${creditName.trim()} - Total: $${finalTotal.toFixed(2)}`);
+          await logAction('finance', waiterName, 'Solicitó crédito para cliente', `Mesa ${selectedTable.number} - Cliente: ${creditName.trim()} - Total: ${formatPrice(finalTotal)} ${activeCurrency}`);
         } else {
-          await logAction('finance', waiterName, 'Registró pago pendiente de validación', `Mesa ${selectedTable.number} - Método: ${paymentMethod.toUpperCase()} - Total: $${finalTotal.toFixed(2)}`);
+          await logAction('finance', waiterName, 'Registró pago pendiente de validación', `Mesa ${selectedTable.number} - Método: ${paymentMethod.toUpperCase()} - Total: ${formatPrice(finalTotal)} ${activeCurrency}`);
         }
 
         // Needs Confirmation/Validation from Caja
@@ -1475,7 +1538,16 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
   }, [appliedWaiterCoupon, activeOrdersTotal]);
 
   const activeOrdersSubtotalAfterCoupon = Math.max(0, activeOrdersTotal - waiterCouponDiscount);
-  const showServiceCharge = settings?.serviceChargeEnabled !== false && settings?.suggestedTipsEnabled !== false;
+  const selectedSession = selectedTable ? getSessionForTable(selectedTable.id) : null;
+  const isDeliveryOrTakeoutSession = Boolean(
+    selectedTable?.id === 'delivery' || 
+    selectedTable?.id?.startsWith('delivery') || 
+    selectedSession?.type === 'delivery' || 
+    selectedSession?.type === 'pickup' || 
+    selectedSession?.type === 'takeout' || 
+    Boolean(selectedSession?.deliveryType)
+  );
+  const showServiceCharge = !isDeliveryOrTakeoutSession && settings?.serviceChargeEnabled !== false && settings?.suggestedTipsEnabled !== false;
   const tipAmount = includeTip && showServiceCharge ? activeOrdersSubtotalAfterCoupon * (servicePercent / 100) : 0;
   const finalTotal = activeOrdersSubtotalAfterCoupon + tipAmount;
 
@@ -1818,7 +1890,6 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                         whileTap={{ scale: 0.98 }}
                         onClick={() => {
                           setSelectedTable({ id: 'delivery-' + session.id, number: session.customerName || 'Llevar', status: 'occupied', capacity: 1 });
-                          setViewingDeliveryInfo(session);
                         }}
                         className="bg-white border-2 border-amber-400 rounded-2xl p-3.5 shadow-sm hover:shadow-md transition-all flex flex-col justify-between text-left cursor-pointer group relative overflow-hidden"
                       >
@@ -1938,10 +2009,34 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                 const session = getSessionForTable(selectedTable.id);
                 if (!session) return null;
                 return (
-                  <div className="mx-3 sm:mx-6 mt-2 sm:mt-4 p-3 sm:p-4 bg-amber-50/80 border border-amber-200/80 rounded-2xl text-xs space-y-2 shrink-0">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-extrabold text-amber-950 uppercase tracking-wider text-[10px]">Info Pedido</span>
+                  <div className="mx-3 sm:mx-6 mt-2 sm:mt-3 p-3 sm:p-3.5 bg-white border border-slate-200/90 rounded-2xl text-xs space-y-2.5 shrink-0 shadow-2xs">
+                    {/* Header Row: Badge, Client, Status & Action */}
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-xl bg-slate-900 text-white flex items-center gap-1 shrink-0 shadow-2xs">
+                          {session.deliveryType === 'pickup' ? '🛍️ Retiro en Local' : '🛵 Delivery'}
+                        </span>
+                        <div className="min-w-0">
+                          <span className="font-black text-slate-900 text-xs sm:text-sm truncate block leading-tight">
+                            {session.customerName || 'Cliente'}
+                          </span>
+                          {session.deliveryType === 'delivery' && (session as any).deliveryZoneName && (
+                            <span className="text-[10px] text-slate-400 font-bold block truncate">
+                              {(session as any).deliveryZoneName}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className={`px-2.5 py-1 rounded-xl text-[10px] font-black uppercase tracking-wider border ${
+                          session.paymentStatus === 'validated' 
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200' 
+                            : 'bg-slate-100 text-slate-700 border-slate-200'
+                        }`}>
+                          {session.paymentStatus === 'validated' ? '✓ Pagado' : 'Pendiente de Cobro'}
+                        </span>
+
                         <button
                           type="button"
                           onClick={() => {
@@ -1957,94 +2052,97 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                             setEditPaymentReference(session.paymentReference || '');
                             setEditDeliveryReceiptImage((session as any).paymentReceiptImage || (session as any).payment?.receiptImage || null);
                           }}
-                          className="text-[10px] text-amber-800 hover:text-amber-950 hover:underline font-extrabold flex items-center gap-0.5"
+                          className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-extrabold text-[11px] transition-colors flex items-center gap-1 cursor-pointer border border-slate-200/60"
                           title="Editar información"
                         >
                           ✏️ Editar
                         </button>
+
                         <button
                           type="button"
                           onClick={() => setIsDeliveryInfoCollapsed(!isDeliveryInfoCollapsed)}
-                          className="text-[10px] text-indigo-700 hover:underline font-extrabold ml-1 bg-amber-100/80 px-2 py-0.5 rounded-lg"
+                          className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl font-bold text-[11px] transition-colors cursor-pointer border border-slate-200/60"
                         >
-                          {isDeliveryInfoCollapsed ? ' Ver más ▼' : ' Ocultar ▲'}
+                          {isDeliveryInfoCollapsed ? 'Ver ▼' : 'Ocultar ▲'}
                         </button>
                       </div>
-                      <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase ${
-                        session.paymentStatus === 'validated' 
-                          ? 'bg-emerald-100 text-emerald-800' 
-                          : 'bg-amber-100 text-amber-800'
-                      }`}>
-                        {session.paymentStatus === 'validated' ? 'Validado' : 'Por Validar'}
-                      </span>
                     </div>
 
                     {!isDeliveryInfoCollapsed ? (
-                      <div className="space-y-2 pt-1 border-t border-amber-200/40">
-                        <div className="grid grid-cols-2 gap-2 text-slate-700">
-                          <div>
-                            <span className="text-[9px] text-slate-400 uppercase font-bold block">Cliente</span>
-                            <span className="font-bold text-slate-900">{session.customerName || 'N/A'}</span>
-                          </div>
-                          <div>
-                            <span className="text-[9px] text-slate-400 uppercase font-bold block">Teléfono</span>
-                            <a 
-                              href={`https://wa.me/${session.customerPhone?.replace(/[^0-9+]/g, '')}`} 
-                              target="_blank" 
-                              rel="noreferrer"
-                              className="font-bold text-indigo-600 hover:underline flex items-center gap-1"
-                            >
-                              {session.customerPhone || 'N/A'}
-                            </a>
-                          </div>
-                        </div>
-
-                        <div className="text-slate-700 space-y-1">
-                          <div className="flex justify-between items-center">
-                            <span className="text-[9px] text-slate-400 uppercase font-bold">Tipo de Entrega</span>
-                            {session.deliveryType === 'delivery' && (
-                              <span className="text-[9px] font-extrabold text-amber-800 bg-amber-100/80 px-1.5 py-0.5 rounded-full">
-                                Envío: ${((session as any).deliveryFee || 0).toFixed(2)}
-                              </span>
+                      <div className="pt-2.5 border-t border-slate-100 space-y-2 text-slate-700">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                          {/* Teléfono */}
+                          <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100">
+                            <span className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Teléfono / WhatsApp</span>
+                            {session.customerPhone ? (
+                              <a 
+                                href={`https://wa.me/${session.customerPhone?.replace(/[^0-9+]/g, '')}`} 
+                                target="_blank" 
+                                rel="noreferrer"
+                                className="font-bold text-emerald-700 hover:underline flex items-center gap-1 mt-0.5 text-xs"
+                              >
+                                <Phone size={12} className="text-emerald-600" />
+                                {session.customerPhone}
+                              </a>
+                            ) : (
+                              <span className="text-slate-400 text-xs italic">No registrado</span>
                             )}
                           </div>
-                          <span className="font-bold text-slate-900 block capitalize text-xs">
-                            {session.deliveryType === 'pickup' ? '🛍️ Retiro en Local' : `🛵 Delivery (${(session as any).deliveryZoneName || 'Zona Estándar'})`}
-                          </span>
-                          {session.customerAddress && (
-                            <span className="text-slate-700 block text-xs font-medium">📍 {session.customerAddress}</span>
-                          )}
-                          {(session as any).deliveryReference && (
-                            <span className="text-slate-500 block text-[11px] italic">Ref: {(session as any).deliveryReference}</span>
-                          )}
-                          {((session as any).whatsappLocation || (session as any).locationUrl) && (
-                            <a 
-                              href={((session as any).whatsappLocation || (session as any).locationUrl).startsWith('http') ? ((session as any).whatsappLocation || (session as any).locationUrl) : `https://${((session as any).whatsappLocation || (session as any).locationUrl)}`} 
-                              target="_blank" 
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1 text-[11px] font-extrabold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/80 px-2 py-0.5 rounded-xl mt-1 transition-colors cursor-pointer"
-                            >
-                              <Navigation size={11} className="-rotate-45 text-indigo-600" /> Abrir GPS
-                              <ExternalLink size={9} className="ml-0.5 opacity-70" />
-                            </a>
-                          )}
+
+                          {/* Dirección / Tarifa */}
+                          <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100">
+                            <div className="flex justify-between items-center">
+                              <span className="text-[9px] text-slate-400 uppercase font-black tracking-wider">
+                                {session.deliveryType === 'delivery' ? 'Tarifa Envío' : 'Modalidad'}
+                              </span>
+                              {session.deliveryType === 'delivery' && (
+                                <span className="text-[10px] font-black text-slate-900 font-mono">
+                                  ${((session as any).deliveryFee || 0).toFixed(2)}
+                                </span>
+                              )}
+                            </div>
+                            <span className="font-bold text-slate-800 text-xs block mt-0.5 truncate">
+                              {session.deliveryType === 'pickup' 
+                                ? 'Retiro en Barra' 
+                                : session.customerAddress || 'Sin dirección específica'}
+                            </span>
+                          </div>
+
+                          {/* Método Pago y GPS */}
+                          <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100 flex items-center justify-between">
+                            <div>
+                              <span className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Método Previsto</span>
+                              <span className="font-extrabold text-slate-900 text-xs uppercase block mt-0.5">
+                                {session.paymentMethod || 'Por Cobrar'}
+                              </span>
+                            </div>
+
+                            {((session as any).whatsappLocation || (session as any).locationUrl) && (
+                              <a 
+                                href={((session as any).whatsappLocation || (session as any).locationUrl).startsWith('http') ? ((session as any).whatsappLocation || (session as any).locationUrl) : `https://${((session as any).whatsappLocation || (session as any).locationUrl)}`} 
+                                target="_blank" 
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 text-[10px] font-black text-indigo-700 bg-white hover:bg-indigo-50 border border-indigo-200 px-2 py-1 rounded-lg transition-colors cursor-pointer shadow-2xs"
+                              >
+                                <Navigation size={11} className="-rotate-45 text-indigo-600" /> GPS
+                              </a>
+                            )}
+                          </div>
                         </div>
 
-                        <div className="grid grid-cols-2 gap-2 pt-1.5 border-t border-amber-200/40 text-slate-700">
-                          <div>
-                            <span className="text-[9px] text-slate-400 uppercase font-bold block">Pago</span>
-                            <span className="font-bold text-slate-900 uppercase">{session.paymentMethod || 'Efectivo'}</span>
+                        {session.customerAddress && session.deliveryType === 'delivery' && (
+                          <div className="text-[11px] text-slate-600 bg-slate-50 px-2.5 py-1.5 rounded-xl border border-slate-100 flex items-center gap-1.5">
+                            <MapPin size={12} className="text-rose-500 shrink-0" />
+                            <span className="font-medium truncate">{session.customerAddress}</span>
+                            {(session as any).deliveryReference && (
+                              <span className="text-slate-400 italic shrink-0">({(session as any).deliveryReference})</span>
+                            )}
                           </div>
-                          {session.paymentReference && (
-                            <div>
-                              <span className="text-[9px] text-slate-400 uppercase font-bold block">Referencia</span>
-                              <span className="font-bold text-slate-900 font-mono">#{session.paymentReference}</span>
-                            </div>
-                          )}
-                        </div>
+                        )}
+
                         {((session as any).paymentReceiptImage || (session as any).payment?.receiptImage) && (
-                          <div className="pt-1 border-t border-amber-200/40 flex items-center justify-between">
-                            <span className="text-[9px] text-slate-400 uppercase font-bold">Comprobante</span>
+                          <div className="pt-1 border-t border-slate-100 flex items-center justify-between">
+                            <span className="text-[9px] text-slate-400 uppercase font-bold">Comprobante Registrado</span>
                             <button
                               type="button"
                               onClick={() => setViewingReceiptModal((session as any).paymentReceiptImage || (session as any).payment?.receiptImage)}
@@ -2056,11 +2154,13 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                         )}
                       </div>
                     ) : (
-                      <div className="text-[11px] text-slate-700 flex items-center justify-between font-medium">
-                        <span className="truncate max-w-[220px]">
-                          <strong>{session.customerName}</strong> • {session.deliveryType === 'pickup' ? '🛍️ Retiro' : '🛵 Delivery'} ({session.paymentMethod || 'Efectivo'})
+                      <div className="text-[11px] text-slate-600 flex items-center justify-between font-medium">
+                        <span className="truncate max-w-[240px]">
+                          <strong>{session.customerName}</strong> • {session.deliveryType === 'pickup' ? '🛍️ Retiro' : '🛵 Delivery'} ({session.paymentMethod || 'Por Cobrar'})
                         </span>
-                        <span className="text-indigo-700 font-bold shrink-0">📍 {session.customerAddress ? 'Con Dirección' : 'Sin Dir'}</span>
+                        <span className="text-slate-500 font-bold shrink-0">
+                          {session.customerAddress ? '📍 Con Dirección' : 'Sin Dirección'}
+                        </span>
                       </div>
                     )}
                   </div>
@@ -2681,55 +2781,64 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                         <>
                           {activeOrders.length > 0 ? (
                             <>
-                              <button 
-                                type="button"
-                                onClick={async () => {
-                                  try {
-                                    const session = getSessionForTable(selectedTable.id);
-                                    if (!session) return;
-                                    
-                                    // Mark as completed
-                                    await updateDoc(doc(db, 'sessions', session.id), {
-                                      status: 'completed',
-                                      paymentStatus: 'validated', // automatically validate if delivered
-                                      'payment.totalUSD': finalTotal,
-                                      'payment.timestamp': new Date().toISOString()
-                                    });
+                              {(() => {
+                                const deliverySession = getSessionForTable(selectedTable.id);
+                                const isAlreadyValidated = deliverySession?.paymentStatus === 'validated';
 
-                                    // Mark all orders as delivered
-                                    const ordersRef = collection(db, 'sessions', session.id, 'accounts', 'default', 'orders');
-                                    const orderSnaps = await getDocs(ordersRef);
-                                    const promises = orderSnaps.docs.map(orderDoc => {
-                                      return updateDoc(doc(db, 'sessions', session.id, 'accounts', 'default', 'orders', orderDoc.id), {
-                                        status: 'delivered'
-                                      });
-                                    });
-                                    await Promise.all(promises);
+                                if (!isAlreadyValidated) {
+                                  return (
+                                    <button 
+                                      type="button"
+                                      onClick={() => setIsPaying(true)}
+                                      className="w-full bg-slate-950 hover:bg-black text-white p-4 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-all hover:scale-[1.01] shadow-lg shadow-black/10 cursor-pointer"
+                                    >
+                                      <Receipt size={18} className="text-amber-400" />
+                                      <span>Declarar Pago y Cobrar ({formatPrice(finalTotal)})</span>
+                                    </button>
+                                  );
+                                }
 
-                                    const waiterName = currentUser?.name || localStorage.getItem('demo_user_name') || 'Mesero';
-                                    await logAction('order', waiterName, 'Entregó y cerró delivery', `Pedido de ${session.customerName} - Total: $${finalTotal.toFixed(2)}`);
+                                return (
+                                  <button 
+                                    type="button"
+                                    onClick={async () => {
+                                      try {
+                                        if (!deliverySession) return;
+                                        
+                                        // Mark as completed
+                                        await updateDoc(doc(db, 'sessions', deliverySession.id), {
+                                          status: 'completed',
+                                          'payment.totalUSD': finalTotal,
+                                          'payment.timestamp': deliverySession.payment?.timestamp || new Date().toISOString()
+                                        });
 
-                                    setSelectedTable(null);
-                                    alert('✅ Pedido entregado, cobrado y cerrado con éxito.');
-                                  } catch (err) {
-                                    console.error('Error closing delivery session:', err);
-                                    alert('Error al marcar como entregado.');
-                                  }
-                                }}
-                                className="w-full bg-emerald-600 hover:bg-emerald-700 text-white p-4 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-all hover:scale-[1.02] shadow-lg shadow-emerald-600/10"
-                              >
-                                <CheckCircle2 size={18} />
-                                Marcar como Entregado y Cerrar
-                              </button>
+                                        // Mark all orders as delivered
+                                        const ordersRef = collection(db, 'sessions', deliverySession.id, 'accounts', 'default', 'orders');
+                                        const orderSnaps = await getDocs(ordersRef);
+                                        const promises = orderSnaps.docs.map(orderDoc => {
+                                          return updateDoc(doc(db, 'sessions', deliverySession.id, 'accounts', 'default', 'orders', orderDoc.id), {
+                                            status: 'delivered'
+                                          });
+                                        });
+                                        await Promise.all(promises);
 
-                              <button 
-                                type="button"
-                                onClick={() => setIsPaying(true)}
-                                className="w-full bg-black text-white p-4 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-all hover:scale-[1.02] shadow-lg shadow-black/10"
-                              >
-                                <Receipt size={18} />
-                                Cerrar Pedido y Procesar Pago
-                              </button>
+                                        const waiterName = currentUser?.name || localStorage.getItem('demo_user_name') || 'Mesero';
+                                        await logAction('order', waiterName, 'Entregó y cerró delivery', `Pedido de ${deliverySession.customerName} - Total: ${formatPrice(finalTotal)} ${activeCurrency}`);
+
+                                        setSelectedTable(null);
+                                        alert('✅ Pedido entregado y cerrado con éxito.');
+                                      } catch (err) {
+                                        console.error('Error closing delivery session:', err);
+                                        alert('Error al marcar como entregado.');
+                                      }
+                                    }}
+                                    className="w-full bg-emerald-600 hover:bg-emerald-700 text-white p-4 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-all hover:scale-[1.01] shadow-lg shadow-emerald-600/10 cursor-pointer"
+                                  >
+                                    <CheckCircle2 size={18} />
+                                    <span>Marcar como Entregado / Despachado</span>
+                                  </button>
+                                );
+                              })()}
                             </>
                           ) : (
                             <button 
@@ -2808,20 +2917,6 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                         )
                       )}
 
-                      {!selectedTable.id.startsWith('delivery-') && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (confirm(`¿Estás seguro de forzar el cierre y liberar la Mesa ${selectedTable.number}?`)) {
-                              handleFreeTable(selectedTable);
-                            }
-                          }}
-                          className="w-full bg-slate-100 hover:bg-slate-200 text-slate-700 p-3.5 rounded-xl text-xs font-black flex items-center justify-center gap-2 transition-all cursor-pointer mt-2 border border-slate-200"
-                        >
-                          <Trash2 size={15} className="text-rose-500" />
-                          <span>🧹 Forzar Cierre y Liberar Mesa {selectedTable.number}</span>
-                        </button>
-                      )}
                     </div>
                   </div>
                 )}
@@ -2839,8 +2934,9 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="bg-[#F8F9FA] p-4 sm:p-6 w-full h-full flex flex-col min-h-0 relative"
+              className="bg-[#F8F9FA] p-4 sm:p-6 w-full h-full flex flex-col min-h-0 relative max-w-3xl mx-auto"
             >
+              {/* Header */}
               <div className="flex items-center gap-3 mb-4 shrink-0 pb-3 border-b border-slate-200">
                 <button 
                   onClick={() => {
@@ -2852,6 +2948,8 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                     setDeliveryWhatsappLocation('');
                     setDeliveryPaymentMethod('Efectivo');
                     setDeliveryPaymentReference('');
+                    setSelectedDeliveryCrmClient(null);
+                    setCrmClientSearch('');
                   }}
                   className="px-3.5 py-2 bg-slate-200/80 hover:bg-slate-300 text-slate-800 rounded-xl transition-colors text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0"
                 >
@@ -2859,74 +2957,266 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                   <span>Atrás</span>
                 </button>
                 <div>
-                  <h3 className="text-lg font-bold text-slate-900 leading-tight">Paso 1: Nuevo Delivery / Para Llevar</h3>
-                  <p className="text-xs text-slate-500">Completa los datos del pedido por pasos para evitar errores</p>
+                  <h3 className="text-lg font-black text-slate-900 leading-tight">Nuevo Pedido Delivery / Para Llevar</h3>
+                  <p className="text-xs text-slate-500 font-medium">Asigna el cliente y tipo de entrega para comenzar a cargar la comanda</p>
                 </div>
               </div>
 
-              <div className="space-y-4 overflow-y-auto pr-1 scrollbar-thin my-2 flex-1">
-                {/* Delivery Type Selector */}
-                <div>
-                  <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">Tipo de Pedido</label>
+              <div className="space-y-4 overflow-y-auto pr-1 scrollbar-thin my-2 flex-1 pb-4">
+                {/* 1. Delivery Type Selector */}
+                <div className="bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs space-y-2">
+                  <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500">
+                    1. Modalidad de Entrega
+                  </label>
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
                       onClick={() => setDeliveryType('delivery')}
-                      className={`py-2.5 px-3 rounded-2xl font-bold text-xs flex items-center justify-center gap-2 border transition-all cursor-pointer ${
+                      className={`py-3 px-3 rounded-xl font-black text-xs flex items-center justify-center gap-2 border-2 transition-all cursor-pointer ${
                         deliveryType === 'delivery'
-                          ? 'bg-black text-white border-black shadow-sm'
-                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                          ? 'bg-slate-950 text-white border-slate-950 shadow-md'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                       }`}
                     >
-                      <span>🚚 Delivery</span>
+                      <span className="text-base">🛵</span>
+                      <span>Delivery a Domicilio</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => setDeliveryType('pickup')}
-                      className={`py-2.5 px-3 rounded-2xl font-bold text-xs flex items-center justify-center gap-2 border transition-all cursor-pointer ${
+                      className={`py-3 px-3 rounded-xl font-black text-xs flex items-center justify-center gap-2 border-2 transition-all cursor-pointer ${
                         deliveryType === 'pickup'
-                          ? 'bg-black text-white border-black shadow-sm'
-                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                          ? 'bg-slate-950 text-white border-slate-950 shadow-md'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                       }`}
                     >
-                      <span>🥡 Para Llevar</span>
+                      <span className="text-base">🛍️</span>
+                      <span>Retiro en Local (Pick Up)</span>
                     </button>
                   </div>
                 </div>
 
-                {/* Customer Name */}
-                <div>
-                  <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-1.5">Nombre del Cliente</label>
-                  <input 
-                    type="text" 
-                    value={deliveryName}
-                    onChange={e => setDeliveryName(e.target.value)}
-                    placeholder="Ej. María Gómez"
-                    autoFocus
-                    className="w-full bg-slate-50 border border-slate-100 rounded-2xl p-3 outline-none focus:border-black font-medium text-sm"
-                  />
-                </div>
+                {/* 2. Customer Selector / CRM Integration */}
+                <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs space-y-3">
+                  <div className="flex items-center justify-between">
+                    <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500">
+                      2. Datos del Cliente
+                    </label>
 
-                {/* Customer Phone */}
-                <div>
-                  <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-1.5">Teléfono / WhatsApp</label>
-                  <input 
-                    type="tel" 
-                    value={deliveryPhone}
-                    onChange={e => setDeliveryPhone(e.target.value)}
-                    placeholder="Ej. +58 412 1234567"
-                    className="w-full bg-slate-50 border border-slate-100 rounded-2xl p-3 outline-none focus:border-black font-medium text-sm"
-                  />
-                </div>
+                    {/* Mode Toggle Pills: CRM vs New */}
+                    <div className="flex items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200/80">
+                      <button
+                        type="button"
+                        onClick={() => setDeliveryClientMode('crm')}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-black transition-all flex items-center gap-1 cursor-pointer ${
+                          deliveryClientMode === 'crm' 
+                            ? 'bg-white text-slate-900 shadow-2xs' 
+                            : 'text-slate-500 hover:text-slate-900'
+                        }`}
+                      >
+                        <Users size={12} />
+                        <span>Buscar en CRM ({clients.length})</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDeliveryClientMode('new');
+                          setSelectedDeliveryCrmClient(null);
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-black transition-all flex items-center gap-1 cursor-pointer ${
+                          deliveryClientMode === 'new' 
+                            ? 'bg-white text-slate-900 shadow-2xs' 
+                            : 'text-slate-500 hover:text-slate-900'
+                        }`}
+                      >
+                        <UserPlus size={12} />
+                        <span>Nuevo Cliente</span>
+                      </button>
+                    </div>
+                  </div>
 
-                {/* Delivery Address & Zone (only if type is delivery) */}
-                {deliveryType === 'delivery' && (
-                  <div className="space-y-3 bg-slate-50 p-3 rounded-2xl border border-slate-100">
-                    <div>
-                      <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-1.5">
-                        Zona de Envío <span className="text-amber-600 font-bold">(Tarifa de Delivery)</span>
+                  {/* CRM SEARCH MODE */}
+                  {deliveryClientMode === 'crm' && (
+                    <div className="space-y-3">
+                      {selectedDeliveryCrmClient ? (
+                        /* Selected CRM Client Card */
+                        <div className="p-3.5 bg-emerald-50/80 border border-emerald-200 rounded-2xl flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white font-black text-sm flex items-center justify-center shrink-0 shadow-2xs">
+                              {selectedDeliveryCrmClient.name?.charAt(0).toUpperCase()}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className="text-sm font-black text-emerald-950 truncate">
+                                  {selectedDeliveryCrmClient.name}
+                                </span>
+                                <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                  CRM ✓
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-600 font-medium mt-0.5">
+                                {selectedDeliveryCrmClient.phone && (
+                                  <span className="flex items-center gap-1 text-slate-700 font-bold">
+                                    <Phone size={11} className="text-emerald-600" /> {selectedDeliveryCrmClient.phone}
+                                  </span>
+                                )}
+                                {selectedDeliveryCrmClient.address && (
+                                  <span className="flex items-center gap-1 text-slate-500 truncate max-w-[200px]">
+                                    <MapPin size={11} className="text-rose-500 shrink-0" /> {selectedDeliveryCrmClient.address}
+                                  </span>
+                                )}
+                                {selectedDeliveryCrmClient.debt > 0 && (
+                                  <span className="text-rose-600 font-black">
+                                    • Deuda: {formatPrice(selectedDeliveryCrmClient.debt)}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={handleClearSelectedDeliveryClient}
+                            className="px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 rounded-xl text-xs font-bold border border-emerald-200 transition-colors shrink-0 cursor-pointer"
+                          >
+                            Cambiar
+                          </button>
+                        </div>
+                      ) : (
+                        /* Search input and live customer results */
+                        <div className="space-y-2">
+                          <div className="relative">
+                            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={15} />
+                            <input
+                              type="text"
+                              value={crmClientSearch}
+                              onChange={e => setCrmClientSearch(e.target.value)}
+                              placeholder="Buscar cliente por nombre, teléfono o cédula..."
+                              autoFocus
+                              className="w-full bg-slate-50 border border-slate-200 focus:border-slate-900 rounded-xl pl-9 pr-8 py-2.5 outline-none font-bold text-xs text-slate-900 transition-all placeholder:text-slate-400 focus:bg-white"
+                            />
+                            {crmClientSearch && (
+                              <button
+                                type="button"
+                                onClick={() => setCrmClientSearch('')}
+                                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-black p-1"
+                              >
+                                <X size={14} />
+                              </button>
+                            )}
+                          </div>
+
+                          {/* Matching list of CRM clients */}
+                          <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
+                            {filteredCrmClients.map(client => (
+                              <button
+                                key={client.id}
+                                type="button"
+                                onClick={() => handleSelectDeliveryClient(client)}
+                                className="w-full p-2.5 rounded-xl border border-slate-100 hover:border-slate-300 bg-slate-50/70 hover:bg-slate-100/80 transition-all flex items-center justify-between gap-2 text-left cursor-pointer group"
+                              >
+                                <div className="min-w-0 flex items-center gap-2.5">
+                                  <div className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center font-black text-xs text-slate-700 shrink-0 group-hover:bg-slate-900 group-hover:text-white transition-colors">
+                                    {client.name ? client.name.charAt(0).toUpperCase() : 'C'}
+                                  </div>
+                                  <div className="min-w-0">
+                                    <span className="text-xs font-black text-slate-900 block truncate">
+                                      {client.name}
+                                    </span>
+                                    <div className="flex items-center gap-2 text-[10px] text-slate-500 font-medium">
+                                      {client.phone && <span>{client.phone}</span>}
+                                      {client.address && <span className="truncate max-w-[160px]">📍 {client.address}</span>}
+                                    </div>
+                                  </div>
+                                </div>
+                                <span className="text-[10px] font-black text-indigo-600 bg-indigo-50 group-hover:bg-indigo-600 group-hover:text-white px-2 py-1 rounded-lg transition-colors shrink-0">
+                                  Seleccionar +
+                                </span>
+                              </button>
+                            ))}
+
+                            {filteredCrmClients.length === 0 && (
+                              <div className="p-4 text-center bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                                <p className="text-xs text-slate-500 font-bold mb-1.5">No se encontró cliente con "{crmClientSearch}"</p>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setDeliveryName(crmClientSearch.trim());
+                                    setDeliveryClientMode('new');
+                                  }}
+                                  className="text-xs font-black text-indigo-600 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <UserPlus size={13} />
+                                  Crear "{crmClientSearch.trim()}" como nuevo cliente
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* MANUAL / NEW CUSTOMER MODE */}
+                  {deliveryClientMode === 'new' && (
+                    <div className="space-y-3 pt-1">
+                      <div>
+                        <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500 mb-1">
+                          Nombre del Cliente <span className="text-rose-500">*</span>
+                        </label>
+                        <input 
+                          type="text" 
+                          value={deliveryName}
+                          onChange={e => setDeliveryName(e.target.value)}
+                          placeholder="Ej. María Gómez"
+                          autoFocus
+                          className="w-full bg-slate-50 border border-slate-200 focus:border-slate-900 rounded-xl p-3 outline-none font-bold text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white transition-all"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500 mb-1">
+                          Teléfono / WhatsApp (Opcional)
+                        </label>
+                        <input 
+                          type="tel" 
+                          value={deliveryPhone}
+                          onChange={e => setDeliveryPhone(e.target.value)}
+                          placeholder="Ej. +58 412 1234567"
+                          className="w-full bg-slate-50 border border-slate-200 focus:border-slate-900 rounded-xl p-3 outline-none font-bold text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white transition-all font-mono"
+                        />
+                      </div>
+
+                      {/* Checkbox to auto-save to CRM */}
+                      <label className="flex items-center gap-2.5 p-2.5 bg-slate-50 border border-slate-200 rounded-xl cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={saveNewClientToCrm}
+                          onChange={e => setSaveNewClientToCrm(e.target.checked)}
+                          className="accent-slate-950 rounded w-4 h-4 cursor-pointer"
+                        />
+                        <div>
+                          <span className="text-xs font-black text-slate-800 block">Guardar este cliente en CRM</span>
+                          <span className="text-[10px] text-slate-400 font-medium block">Quedará registrado para historial, pedidos futuros y deudas</span>
+                        </div>
                       </label>
-                      <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
+                    </div>
+                  )}
+                </div>
+
+                {/* 3. Delivery Address & Zone (only if type is delivery) */}
+                {deliveryType === 'delivery' && (
+                  <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs space-y-3">
+                    <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500">
+                      3. Dirección & Zona de Despacho
+                    </label>
+
+                    {/* Zone Selector */}
+                    <div>
+                      <span className="text-[10px] font-bold text-slate-400 block mb-1.5 uppercase">
+                        Zona de Envío (Tarifa Delivery)
+                      </span>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                         {deliveryZones.map(zone => {
                           const isSelected = selectedZoneId === zone.id;
                           return (
@@ -2934,22 +3224,15 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                               key={zone.id}
                               type="button"
                               onClick={() => setSelectedZoneId(zone.id)}
-                              className={`w-full p-2.5 rounded-xl border text-left transition-all flex items-center justify-between gap-2 cursor-pointer ${
+                              className={`p-3 rounded-xl border-2 text-left transition-all flex flex-col justify-between cursor-pointer ${
                                 isSelected
-                                  ? 'bg-black text-white border-black font-bold shadow-sm'
-                                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                                  ? 'bg-slate-950 text-white border-slate-950 shadow-md'
+                                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                               }`}
                             >
-                              <div>
-                                <span className="text-xs font-bold block">{zone.name}</span>
-                                {zone.coveredAreas && (
-                                  <span className={`text-[10px] block ${isSelected ? 'text-slate-300' : 'text-slate-400'}`}>
-                                    {zone.coveredAreas}
-                                  </span>
-                                )}
-                              </div>
-                              <span className={`text-xs font-black shrink-0 ${isSelected ? 'text-amber-300' : 'text-slate-900'}`}>
-                                +${zone.priceUSD.toFixed(2)}
+                              <span className="text-xs font-black truncate block">{zone.name}</span>
+                              <span className={`text-xs font-black font-mono mt-1 ${isSelected ? 'text-amber-400' : 'text-slate-900'}`}>
+                                +{formatPrice(zone.priceUSD)} {activeCurrency}
                               </span>
                             </button>
                           );
@@ -2958,137 +3241,138 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                     </div>
 
                     <div>
-                      <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-1.5">Dirección de Entrega</label>
+                      <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500 mb-1">
+                        Dirección de Entrega
+                      </label>
                       <textarea 
                         value={deliveryAddress}
                         onChange={e => setDeliveryAddress(e.target.value)}
-                        placeholder="Calle, avenida, edificio, nro de casa..."
+                        placeholder="Calle, avenida, edificio, nro de casa o apartamento..."
                         rows={2}
-                        className="w-full bg-white border border-slate-200 rounded-2xl p-2.5 outline-none focus:border-black font-medium text-xs resize-none"
+                        className="w-full bg-slate-50 border border-slate-200 focus:border-slate-900 rounded-xl p-2.5 outline-none font-medium text-xs resize-none focus:bg-white"
                       />
                     </div>
 
-                    <div>
-                      <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-1.5">Punto de Referencia</label>
-                      <input 
-                        type="text" 
-                        value={deliveryReference}
-                        onChange={e => setDeliveryReference(e.target.value)}
-                        placeholder="Ej. Frente a la panadería, portón negro..."
-                        className="w-full bg-white border border-slate-200 rounded-2xl p-2.5 outline-none focus:border-black font-medium text-xs"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-1.5">Enlace de Ubicación GPS (Opcional)</label>
-                      <div className="relative flex items-center">
-                        <Navigation className="absolute left-3 text-slate-400 -rotate-45" size={14} />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500 mb-1">
+                          Punto de Referencia (Opcional)
+                        </label>
                         <input 
                           type="text" 
-                          value={deliveryWhatsappLocation}
-                          onChange={e => setDeliveryWhatsappLocation(e.target.value)}
-                          placeholder="Ej. https://maps.google.com/?q=... o link de WhatsApp"
-                          className="w-full bg-white border border-slate-200 rounded-2xl pl-8 pr-3 py-2.5 outline-none focus:border-black font-medium text-xs"
+                          value={deliveryReference}
+                          onChange={e => setDeliveryReference(e.target.value)}
+                          placeholder="Ej. Portón negro frente a la panadería"
+                          className="w-full bg-slate-50 border border-slate-200 focus:border-slate-900 rounded-xl p-2.5 outline-none font-medium text-xs focus:bg-white"
                         />
                       </div>
-                    </div>
-                  </div>
-                )}
 
-                {/* Payment Method Selector */}
-                <div>
-                  <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-1.5">Método de Pago</label>
-                  <select
-                    value={deliveryPaymentMethod}
-                    onChange={e => setDeliveryPaymentMethod(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-100 rounded-2xl p-3 outline-none focus:border-black font-medium text-xs"
-                  >
-                    <option value="Efectivo">Efectivo ($ / Bs)</option>
-                    <option value="Pago Móvil">Pago Móvil (Bs)</option>
-                    <option value="Zelle">Zelle ($)</option>
-                    <option value="Transferencia">Transferencia Bancaria</option>
-                    <option value="Punto de Venta">Punto de Venta (Bs)</option>
-                  </select>
-                </div>
-
-                {/* Payment Reference & Receipt Photo for non-cash delivery */}
-                {deliveryPaymentMethod !== 'Efectivo' && (
-                  <div className="space-y-3">
-                    {renderPaymentAccountDetails(deliveryPaymentMethod)}
-
-                    <div>
-                      <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-1.5">
-                        Referencia de Pago <span className="text-rose-500 font-extrabold">(OBLIGATORIO)</span>
-                      </label>
-                      <input 
-                        type="text" 
-                        value={deliveryPaymentReference}
-                        onChange={e => setDeliveryPaymentReference(e.target.value)}
-                        placeholder="Nro de referencia o confirmación"
-                        required
-                        className="w-full bg-slate-50 border border-slate-100 rounded-2xl p-3 outline-none focus:border-black font-medium text-xs font-mono"
-                      />
-                    </div>
-
-                    <div>
-                      <div className="flex justify-between items-center mb-1.5">
-                        <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400">
-                          Comprobante / Foto de Pago <span className="text-rose-500 font-extrabold">(OBLIGATORIO)</span>
+                      <div>
+                        <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500 mb-1">
+                          Enlace GPS (Opcional)
                         </label>
-                        {deliveryReceiptImage && (
-                          <button 
-                            type="button" 
-                            onClick={() => setDeliveryReceiptImage(null)} 
-                            className="text-[10px] font-bold text-rose-500 hover:underline cursor-pointer"
-                          >
-                            Eliminar foto
-                          </button>
-                        )}
+                        <div className="relative flex items-center">
+                          <Navigation className="absolute left-2.5 text-slate-400 -rotate-45" size={13} />
+                          <input 
+                            type="text" 
+                            value={deliveryWhatsappLocation}
+                            onChange={e => setDeliveryWhatsappLocation(e.target.value)}
+                            placeholder="Link de Maps o WhatsApp"
+                            className="w-full bg-slate-50 border border-slate-200 focus:border-slate-900 rounded-xl pl-8 pr-2.5 py-2.5 outline-none font-medium text-xs focus:bg-white"
+                          />
+                        </div>
                       </div>
-
-                      <label className={`flex flex-col items-center justify-center border-2 border-dashed rounded-2xl p-2.5 cursor-pointer transition-all ${deliveryReceiptImage ? 'border-emerald-500 bg-emerald-50/20' : 'border-slate-200 hover:border-black'}`}>
-                        <input 
-                          type="file" 
-                          accept="image/*" 
-                          onChange={(e) => {
-                            const file = e.target.files?.[0];
-                            if (!file) return;
-                            const reader = new FileReader();
-                            reader.onloadend = () => {
-                              setDeliveryReceiptImage(reader.result as string);
-                            };
-                            reader.readAsDataURL(file);
-                          }} 
-                          className="hidden" 
-                        />
-                        {deliveryReceiptImage ? (
-                          <div className="flex items-center gap-3 w-full">
-                            <div className="w-10 h-10 rounded-lg overflow-hidden bg-slate-100 border border-emerald-200 shrink-0">
-                              <img src={deliveryReceiptImage} alt="Comprobante" className="w-full h-full object-cover" />
-                            </div>
-                            <div className="text-left">
-                              <span className="text-xs font-bold text-emerald-800 block">Comprobante Adjuntado ✓</span>
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="text-center py-1">
-                            <span className="text-xs font-bold text-slate-600 block">Subir captura / foto del comprobante</span>
-                            <span className="text-[10px] text-slate-400 block">Soporta PNG, JPG</span>
-                          </div>
-                        )}
-                      </label>
                     </div>
                   </div>
                 )}
+
+                {/* 4. Payment Selection (Logical & Non-blocking) */}
+                <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs space-y-3">
+                  <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500">
+                    4. Estado de Pago al Abrir Pedido
+                  </label>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setDeliveryPaymentChoice('on_delivery')}
+                      className={`p-3.5 rounded-xl border-2 text-left transition-all cursor-pointer ${
+                        deliveryPaymentChoice === 'on_delivery'
+                          ? 'bg-emerald-50 border-emerald-600 text-emerald-950 shadow-2xs'
+                          : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 mb-1">
+                        <span className="text-base">💵</span>
+                        <span className="text-xs font-black">Cobrar al Entregar / En Caja</span>
+                      </div>
+                      <p className="text-[10px] text-slate-500 font-medium">
+                        Cargas la comida primero y el cliente paga al recibir o en caja una vez armada la comanda.
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setDeliveryPaymentChoice('preset')}
+                      className={`p-3.5 rounded-xl border-2 text-left transition-all cursor-pointer ${
+                        deliveryPaymentChoice === 'preset'
+                          ? 'bg-slate-900 border-slate-900 text-white shadow-md'
+                          : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 mb-1">
+                        <span className="text-base">💳</span>
+                        <span className="text-xs font-black">Indicar Método Tentativo</span>
+                      </div>
+                      <p className={`text-[10px] font-medium ${deliveryPaymentChoice === 'preset' ? 'text-slate-300' : 'text-slate-500'}`}>
+                        Registrar cómo prevé pagar el cliente. El cobro real se declara al entregar.
+                      </p>
+                    </button>
+                  </div>
+
+                  {deliveryPaymentChoice === 'preset' && (
+                    <div className="pt-2 space-y-2 border-t border-slate-100">
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
+                          Método Tentativo que usará el cliente:
+                        </label>
+                        <select
+                          value={deliveryPaymentMethod}
+                          onChange={e => setDeliveryPaymentMethod(e.target.value)}
+                          className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 outline-none font-bold text-xs"
+                        >
+                          <option value="Efectivo">💵 Efectivo ($ / Bs)</option>
+                          <option value="Pago Móvil">📱 Pago Móvil (Bs)</option>
+                          <option value="Zelle">📧 Zelle ($)</option>
+                          <option value="Punto de Venta">💳 Punto de Venta (Tarjeta)</option>
+                          <option value="Transferencia">🏦 Transferencia Bancaria</option>
+                        </select>
+                        <p className="text-[10px] text-slate-400 mt-1">
+                          💡 No se pide referencia todavía. El pago se declarará y registrará en caja al despachar o entregar el pedido.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
 
-              <div className="pt-3 border-t border-slate-100 shrink-0 pb-[max(2rem,calc(env(safe-area-inset-bottom)+1.25rem))] sm:pb-3">
+              {/* Bottom Sticky Action */}
+              <div className="pt-3 border-t border-slate-200 shrink-0 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
                 <button 
                   onClick={createDelivery}
-                  disabled={!deliveryName.trim()}
-                  className={`w-full text-white py-3.5 px-4 rounded-2xl font-bold text-sm transition-all flex justify-center items-center gap-2 cursor-pointer ${deliveryName.trim() ? 'bg-black shadow-lg hover:scale-[1.01]' : 'bg-slate-300 cursor-not-allowed'}`}
+                  disabled={!deliveryName.trim() || isSubmittingDelivery}
+                  className={`w-full py-4 px-4 rounded-2xl font-black text-sm transition-all flex justify-center items-center gap-2 cursor-pointer shadow-lg active:scale-[0.99] ${
+                    deliveryName.trim() && !isSubmittingDelivery
+                      ? 'bg-slate-950 text-white hover:bg-black shadow-black/10' 
+                      : 'bg-slate-200 text-slate-400 cursor-not-allowed shadow-none'
+                  }`}
                 >
-                  Crear Pedido
+                  <ShoppingBag size={18} />
+                  <span>
+                    {isSubmittingDelivery 
+                      ? 'Abriendo Pedido...' 
+                      : `Crear Pedido de ${deliveryName.trim() || 'Cliente'} y Cargar Comanda →`}
+                  </span>
                 </button>
               </div>
             </motion.div>
@@ -3204,7 +3488,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                                 )}
                               </div>
                               <span className={`text-xs font-black shrink-0 ${isSelected ? 'text-amber-300' : 'text-slate-900'}`}>
-                                +${zone.priceUSD.toFixed(2)}
+                                +{formatPrice(zone.priceUSD)}
                               </span>
                             </button>
                           );
@@ -3759,7 +4043,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                           <button 
                             type="button"
                             onClick={() => {
-                              const txt = `ZELLE: ${settings?.zelleEmail || 'pagos@bistroflow.com'}\nTitular: ${settings?.zelleName || 'BistroFlow S.A.'}\nMonto: $${finalTotal.toFixed(2)} USD`;
+                              const txt = `ZELLE: ${settings?.zelleEmail || 'pagos@bistroflow.com'}\nTitular: ${settings?.zelleName || 'BistroFlow S.A.'}\nMonto: ${formatPrice(finalTotal)} ${activeCurrency}`;
                               navigator.clipboard.writeText(txt);
                               alert('¡Datos de Zelle copiados al portapapeles!');
                             }}
@@ -3778,8 +4062,8 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                             <span className="font-extrabold text-slate-900">{settings?.zelleName || 'BistroFlow S.A.'}</span>
                           </div>
                           <div className="bg-white/80 p-3 rounded-xl border border-indigo-100">
-                            <span className="text-[9px] text-slate-400 uppercase font-bold block">Monto en Dólares</span>
-                            <span className="font-black text-indigo-700 font-mono">${finalTotal.toFixed(2)} USD</span>
+                            <span className="text-[9px] text-slate-400 uppercase font-bold block">Monto ({activeCurrency})</span>
+                            <span className="font-black text-indigo-700 font-mono">{formatPrice(finalTotal)} {activeCurrency}</span>
                           </div>
                         </div>
                       </div>
@@ -4055,168 +4339,6 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
           </div>
         )}
 
-        {viewingDeliveryInfo && (
-          <div className="absolute inset-0 z-40 bg-[#F8F9FA] flex flex-col overflow-y-auto">
-            <motion.div 
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="bg-[#F8F9FA] w-full h-full flex flex-col min-h-0 relative"
-            >
-              {/* Banner header */}
-              <div className="bg-amber-500 text-white p-6 relative flex items-center gap-4">
-                <button 
-                  onClick={() => setViewingDeliveryInfo(null)}
-                  className="px-3.5 py-2 bg-black/20 hover:bg-black/30 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
-                >
-                  <ArrowLeft size={16} />
-                  <span>Atrás</span>
-                </button>
-                <div>
-                  <span className="text-[10px] bg-white/20 text-white font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider inline-block mb-1">
-                    {viewingDeliveryInfo.deliveryType === 'pickup' ? 'Retiro en Local' : 'Envío a Domicilio'}
-                  </span>
-                  <h3 className="text-xl font-black leading-tight truncate">
-                    {viewingDeliveryInfo.customerName}
-                  </h3>
-                  <p className="text-white/80 text-xs">Detalles del pedido en curso</p>
-                </div>
-              </div>
-
-              {/* Body */}
-              <div className="p-8 space-y-6 max-h-[60vh] overflow-y-auto text-slate-800">
-                {/* Status Indicator banner */}
-                <div className="flex items-center justify-between p-4 bg-slate-50 rounded-2xl border border-slate-100">
-                  <div className="flex items-center gap-2">
-                    <Clock size={16} className="text-amber-500" />
-                    <span className="text-xs font-bold text-slate-700">Estado del Pedido:</span>
-                  </div>
-                  <span className="text-xs bg-amber-100 text-amber-800 font-extrabold px-3 py-1 rounded-xl uppercase tracking-wider">
-                    {viewingDeliveryInfo.paymentStatus === 'validated' ? 'Pago Validado' : 'Esperando Pago/Validación'}
-                  </span>
-                </div>
-
-                {/* Customer Contact Card */}
-                <div className="space-y-3">
-                  <h4 className="text-[10px] uppercase font-black tracking-widest text-slate-400">Datos de Contacto y Envío</h4>
-                  
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100">
-                      <span className="text-[9px] text-slate-400 uppercase font-black block mb-1">WhatsApp / Teléfono</span>
-                      <a 
-                        href={`https://wa.me/${viewingDeliveryInfo.customerPhone?.replace(/[^0-9]/g, '')}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-xs font-bold text-indigo-600 hover:underline flex items-center gap-1.5"
-                      >
-                        <Phone size={12} />
-                        {viewingDeliveryInfo.customerPhone || 'Sin teléfono'}
-                        <ExternalLink size={10} />
-                      </a>
-                    </div>
-
-                    <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100">
-                      <span className="text-[9px] text-slate-400 uppercase font-black block mb-1">Inicio de Sesión</span>
-                      <span className="text-xs font-bold text-slate-800">
-                        {new Date(viewingDeliveryInfo.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                      </span>
-                    </div>
-
-                    {viewingDeliveryInfo.deliveryType !== 'pickup' && viewingDeliveryInfo.customerAddress && (
-                      <div className="col-span-2 bg-slate-50 p-4 rounded-2xl border border-slate-100">
-                        <span className="text-[9px] text-slate-400 uppercase font-black block mb-1">Dirección de Entrega</span>
-                        <div className="flex items-start gap-2 text-xs text-slate-700">
-                          <MapPin size={14} className="text-rose-500 shrink-0 mt-0.5" />
-                          <span className="font-medium leading-relaxed">{viewingDeliveryInfo.customerAddress}</span>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Items Reciept summary */}
-                <div className="space-y-3">
-                  <h4 className="text-[10px] uppercase font-black tracking-widest text-slate-400">Productos del Pedido</h4>
-                  
-                  <div className="bg-slate-50 p-6 rounded-3xl border border-slate-100 space-y-3">
-                    {deliveryInfoOrders.map(order => (
-                      <div key={order.id} className="flex justify-between items-center text-xs pb-2 border-b border-slate-200/50 last:border-0 last:pb-0">
-                        <div>
-                          <span className="font-extrabold text-slate-900">{order.quantity}x</span>{' '}
-                          <span className="font-medium text-slate-700">{order.itemName}</span>
-                        </div>
-                        <span className="font-mono font-bold text-slate-900">
-                          ${(order.price * order.quantity).toFixed(2)}
-                        </span>
-                      </div>
-                    ))}
-
-                    {deliveryInfoOrders.length === 0 && (
-                      <p className="text-xs text-slate-400 italic text-center py-2">Sin productos agregados todavía.</p>
-                    )}
-
-                    {/* Total info */}
-                    {deliveryInfoOrders.length > 0 && (
-                      <div className="pt-4 border-t border-slate-200 flex justify-between items-end">
-                        <div>
-                          <span className="text-[9px] text-slate-400 uppercase font-black block">Total Acumulado</span>
-                          <span className="text-xl font-light text-slate-900">
-                            ${deliveryInfoOrders.reduce((sum, o) => sum + (o.price * o.quantity), 0).toFixed(2)}
-                          </span>
-                        </div>
-                        <div className="text-right">
-                          <span className="text-[9px] text-slate-400 uppercase font-black block">En Bolívares</span>
-                          <span className="text-sm font-bold text-slate-700">
-                            Bs. {(deliveryInfoOrders.reduce((sum, o) => sum + (o.price * o.quantity), 0) * exchangeRate).toFixed(2)}
-                          </span>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Payment info if present */}
-                {viewingDeliveryInfo.paymentMethod && (
-                  <div className="space-y-3">
-                    <h4 className="text-[10px] uppercase font-black tracking-widest text-slate-400">Información del Pago Registrado</h4>
-                    <div className="bg-slate-50 p-5 rounded-2xl border border-slate-100 text-xs grid grid-cols-2 gap-3 text-slate-700">
-                      <div>
-                        <span className="text-[9px] text-slate-400 uppercase font-black block">Método</span>
-                        <span className="font-bold uppercase text-slate-900">{viewingDeliveryInfo.paymentMethod}</span>
-                      </div>
-                      {viewingDeliveryInfo.paymentReference && (
-                        <div>
-                          <span className="text-[9px] text-slate-400 uppercase font-black block">Referencia</span>
-                          <span className="font-mono font-bold text-slate-900">#{viewingDeliveryInfo.paymentReference}</span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Action buttons */}
-              <div className="p-8 bg-slate-50 border-t border-slate-100 flex gap-3">
-                <button 
-                  onClick={() => setViewingDeliveryInfo(null)}
-                  className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-700 p-4 rounded-xl font-bold text-sm transition-colors"
-                >
-                  Cerrar Detalles
-                </button>
-                <button 
-                  onClick={() => {
-                    setSelectedTable({ id: 'delivery-' + viewingDeliveryInfo.id, number: viewingDeliveryInfo.customerName || 'Llevar', status: 'occupied', capacity: 1 });
-                    setViewingDeliveryInfo(null);
-                  }}
-                  className="flex-1 bg-black hover:bg-slate-800 text-white p-4 rounded-xl font-bold text-sm transition-all hover:scale-[1.02] flex items-center justify-center gap-2 shadow-lg shadow-black/10"
-                >
-                  <ShoppingBag size={16} />
-                  Gestionar Pedido
-                </button>
-              </div>
-            </motion.div>
-          </div>
-        )}
       </AnimatePresence>
 
       {/* WAITER: ITEM DETAIL/CUSTOMIZATION PANEL */}
@@ -4492,7 +4614,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                                   <span className="text-xs font-bold">{extra.name}</span>
                                 </div>
                                 <span className="text-xs font-black text-indigo-600 font-mono bg-indigo-100/80 px-2.5 py-0.5 rounded-lg">
-                                  +${extra.price.toFixed(2)}
+                                  +{formatPrice(extra.price)}
                                 </span>
                               </label>
                             );
@@ -4735,11 +4857,11 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                       <div className="pr-2 min-w-0">
                         <div className="font-bold text-xs text-slate-800 truncate">{order.itemName}</div>
                         <div className="text-[10px] text-slate-500 font-mono mt-0.5">
-                          ${unitPrice.toFixed(2)} c/u {order.seatNumber ? `• 💺 Asiento ${order.seatNumber}` : ''}
+                          {formatPrice(unitPrice)} c/u {order.seatNumber ? `• 💺 Asiento ${order.seatNumber}` : ''}
                         </div>
                         {isSelected && (
                           <div className="text-[10px] font-black text-purple-700 mt-0.5">
-                            Subtotal: ${(unitPrice * selectedQty).toFixed(2)} USD
+                            Subtotal: {formatPrice(unitPrice * selectedQty)} {activeCurrency}
                           </div>
                         )}
                       </div>
@@ -4778,7 +4900,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                 <div className="bg-white p-4 rounded-2xl border border-slate-200/80 space-y-2">
                   <div className="flex justify-between items-center text-xs text-slate-600">
                     <span className="font-bold">Subtotal Platos ({partialTotalSelectedItems} ítems):</span>
-                    <span className="font-mono font-bold text-slate-900">${partialSubtotal.toFixed(2)} USD</span>
+                    <span className="font-mono font-bold text-slate-900">{formatPrice(partialSubtotal)} {activeCurrency}</span>
                   </div>
 
                   <div className="flex justify-between items-center text-xs pt-1 border-t border-slate-100">
@@ -4932,7 +5054,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                       disabled={isProcessingPartialPayment || partialTotal <= 0}
                       className="w-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white py-3.5 px-4 rounded-2xl font-bold text-xs flex items-center justify-center gap-2 transition-all shadow-md shadow-emerald-200"
                     >
-                      {isProcessingPartialPayment ? 'Procesando...' : `Confirmar Pago Parcial de $${partialTotal.toFixed(2)}`}
+                      {isProcessingPartialPayment ? 'Procesando...' : `Confirmar Pago Parcial de ${formatPrice(partialTotal)}`}
                     </button>
                   </div>
                 )}

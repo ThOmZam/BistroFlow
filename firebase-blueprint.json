@@ -153,6 +153,42 @@
         "hoursWorked": { "type": "number" }
       },
       "required": ["employeeId", "employeeName", "date", "checkIn", "status"]
+    },
+    "FinanceAccount": {
+      "title": "Finance Account",
+      "description": "Treasury account linked to payment methods with real-time balance",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "type": { "type": "string", "enum": ["cash", "bank_ves", "bank_foreign", "pos", "wallet"] },
+        "displayCurrency": { "type": "string", "enum": ["ACTIVE", "VES"] },
+        "linkedMethods": { "type": "array", "items": { "type": "string" } },
+        "initialBalance": { "type": "number" },
+        "bankOrDetail": { "type": "string" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "type", "displayCurrency", "initialBalance"]
+    },
+    "AccountTransfer": {
+      "title": "Account Transfer",
+      "description": "Internal treasury transfer between two finance accounts",
+      "type": "object",
+      "properties": {
+        "fromAccountId": { "type": "string" },
+        "fromAccountName": { "type": "string" },
+        "toAccountId": { "type": "string" },
+        "toAccountName": { "type": "string" },
+        "amount": { "type": "number" },
+        "amountBs": { "type": "number" },
+        "commission": { "type": "number" },
+        "exchangeRateUsed": { "type": "number" },
+        "currencyAtTransfer": { "type": "string" },
+        "reference": { "type": "string" },
+        "note": { "type": "string" },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fromAccountId", "toAccountId", "amount", "timestamp"]
     }
   },
   "firestore": {
@@ -166,6 +202,8 @@
     "transactions": { "schema": "Transaction", "description": "Payments received" },
     "promotions": { "schema": "Promotion", "description": "Active highlights and banners" },
     "schedules": { "schema": "Schedule", "description": "Predefined shift schedules" },
-    "attendance": { "schema": "Attendance", "description": "Employee attendance check-ins" }
+    "attendance": { "schema": "Attendance", "description": "Employee attendance check-ins" },
+    "finance_accounts": { "schema": "FinanceAccount", "description": "Treasury accounts linked to payment methods" },
+    "account_transfers": { "schema": "AccountTransfer", "description": "Internal transfers between treasury accounts" }
   }
 }

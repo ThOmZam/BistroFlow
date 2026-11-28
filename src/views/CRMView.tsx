@@ -38,9 +38,11 @@ import { collection, onSnapshot, doc, updateDoc, addDoc, deleteDoc, collectionGr
 import { db } from '../lib/firebase';
 import { motion, AnimatePresence } from 'motion/react';
 import { useBookmarks } from '../lib/bookmarks';
+import { useCurrency } from '../context/CurrencyContext';
 
 export default function CRMView() {
   const { isBookmarked, toggleBookmark } = useBookmarks();
+  const { activeCurrency, currencySymbol, formatPrice } = useCurrency();
   const [clients, setClients] = useState<any[]>([]);
   const [sessions, setSessions] = useState<any[]>([]);
   const [allOrders, setAllOrders] = useState<any[]>([]);
@@ -565,7 +567,7 @@ export default function CRMView() {
             </div>
             <div className="min-w-0">
               <span className="text-[9px] uppercase font-bold text-slate-400 block tracking-wider truncate">Cuentas por Cobrar</span>
-              <span className="text-xl font-black text-rose-600 tracking-tight mt-0.5">${globalMetrics.totalDebtAmount.toFixed(2)}</span>
+              <span className="text-xl font-black text-rose-600 tracking-tight mt-0.5">{formatPrice(globalMetrics.totalDebtAmount)}</span>
             </div>
           </div>
 
@@ -575,7 +577,7 @@ export default function CRMView() {
             </div>
             <div className="min-w-0">
               <span className="text-[9px] uppercase font-bold text-slate-400 block tracking-wider truncate">LTV Promedio</span>
-              <span className="text-xl font-black text-slate-900 tracking-tight mt-0.5">${globalMetrics.averageLTV.toFixed(2)}</span>
+              <span className="text-xl font-black text-slate-900 tracking-tight mt-0.5">{formatPrice(globalMetrics.averageLTV)}</span>
             </div>
           </div>
         </div>
@@ -619,7 +621,7 @@ export default function CRMView() {
                     className="bg-slate-50 px-3 py-1.5 border border-slate-200/60 rounded-xl text-slate-700 outline-none cursor-pointer hover:text-black font-extrabold text-xs"
                   >
                     <option value="name">Nombre A-Z</option>
-                    <option value="spend">Mayor Consumo ($)</option>
+                    <option value="spend">Mayor Consumo ({currencySymbol})</option>
                     <option value="orders">Más Pedidos</option>
                     <option value="debt">Mayor Deuda</option>
                     <option value="date">Registro Reciente</option>
@@ -760,14 +762,14 @@ export default function CRMView() {
 
                           {/* Consumo total */}
                           <td className="py-4 px-6 text-right font-black font-mono text-indigo-600 whitespace-nowrap">
-                            ${client.totalSpend.toFixed(2)}
+                            {formatPrice(client.totalSpend)}
                           </td>
 
                           {/* Outstanding debt */}
                           <td className="py-4 px-6 text-right font-black font-mono whitespace-nowrap">
                             {client.debt > 0 ? (
                               <span className="text-rose-600 bg-rose-50 border border-rose-100/70 px-2 py-1 rounded-lg">
-                                ${client.debt.toFixed(2)}
+                                {formatPrice(client.debt)}
                               </span>
                             ) : (
                               <span className="text-slate-400 font-normal italic text-[11px]">
@@ -996,7 +998,7 @@ export default function CRMView() {
                       </div>
                       <div className="min-w-0">
                         <span className="text-[9px] uppercase font-bold text-slate-400 block tracking-wider truncate">Valor de Vida (LTV)</span>
-                        <span className="text-base font-black text-slate-900 tracking-tight mt-0.5 block">${selectedClient.totalSpend.toFixed(2)}</span>
+                        <span className="text-base font-black text-slate-900 tracking-tight mt-0.5 block">{formatPrice(selectedClient.totalSpend)}</span>
                       </div>
                     </div>
 
@@ -1016,7 +1018,7 @@ export default function CRMView() {
                       </div>
                       <div className="min-w-0">
                         <span className="text-[9px] uppercase font-bold text-slate-400 block tracking-wider truncate">Ticket Promedio</span>
-                        <span className="text-base font-black text-slate-900 tracking-tight mt-0.5 block">${selectedClient.averageOrderValue.toFixed(2)}</span>
+                        <span className="text-base font-black text-slate-900 tracking-tight mt-0.5 block">{formatPrice(selectedClient.averageOrderValue)}</span>
                       </div>
                     </div>
 
@@ -1028,7 +1030,7 @@ export default function CRMView() {
                         <div className="min-w-0">
                           <span className="text-[9px] uppercase font-bold text-slate-400 block tracking-wider truncate">Saldo por Cobrar</span>
                           <span className={`text-base font-black tracking-tight mt-0.5 block ${selectedClient.debt > 0 ? 'text-rose-600' : 'text-slate-400'}`}>
-                            ${(selectedClient.debt || 0).toFixed(2)}
+                            {formatPrice(selectedClient.debt || 0)}
                           </span>
                         </div>
                       </div>
@@ -1214,7 +1216,7 @@ export default function CRMView() {
                                         <div className="flex items-center gap-2">
                                           {/* Total session amount */}
                                           <span className="font-bold text-xs text-slate-900 font-mono">
-                                            Total: <strong className="text-indigo-600">${(session.totalAmount || session.payment?.totalUSD || session.pendingPayment?.totalUSD || (session.items && session.items.length > 0 ? session.items.reduce((sum: number, item: any) => sum + (item.price * item.quantity), 0) : 0)).toFixed(2)}</strong>
+                                            Total: <strong className="text-indigo-600">{formatPrice(session.totalAmount || session.payment?.totalUSD || session.pendingPayment?.totalUSD || (session.items && session.items.length > 0 ? session.items.reduce((sum: number, item: any) => sum + (item.price * item.quantity), 0) : 0))}</strong>
                                           </span>
 
                                           {/* Session status tag */}
@@ -1240,7 +1242,7 @@ export default function CRMView() {
                                                   <strong className="text-black font-black mr-1">{item.quantity}x</strong>
                                                   {item.itemName}
                                                 </span>
-                                                <span className="font-bold font-mono text-slate-400">${(item.price * item.quantity).toFixed(2)}</span>
+                                                <span className="font-bold font-mono text-slate-400">{formatPrice(item.price * item.quantity)}</span>
                                               </div>
                                             ))}
                                           </div>
@@ -1574,12 +1576,12 @@ export default function CRMView() {
                   <div className="text-xs text-slate-400 font-mono mt-0.5">{saldarClient.phone || 'Sin Teléfono'}</div>
                   <div className="mt-2.5 pt-2.5 border-t border-slate-200/60 flex justify-between items-center">
                     <span className="text-xs font-semibold text-slate-500">Deuda Pendiente Total:</span>
-                    <span className="text-base font-black text-rose-600">${Number(saldarClient.debt || 0).toFixed(2)}</span>
+                    <span className="text-base font-black text-rose-600">{formatPrice(Number(saldarClient.debt || 0))}</span>
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-[10px] uppercase font-black text-slate-400 mb-1.5">Monto del Pago (USD)</label>
+                  <label className="block text-[10px] uppercase font-black text-slate-400 mb-1.5">Monto del Pago ({activeCurrency})</label>
                   <input 
                     type="number" 
                     step="0.01"
@@ -1599,7 +1601,7 @@ export default function CRMView() {
                     onChange={e => setSaldarMethod(e.target.value as any)}
                     className="w-full p-3 bg-slate-50 border border-slate-100 rounded-xl text-xs font-bold outline-none focus:border-black"
                   >
-                    <option value="cash">💵 Efectivo ($)</option>
+                    <option value="cash">💵 Efectivo ({currencySymbol})</option>
                     <option value="pago_movil">📱 Pago Móvil (Bs)</option>
                     <option value="zelle">📧 Zelle</option>
                   </select>

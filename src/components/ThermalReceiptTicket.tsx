@@ -7,6 +7,7 @@ import {
   X, 
   Share2
 } from 'lucide-react';
+import { useCurrency } from '../context/CurrencyContext';
 
 export interface ReceiptItem {
   name: string;
@@ -64,11 +65,13 @@ interface ThermalReceiptTicketProps {
 export default function ThermalReceiptTicket({
   data,
   settings,
-  exchangeRate = 40,
+  exchangeRate,
   onClose,
   showActions = true
 }: ThermalReceiptTicketProps) {
   const [copied, setCopied] = useState(false);
+  const { activeCurrency, currencySymbol, currentRateBs, formatPrice } = useCurrency();
+  const effectiveRate = exchangeRate && exchangeRate > 0 ? exchangeRate : currentRateBs;
 
   const restName = settings?.restaurantName || "Q' Sandwich";
   const slogan = settings?.slogan || "Menú Digital & POS";
@@ -88,7 +91,7 @@ export default function ThermalReceiptTicket({
   // Calculated totals
   const subtotal = data.subtotalAmount ?? data.items.reduce((acc, it) => acc + (it.price * it.qty), 0);
   const totalUsd = data.totalAmount ?? subtotal + (data.deliveryFee || 0) + (data.taxAmount || 0);
-  const totalBs = totalUsd * exchangeRate;
+  const totalBs = totalUsd * effectiveRate;
 
   // Payment method label
   const getPaymentLabel = (method?: string) => {
@@ -97,7 +100,7 @@ export default function ThermalReceiptTicket({
     if (m.includes('pagomovil') || m.includes('pago móvil')) return 'PAGO MÓVIL';
     if (m.includes('zelle')) return 'ZELLE';
     if (m.includes('punto') || m.includes('card') || m.includes('tarjeta')) return 'TARJETA DE DÉBITO/CRÉDITO';
-    if (m.includes('cash') || m.includes('efectivo')) return 'EFECTIVO ($ USD)';
+    if (m.includes('cash') || m.includes('efectivo')) return `EFECTIVO (${activeCurrency})`;
     return method.toUpperCase();
   };
 
@@ -116,7 +119,7 @@ export default function ThermalReceiptTicket({
     const cleanPhone = targetPhone.replace(/[^0-9]/g, '');
 
     const itemsSummary = data.items
-      .map(it => `• *${it.qty}x* ${it.name} - $${(it.price * it.qty).toFixed(2)}`)
+      .map(it => `• *${it.qty}x* ${it.name} - ${formatPrice(it.price * it.qty)}`)
       .join('\n');
 
     const msg = 
@@ -130,7 +133,7 @@ export default function ThermalReceiptTicket({
       `------------------------------------\n` +
       `*PRODUCTOS:*\n${itemsSummary}\n` +
       `------------------------------------\n` +
-      `*TOTAL A PAGAR:* *$${totalUsd.toFixed(2)} USD* (Bs. ${totalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})\n` +
+      `*TOTAL A PAGAR:* *${formatPrice(totalUsd)} ${activeCurrency}* (Bs. ${totalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})\n` +
       `*Método:* ${getPaymentLabel(data.paymentMethod)}` +
       (data.paymentReference ? ` (Ref: ${data.paymentReference})` : '') +
       `\n\n¡Gracias por su compra!`;
@@ -141,7 +144,7 @@ export default function ThermalReceiptTicket({
   // Copy helper
   const handleCopySummary = async () => {
     const itemsSummary = data.items
-      .map(it => `${it.qty}x ${it.name} - $${(it.price * it.qty).toFixed(2)}`)
+      .map(it => `${it.qty}x ${it.name} - ${formatPrice(it.price * it.qty)}`)
       .join('\n');
 
     const summaryText = 
@@ -153,7 +156,7 @@ export default function ThermalReceiptTicket({
       `--------------------------------\n` +
       `${itemsSummary}\n` +
       `--------------------------------\n` +
-      `TOTAL: $${totalUsd.toFixed(2)} USD (Bs. ${totalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})\n` +
+      `TOTAL: ${formatPrice(totalUsd)} ${activeCurrency} (Bs. ${totalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})\n` +
       `MÉTODO: ${getPaymentLabel(data.paymentMethod)}\n` +
       (data.paymentReference ? `REFERENCIA: ${data.paymentReference}\n` : '');
 
@@ -388,12 +391,12 @@ export default function ThermalReceiptTicket({
                     {it.qty}x {it.name}
                   </span>
                   <span className="font-bold text-slate-900 shrink-0">
-                    ${(it.price * it.qty).toFixed(2)}
+                    {formatPrice(it.price * it.qty)}
                   </span>
                 </div>
 
                 <div className="flex justify-between text-[10px] text-slate-500 pl-4">
-                  <span>Precio Un.: ${it.price.toFixed(2)}</span>
+                  <span>Precio Un.: {formatPrice(it.price)}</span>
                 </div>
 
                 {it.note && (
@@ -413,20 +416,20 @@ export default function ThermalReceiptTicket({
         <div className="space-y-1.5 text-xs">
           <div className="flex justify-between text-slate-600">
             <span>Subtotal Productos:</span>
-            <span className="font-semibold">${subtotal.toFixed(2)} USD</span>
+            <span className="font-semibold">{formatPrice(subtotal)} {activeCurrency}</span>
           </div>
 
           {data.deliveryFee ? (
             <div className="flex justify-between text-slate-600">
               <span>Costo Envío / Delivery:</span>
-              <span className="font-semibold">+${data.deliveryFee.toFixed(2)} USD</span>
+              <span className="font-semibold">+{formatPrice(data.deliveryFee)} {activeCurrency}</span>
             </div>
           ) : null}
 
           {data.taxAmount ? (
             <div className="flex justify-between text-slate-600">
               <span>Impuesto IVA ({data.taxRate || 16}%):</span>
-              <span className="font-semibold">+${data.taxAmount.toFixed(2)} USD</span>
+              <span className="font-semibold">+{formatPrice(data.taxAmount)} {activeCurrency}</span>
             </div>
           ) : (
             <div className="flex justify-between text-[10px] text-slate-500 italic">
@@ -435,21 +438,21 @@ export default function ThermalReceiptTicket({
             </div>
           )}
 
-          {/* TOTAL IN USD */}
+          {/* TOTAL IN ACTIVE CURRENCY */}
           <div className="pt-2 border-t border-slate-200 flex justify-between items-baseline font-sans">
             <span className="font-extrabold text-slate-900 text-sm">
               TOTAL A PAGAR:
             </span>
             <span className="font-black text-lg text-blue-600">
-              ${totalUsd.toFixed(2)} USD
+              {formatPrice(totalUsd)} {activeCurrency}
             </span>
           </div>
 
           {/* CONVERSION IN BOLÍVARES (BS) */}
           <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200/80 space-y-1 mt-1 font-sans">
             <div className="flex justify-between text-[11px] text-slate-600">
-              <span>Tasa Oficial BCV:</span>
-              <span className="font-bold text-slate-800">Bs. {exchangeRate.toFixed(2)} / $</span>
+              <span>Tasa {activeCurrency}:</span>
+              <span className="font-bold text-slate-800">Bs. {effectiveRate.toFixed(2)} / {currencySymbol}</span>
             </div>
             <div className="flex justify-between items-baseline pt-1 border-t border-slate-200">
               <span className="font-bold text-slate-900 text-xs">TOTAL EN BOLÍVARES:</span>

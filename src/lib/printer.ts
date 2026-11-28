@@ -19,6 +19,15 @@ export interface KitchenTicketData {
   restaurantName?: string;
 }
 
+function escapeHtml(val: unknown): string {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export function printKitchenTicket(data: KitchenTicketData) {
   const paperWidth = data.paperWidth || '80mm';
   const is58 = paperWidth === '58mm';
@@ -40,7 +49,7 @@ export function printKitchenTicket(data: KitchenTicketData) {
     <html>
       <head>
         <meta charset="utf-8">
-        <title>Comanda Cocina - ${data.tableName}</title>
+        <title>Comanda Cocina - ${escapeHtml(data.tableName)}</title>
         <style>
           @page {
             margin: 0;
@@ -153,19 +162,19 @@ export function printKitchenTicket(data: KitchenTicketData) {
       <body>
         <div class="header">
           <div class="title">*** COMANDA COCINA ***</div>
-          <div class="subtitle">${data.restaurantName || 'BISTROFLOW'}</div>
+          <div class="subtitle">${escapeHtml(data.restaurantName || 'BISTROFLOW')}</div>
           
           <div class="target-banner">
-            ${data.tableName}
+            ${escapeHtml(data.tableName)}
           </div>
 
           <div class="meta-row">
-            <span>MESERO: ${data.waiterName || 'Caja'}</span>
-            <span>${timeStr}</span>
+            <span>MESERO: ${escapeHtml(data.waiterName || 'Caja')}</span>
+            <span>${escapeHtml(timeStr)}</span>
           </div>
           <div class="meta-row">
-            <span>FECHA: ${dateStr}</span>
-            ${data.orderNumber ? `<span>ORDEN: #${data.orderNumber}</span>` : ''}
+            <span>FECHA: ${escapeHtml(dateStr)}</span>
+            ${data.orderNumber ? `<span>ORDEN: #${escapeHtml(data.orderNumber)}</span>` : ''}
           </div>
         </div>
 
@@ -173,32 +182,32 @@ export function printKitchenTicket(data: KitchenTicketData) {
           ${data.items.map(item => `
             <div class="item-row">
               <div class="item-main">
-                <span class="qty">${item.quantity}x</span>
-                <span>${item.itemName}${item.variantName ? ` <span style="background: #000; color: #fff; padding: 1px 4px; border-radius: 2px; font-size: ${is58 ? '10px' : '12px'};">[${item.variantName.toUpperCase()}]</span>` : ''}</span>
+                <span class="qty">${Number(item.quantity) || 0}x</span>
+                <span>${escapeHtml(item.itemName)}${item.variantName ? ` <span style="background: #000; color: #fff; padding: 1px 4px; border-radius: 2px; font-size: ${is58 ? '10px' : '12px'};">[${escapeHtml(item.variantName.toUpperCase())}]</span>` : ''}</span>
               </div>
 
               ${(item.seatNumber || item.course) ? `
                 <div class="item-details">
-                  ${item.seatNumber ? `[Asiento ${item.seatNumber}] ` : ''}
-                  ${item.course ? `[${item.course.toUpperCase()}]` : ''}
+                  ${item.seatNumber ? `[Asiento ${escapeHtml(item.seatNumber)}] ` : ''}
+                  ${item.course ? `[${escapeHtml(item.course.toUpperCase())}]` : ''}
                 </div>
               ` : ''}
 
               ${item.excludedIngredients && item.excludedIngredients.length > 0 ? `
                 <div class="item-details">
-                  ${item.excludedIngredients.map(ing => `<span class="tag-no">SIN ${ing.toUpperCase()}</span>`).join(' ')}
+                  ${item.excludedIngredients.map(ing => `<span class="tag-no">SIN ${escapeHtml(ing.toUpperCase())}</span>`).join(' ')}
                 </div>
               ` : ''}
 
               ${item.extras && item.extras.length > 0 ? `
                 <div class="item-details">
-                  ${item.extras.map(e => `<span class="tag-extra">+ ${e.name.toUpperCase()}</span>`).join(', ')}
+                  ${item.extras.map(e => `<span class="tag-extra">+ ${escapeHtml(e.name.toUpperCase())}</span>`).join(', ')}
                 </div>
               ` : ''}
 
               ${item.note ? `
                 <div class="item-details note">
-                  NOTA: ${item.note.toUpperCase()}
+                  NOTA: ${escapeHtml(item.note.toUpperCase())}
                 </div>
               ` : ''}
             </div>

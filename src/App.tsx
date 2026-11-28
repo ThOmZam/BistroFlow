@@ -5,7 +5,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { onAuthStateChanged, signInAnonymously, signOut } from 'firebase/auth';
-import { collection, onSnapshot, query, where, getDocs } from 'firebase/firestore';
+import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { auth, db } from './lib/firebase';
 import { User, Role } from './types';
 import Sidebar from './components/Sidebar';
@@ -25,6 +25,8 @@ import CajaView from './views/CajaView';
 import DashboardView from './views/DashboardView';
 import ChatView from './views/ChatView';
 import MyShiftView from './views/MyShiftView';
+import DeliveryDispatchView from './views/DeliveryDispatchView';
+import DeliveryDriverView from './views/DeliveryDriverView';
 import { useRestaurantData } from './hooks/useRestaurantData';
 import { useCurrency } from './context/CurrencyContext';
 import { updateSEOMetadata } from './lib/seo';
@@ -43,12 +45,9 @@ export default function App() {
   const [fallbackRole, setFallbackRole] = useState<string | null>(localStorage.getItem('demo_fallback_role'));
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
-  const [kitchenOrdersCount, setKitchenOrdersCount] = useState(0);
   const [hasActiveClockIn, setHasActiveClockIn] = useState<boolean>(true);
 
-  const { tables, exchangeRate, settings } = useRestaurantData();
-  const { activeCurrency, currentRateBs, currencySymbol } = useCurrency();
-  const [allSessions, setAllSessions] = useState<any[]>([]);
+  const { settings } = useRestaurantData();
   const [isInsideTable, setIsInsideTable] = useState(false);
 
   // Sync with table comanda state to eliminate layout margins and floating modal effect
@@ -77,23 +76,7 @@ export default function App() {
     };
   }, [activeView, settings]);
 
-  useEffect(() => {
-    const unsub = onSnapshot(collection(db, 'sessions'), (snap) => {
-      setAllSessions(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    });
-    return () => unsub();
-  }, []);
-
-  const completedSessions = allSessions.filter(s => s.status === 'completed' || s.paymentStatus === 'validated');
-  const totalSales = completedSessions.reduce((acc, s) => {
-    const isCredit = s.payment?.method === 'credito' || s.paymentMethod === 'credito';
-    if (isCredit) return acc;
-    return acc + (s.totalAmount || 0);
-  }, 0);
-  
-  const occupiedTables = tables.filter(t => t.status === 'occupied').length;
-  const totalTables = tables.length || 1;
-  const occupancyPercent = Math.round((occupiedTables / totalTables) * 100);
+  // Operational clock-in status listener below
 
   // Listen to employee active clock-in status
   useEffect(() => {
@@ -118,21 +101,6 @@ export default function App() {
 
     return () => unsub();
   }, [currentUser?.employeeId, currentUser?.role]);
-  useEffect(() => {
-    // We can count pending orders dynamically
-    const q = query(collection(db, 'sessions'), where('status', '==', 'active'));
-    const unsub = onSnapshot(q, async (snap) => {
-      let count = 0;
-      for (const d of snap.docs) {
-        // Just checking default account orders
-        const ordersSnap = await getDocs(collection(db, 'sessions', d.id, 'accounts', 'default', 'orders'));
-        const pending = ordersSnap.docs.filter(o => o.data().status === 'pending');
-        count += pending.length;
-      }
-      setKitchenOrdersCount(count);
-    });
-    return () => unsub();
-  }, []);
 
   useEffect(() => {
     updateSEOMetadata({
@@ -150,6 +118,7 @@ export default function App() {
       if (currentUser.role === 'waiter') setActiveView('waiter');
       else if (currentUser.role === 'cook') setActiveView('kitchen');
       else if (currentUser.role === 'finance') setActiveView('caja');
+      else if (currentUser.role === 'delivery') setActiveView('delivery_driver');
       else if (currentUser.role === 'admin') setActiveView('dashboard');
     }
   }, [currentUser?.role]);
@@ -172,6 +141,7 @@ export default function App() {
           else if (activeRole === 'cook') userName = 'Cocina';
           else if (activeRole === 'client') userName = 'Cliente';
           else if (activeRole === 'finance') userName = 'Caja / Finanzas';
+          else if (activeRole === 'delivery') userName = 'Repartidor';
           else userName = 'Colaborador';
         }
 
@@ -261,7 +231,7 @@ export default function App() {
     return <ClientView onLogout={handleLogout} />;
   }
 
-  const isOperationalView = ['waiter', 'kitchen', 'caja', 'dashboard', 'chat'].includes(activeView);
+  const isOperationalView = ['waiter', 'kitchen', 'caja', 'dashboard', 'chat', 'delivery_dispatch', 'delivery_driver'].includes(activeView);
   const isBlockedByClockIn = currentUser.role !== 'admin' && !hasActiveClockIn && isOperationalView;
   
   const appBgClass = isDarkApp 
@@ -365,6 +335,12 @@ export default function App() {
             {activeView === 'waiter' && <WaiterView currentUser={currentUser} />}
             {activeView === 'kitchen' && <KDSView currentUser={currentUser} />}
             {activeView === 'caja' && <CajaView currentUser={currentUser} onViewChange={setActiveView} />}
+            {activeView === 'delivery_dispatch' && (currentUser.role === 'admin' || currentUser.role === 'finance') && (
+              <DeliveryDispatchView currentUser={currentUser} onViewChange={setActiveView} />
+            )}
+            {activeView === 'delivery_driver' && (currentUser.role === 'delivery' || currentUser.role === 'admin') && (
+              <DeliveryDriverView currentUser={currentUser} onViewChange={setActiveView} />
+            )}
             {activeView === 'finance' && currentUser.role === 'admin' && <FinanceView />}
             {activeView === 'inventory' && currentUser.role === 'admin' && <InventoryView />}
             {activeView === 'analytics' && currentUser.role === 'admin' && <AdminView currentUser={currentUser} />}

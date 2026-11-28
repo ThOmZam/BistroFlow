@@ -33,7 +33,7 @@ import {
 import { motion, AnimatePresence } from 'motion/react';
 import { collection, onSnapshot, query, where, collectionGroup } from 'firebase/firestore';
 import { db } from '../lib/firebase';
-import { Role } from '../types';
+import { Role, APP_VERSION } from '../types';
 import { playSuccessSound } from '../lib/audio';
 import { useRestaurantData } from '../hooks/useRestaurantData';
 
@@ -89,6 +89,7 @@ export default function Sidebar({
   const [kitchenActiveCount, setKitchenActiveCount] = useState(0);
   const [chatMessagesCount, setChatMessagesCount] = useState(0);
   const [lowStockCount, setLowStockCount] = useState(0);
+  const [pendingDeliveriesCount, setPendingDeliveriesCount] = useState(0);
 
   // Update chat read timestamp when entering chat view
   useEffect(() => {
@@ -108,13 +109,25 @@ export default function Sidebar({
       () => {}
     );
 
-    // 2. Active sessions with pending payment validations
+    // 2. Active & open sessions with pending payment validations & delivery count
     const unsubSessions = onSnapshot(
-      query(collection(db, 'sessions'), where('status', '==', 'active')),
+      query(collection(db, 'sessions'), where('status', '!=', 'completed')),
       (snap) => {
-        const active = snap.docs.map(d => d.data());
-        const pendingVal = active.filter(s => s.paymentStatus === 'pending_validation' || s.paymentStatus === 'pending_credit_approval');
+        const openSessions = snap.docs.map(d => d.data());
+        const activeOnly = openSessions.filter(s => s.status === 'active');
+        const pendingVal = activeOnly.filter(s => s.paymentStatus === 'pending_validation' || s.paymentStatus === 'pending_credit_approval');
         setCajaPendingCount(pendingVal.length);
+
+        const pendingDeliv = openSessions.filter(s => {
+          if (s.status === 'cancelled' || s.deliveryStatus === 'delivered' || s.deliveryStatus === 'cancelled') return false;
+          const isDeliv =
+            s.type === 'delivery' ||
+            s.deliveryType === 'delivery' ||
+            s.tableId === 'delivery' ||
+            (typeof s.tableId === 'string' && s.tableId.startsWith('delivery'));
+          return isDeliv && (!s.deliveryStatus || s.deliveryStatus === 'unassigned' || s.deliveryStatus === 'pending');
+        });
+        setPendingDeliveriesCount(pendingDeliv.length);
       },
       () => {}
     );
@@ -142,8 +155,8 @@ export default function Sidebar({
       setChatMessagesCount(unreadCount);
     }, () => {});
 
-    // 5. Count low stock items in ingredients for Stock badge
-    const unsubIngredients = onSnapshot(collection(db, 'ingredients'), (snap) => {
+    // 5. Count low stock items in inventory for Stock badge
+    const unsubIngredients = onSnapshot(collection(db, 'inventory'), (snap) => {
       const low = snap.docs.filter(d => {
         const data = d.data();
         const stock = Number(data.stock ?? 0);
@@ -208,10 +221,12 @@ export default function Sidebar({
       items: [
         { id: 'dashboard', label: 'Panel General', icon: LayoutDashboard, roles: ['admin', 'waiter', 'cook', 'finance'], badge: 0 },
         { id: 'waiter', label: 'Terminal POS', icon: Store, roles: waiterRoles, badge: tableWaitingBillCount },
+        { id: 'delivery_dispatch', label: 'Despacho & Deliverys', icon: Truck, roles: ['admin', 'finance'], badge: pendingDeliveriesCount },
+        { id: 'delivery_driver', label: 'Mis Entregas (Ruta)', icon: Truck, roles: ['delivery'], badge: pendingDeliveriesCount },
         { id: 'kitchen', label: 'Cocina (KDS)', icon: ChefHat, roles: ['admin', 'cook'], badge: kitchenActiveCount },
-        { id: 'inventory', label: 'Inventario & Stock', icon: Package, roles: ['admin'], badge: 0 },
+        { id: 'inventory', label: 'Menú, Inventario & Costos', icon: Package, roles: ['admin'], badge: 0 },
         { id: 'crm', label: 'Clientes & Fiado', icon: Users, roles: ['admin'], badge: 0 },
-        { id: 'chat', label: 'Chat Interno', icon: MessageSquare, roles: ['admin', 'waiter', 'cook', 'finance'], badge: chatMessagesCount > 0 ? '•' : 0 }
+        { id: 'chat', label: 'Chat Interno', icon: MessageSquare, roles: ['admin', 'waiter', 'cook', 'finance', 'delivery'], badge: chatMessagesCount > 0 ? '•' : 0 }
       ]
     },
     {
@@ -221,7 +236,7 @@ export default function Sidebar({
         { id: 'finance', label: 'Balances & Reportes', icon: DollarSign, roles: ['admin'], badge: 0 },
         { id: 'personal', label: 'Personal & Turnos', icon: UserCheck, roles: ['admin'], badge: 0 },
         { id: 'kernel', label: 'Bitácora de Auditoría', icon: ShieldCheck, roles: ['admin'], badge: 0 },
-        { id: 'my_shift', label: 'Mi Turno & Perfil', icon: User, roles: ['admin', 'waiter', 'cook', 'finance'], badge: 0 }
+        { id: 'my_shift', label: 'Mi Turno & Perfil', icon: User, roles: ['admin', 'waiter', 'cook', 'finance', 'delivery'], badge: 0 }
       ]
     },
     {
@@ -248,23 +263,58 @@ export default function Sidebar({
   // Flat list for mobile bar
   const allVisibleItems = visibleSections.flatMap(s => s.items);
 
-  // Fixed 4 primary buttons + 1 "Más" button for mobile matching Screenshot 1:
-  // 1. Inicio (LayoutGrid)
-  // 2. POS (Store)
-  // 3. Caja (Wallet)
-  // 4. Stock (Package)
-  const mobilePrimaryTabs = [
-    { id: 'dashboard', label: 'Inicio', icon: LayoutGrid, badge: 0 },
-    { id: 'waiter', label: 'POS', icon: Store, badge: tableWaitingBillCount },
-    { id: 'caja', label: 'Caja', icon: Wallet, badge: cajaPendingCount },
-    { id: 'inventory', label: 'Stock', icon: Package, badge: lowStockCount },
-  ];
+  const mobilePrimaryTabs =
+    role === 'delivery'
+      ? [
+          { id: 'delivery_driver', label: 'Ruta', icon: Truck, badge: pendingDeliveriesCount },
+          { id: 'chat', label: 'Chat', icon: MessageSquare, badge: chatMessagesCount > 0 ? '•' : 0 },
+          { id: 'my_shift', label: 'Turno', icon: User, badge: 0 }
+        ]
+      : role === 'admin'
+      ? [
+          { id: 'dashboard', label: 'Inicio', icon: LayoutGrid, badge: 0 },
+          { id: 'waiter', label: 'POS', icon: Store, badge: tableWaitingBillCount },
+          { id: 'caja', label: 'Caja', icon: Wallet, badge: cajaPendingCount },
+          { id: 'inventory', label: 'Menú/Stock', icon: Package, badge: lowStockCount }
+        ]
+      : role === 'finance'
+      ? [
+          { id: 'dashboard', label: 'Inicio', icon: LayoutGrid, badge: 0 },
+          ...(allowCashierPos ? [{ id: 'waiter', label: 'POS', icon: Store, badge: tableWaitingBillCount }] : []),
+          { id: 'caja', label: 'Caja', icon: Wallet, badge: cajaPendingCount },
+          { id: 'delivery_dispatch', label: 'Despacho', icon: Truck, badge: pendingDeliveriesCount }
+        ]
+      : role === 'cook'
+      ? [
+          { id: 'dashboard', label: 'Inicio', icon: LayoutGrid, badge: 0 },
+          ...(!isDirectPrint ? [{ id: 'kitchen', label: 'Cocina', icon: ChefHat, badge: kitchenActiveCount }] : []),
+          { id: 'chat', label: 'Chat', icon: MessageSquare, badge: chatMessagesCount > 0 ? '•' : 0 },
+          { id: 'my_shift', label: 'Turno', icon: User, badge: 0 }
+        ]
+      : [
+          { id: 'dashboard', label: 'Inicio', icon: LayoutGrid, badge: 0 },
+          { id: 'waiter', label: 'POS', icon: Store, badge: tableWaitingBillCount },
+          { id: 'chat', label: 'Chat', icon: MessageSquare, badge: chatMessagesCount > 0 ? '•' : 0 },
+          { id: 'my_shift', label: 'Turno', icon: User, badge: 0 }
+        ];
 
   const primaryIds = mobilePrimaryTabs.map(t => t.id);
   const isMoreSelected = !primaryIds.includes(activeView);
 
   // Tools list for "Más Herramientas" drawer matching Screenshot 2:
   const moreToolsList = [
+    {
+      id: 'delivery_dispatch',
+      title: 'Despacho & Deliverys',
+      subtitle: 'Torre de control, asignación a repartidores y WhatsApp',
+      icon: Truck,
+      roles: ['admin', 'finance'],
+      badge: pendingDeliveriesCount,
+      action: () => {
+        onViewChange('delivery_dispatch');
+        setIsMobileMoreOpen(false);
+      }
+    },
     {
       id: 'compras',
       title: 'Compras & Proveedores',
@@ -289,10 +339,10 @@ export default function Sidebar({
     },
     {
       id: 'finance',
-      title: 'Caja & Finanzas',
-      subtitle: 'Cierre Z, flujo de caja e ingresos',
+      title: 'Balances & Finanzas',
+      subtitle: 'Cierre Z, flujo de caja, cuentas e ingresos',
       icon: Wallet,
-      roles: ['admin', 'finance'],
+      roles: ['admin'],
       action: () => {
         onViewChange('finance');
         setIsMobileMoreOpen(false);
@@ -649,15 +699,6 @@ export default function Sidebar({
               </span>
             )}
           </button>
-
-          {/* Bottom Brand / PRO Footer (Exact match from screenshot) */}
-          {!isCollapsed && (
-            <div className="pt-2 text-center select-none">
-              <p className="text-[9px] font-black tracking-widest text-slate-400 uppercase">
-                {restaurantName || 'BISTROFLOW'} POS • <span className="text-blue-600 font-black">PRO</span> • <span className="text-slate-500 font-mono">v1.2.5</span>
-              </p>
-            </div>
-          )}
         </div>
       </motion.aside>
 
@@ -666,7 +707,9 @@ export default function Sidebar({
         <>
           <nav 
             aria-label="Navegación Móvil"
-            className="md:hidden fixed bottom-2.5 sm:bottom-3 left-1/2 -translate-x-1/2 z-50 bg-white border border-slate-200/90 shadow-[0_8px_20px_rgba(0,0,0,0.1),0_2px_6px_rgba(0,0,0,0.04)] rounded-full p-1 grid grid-cols-5 items-center w-[88vw] max-w-[345px] select-none ring-1 ring-black/[0.04]"
+            className={`md:hidden fixed bottom-2.5 sm:bottom-3 left-1/2 -translate-x-1/2 z-50 bg-white border border-slate-200/90 shadow-[0_8px_20px_rgba(0,0,0,0.1),0_2px_6px_rgba(0,0,0,0.04)] rounded-full p-1 grid ${
+              mobilePrimaryTabs.length === 3 ? 'grid-cols-4' : 'grid-cols-5'
+            } items-center w-[88vw] max-w-[345px] select-none ring-1 ring-black/[0.04]`}
           >
             {mobilePrimaryTabs.map((item) => {
               const isSelected = activeView === item.id && !isMobileMoreOpen;

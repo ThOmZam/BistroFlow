@@ -36,16 +36,18 @@ import { collection, onSnapshot, doc, updateDoc, addDoc, deleteDoc, collectionGr
 import { db } from '../lib/firebase';
 import { motion, AnimatePresence } from 'motion/react';
 import { useBookmarks } from '../lib/bookmarks';
+import { useCurrency } from '../context/CurrencyContext';
 
 export default function PersonalView() {
   const { isBookmarked, toggleBookmark } = useBookmarks();
+  const { activeCurrency, currencySymbol, formatPrice } = useCurrency();
   const [employees, setEmployees] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
   // Directory UI State
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeFilter, setActiveFilter] = useState<'all' | 'active' | 'inactive' | 'admin' | 'waiter' | 'cook' | 'finance'>('all');
+  const [activeFilter, setActiveFilter] = useState<'all' | 'active' | 'inactive' | 'admin' | 'waiter' | 'cook' | 'finance' | 'delivery'>('all');
   const [orderByField, setOrderByField] = useState<'name' | 'salary' | 'date'>('name');
   const [activeTab, setActiveTab] = useState<'stats' | 'contract' | 'notes' | 'payroll'>('stats');
 
@@ -63,7 +65,7 @@ export default function PersonalView() {
   // Registration Modal State
   const [isAddingEmployee, setIsAddingEmployee] = useState(false);
   const [empName, setEmpName] = useState('');
-  const [empRole, setEmpRole] = useState<'admin' | 'waiter' | 'cook' | 'finance'>('waiter');
+  const [empRole, setEmpRole] = useState<'admin' | 'waiter' | 'cook' | 'finance' | 'delivery'>('waiter');
   const [empSchedule, setEmpSchedule] = useState('08:00 - 16:00');
   const [empSalary, setEmpSalary] = useState(250);
   const [empPin, setEmpPin] = useState('');
@@ -76,7 +78,7 @@ export default function PersonalView() {
   // Editing UI State
   const [isEditing, setIsEditing] = useState(false);
   const [editName, setEditName] = useState('');
-  const [editRole, setEditRole] = useState<'admin' | 'waiter' | 'cook' | 'finance'>('waiter');
+  const [editRole, setEditRole] = useState<'admin' | 'waiter' | 'cook' | 'finance' | 'delivery'>('waiter');
   const [editSchedule, setEditSchedule] = useState('');
   const [editSalary, setEditSalary] = useState(0);
   const [editPin, setEditPin] = useState('');
@@ -299,8 +301,8 @@ export default function PersonalView() {
       setPinError('Selecciona tu nombre primero.');
       return;
     }
-    if (pinCode.length !== 4) {
-      setPinError('Ingresa tu PIN de 4 dígitos.');
+    if (pinCode.length < 4 || pinCode.length > 6) {
+      setPinError('Ingresa tu PIN de 4 a 6 dígitos.');
       return;
     }
 
@@ -369,25 +371,33 @@ export default function PersonalView() {
     const empLogs = attendanceLogs.filter(log => log.employeeId === selectedEmployee.id);
     let totalHours = 0;
     empLogs.forEach(log => {
-      if (log.clockIn && log.clockOut) {
-        const inTime = new Date(log.clockIn);
-        const outTime = new Date(log.clockOut);
-        const diffMs = outTime.getTime() - inTime.getTime();
-        totalHours += diffMs / (1000 * 60 * 60);
+      if (typeof log.hoursWorked === 'number' && log.hoursWorked > 0) {
+        totalHours += log.hoursWorked;
+      } else {
+        const startRaw = log.checkIn || log.clockIn;
+        const endRaw = log.checkOut || log.clockOut;
+        if (startRaw && endRaw) {
+          const inTime = new Date(startRaw);
+          const outTime = new Date(endRaw);
+          const diffMs = outTime.getTime() - inTime.getTime();
+          if (diffMs > 0) totalHours += diffMs / (1000 * 60 * 60);
+        }
       }
     });
 
     const currentMonth = new Date().getMonth();
     const currentYear = new Date().getFullYear();
     const shiftsThisMonth = empLogs.filter(log => {
-      if (!log.clockIn) return false;
-      const d = new Date(log.clockIn);
+      const startRaw = log.checkIn || log.clockIn;
+      if (!startRaw) return false;
+      const d = new Date(startRaw);
       return d.getMonth() === currentMonth && d.getFullYear() === currentYear;
     }).length;
 
     let tablesServed = 0;
     let dishesPrepared = 0;
     let salesGenerated = 0;
+    let deliveriesCompleted = 0;
 
     if (selectedEmployee.role === 'waiter') {
       const handledSessions = sessions.filter(s => s.waiterId === selectedEmployee.id || s.waiterName === selectedEmployee.name || s.createdBy === selectedEmployee.id);
@@ -396,14 +406,21 @@ export default function PersonalView() {
     } else if (selectedEmployee.role === 'cook') {
       const handledOrders = allOrders.filter(o => o.status === 'completed' || o.status === 'ready');
       dishesPrepared = handledOrders.reduce((acc, o) => acc + (o.quantity || 1), 0);
+    } else if (selectedEmployee.role === 'delivery') {
+      const handledDeliveries = sessions.filter(s =>
+        (s.driverId === selectedEmployee.id || s.assignedDriverId === selectedEmployee.id || s.driverName === selectedEmployee.name) &&
+        (s.deliveryStatus === 'delivered' || s.status === 'completed')
+      );
+      deliveriesCompleted = handledDeliveries.length;
     }
 
     return {
       totalHours: totalHours.toFixed(1),
       shiftsThisMonth,
       tablesServed,
-      salesGenerated: salesGenerated.toFixed(2),
-      dishesPrepared
+      salesGenerated,
+      dishesPrepared,
+      deliveriesCompleted
     };
   }, [selectedEmployee, attendanceLogs, sessions, allOrders]);
 
@@ -441,7 +458,7 @@ export default function PersonalView() {
         paymentMethod: 'cash'
       });
 
-      alert(`Se ha registrado con éxito el pago de sueldo de ${monthName} por $${amount.toFixed(2)} USD para ${selectedEmployee.name} y se ha reflejado en el control de Finanzas.`);
+      alert(`Se ha registrado con éxito el pago de sueldo de ${monthName} por ${formatPrice(amount)} ${activeCurrency} para ${selectedEmployee.name} y se ha reflejado en el control de Finanzas.`);
     } catch (err) {
       console.error(err);
       alert('Error registrando el pago de nómina.');
@@ -481,7 +498,7 @@ export default function PersonalView() {
         paymentMethod: 'cash'
       });
 
-      alert(`Bono de $${Number(bonusAmount).toFixed(2)} USD registrado con éxito para ${selectedEmployee.name}. Se ha guardado como egreso en Finanzas.`);
+      alert(`Bono de ${formatPrice(Number(bonusAmount))} ${activeCurrency} registrado con éxito para ${selectedEmployee.name}. Se ha guardado como egreso en Finanzas.`);
       setIsAddingBonus(false);
       setBonusAmount(50);
       setBonusReason('Bono por desempeño extraordinario');
@@ -724,6 +741,7 @@ export default function PersonalView() {
       case 'cook': return 'Cocinero';
       case 'finance': return 'Cajero / Finance';
       case 'waiter': return 'Mesero / Salon';
+      case 'delivery': return 'Repartidor / Delivery';
       default: return role;
     }
   };
@@ -777,7 +795,7 @@ export default function PersonalView() {
             </div>
             <div className="min-w-0">
               <span className="text-[9px] uppercase font-bold text-slate-400 block tracking-wider truncate">Costo de Nómina</span>
-              <span className="text-xl font-black text-emerald-600 tracking-tight mt-0.5">${globalMetrics.totalPayroll.toFixed(2)}</span>
+              <span className="text-xl font-black text-emerald-600 tracking-tight mt-0.5">{formatPrice(globalMetrics.totalPayroll)}</span>
             </div>
           </div>
 
@@ -899,6 +917,7 @@ export default function PersonalView() {
                     { id: 'waiter', label: '🛒 Meseros' },
                     { id: 'cook', label: '🍳 Cocina' },
                     { id: 'finance', label: '💵 Cajeros' },
+                    { id: 'delivery', label: '🛵 Repartidores' },
                     { id: 'admin', label: '🛡️ Admins' }
                   ].map(tab => (
                     <button
@@ -1003,7 +1022,7 @@ export default function PersonalView() {
 
                           {/* Base Salary */}
                           <td className="py-3.5 px-5 text-right font-black text-slate-900 text-xs sm:text-sm">
-                            ${(emp.salary || 0).toFixed(2)}
+                            {formatPrice(emp.salary || 0)}
                           </td>
 
                           {/* Pin Code */}
@@ -1548,7 +1567,7 @@ export default function PersonalView() {
                               </div>
                               <div className="bg-emerald-50 p-5 rounded-3xl border border-emerald-100">
                                 <span className="text-[10px] font-black text-emerald-500 uppercase tracking-wider mb-2 block">Ventas Generadas</span>
-                                <div className="text-3xl font-black text-emerald-900"><span className="text-lg">$</span>{employeeStats.salesGenerated}</div>
+                                <div className="text-3xl font-black text-emerald-900">{formatPrice(employeeStats.salesGenerated)}</div>
                               </div>
                             </>
                           )}
@@ -1557,6 +1576,13 @@ export default function PersonalView() {
                             <div className="bg-rose-50 p-5 rounded-3xl border border-rose-100 col-span-2">
                               <span className="text-[10px] font-black text-rose-400 uppercase tracking-wider mb-2 block">Platos Preparados</span>
                               <div className="text-3xl font-black text-rose-900">{employeeStats.dishesPrepared} <span className="text-sm font-bold text-rose-500">platos</span></div>
+                            </div>
+                          )}
+
+                          {selectedEmployee.role === 'delivery' && (
+                            <div className="bg-amber-50 p-5 rounded-3xl border border-amber-100 col-span-2">
+                              <span className="text-[10px] font-black text-amber-500 uppercase tracking-wider mb-2 block">Entregas Completadas</span>
+                              <div className="text-3xl font-black text-amber-900">{employeeStats.deliveriesCompleted} <span className="text-sm font-bold text-amber-600">pedidos</span></div>
                             </div>
                           )}
                         </div>
@@ -1586,7 +1612,7 @@ export default function PersonalView() {
                             </div>
                             <div>
                               <span className="text-[9px] uppercase font-bold text-slate-400 block">Sueldo Base Mensual</span>
-                              <span className="text-base font-black text-slate-950">${(selectedEmployee.salary || 0).toFixed(2)} USD</span>
+                              <span className="text-base font-black text-slate-950">{formatPrice(selectedEmployee.salary || 0)} {activeCurrency}</span>
                             </div>
                           </div>
 
@@ -1629,7 +1655,7 @@ export default function PersonalView() {
                           <AlertCircle size={18} className="text-indigo-500 shrink-0 mt-0.5" />
                           <div className="text-xs leading-relaxed text-indigo-950">
                             <span className="font-extrabold block mb-1">¿Cómo utiliza este PIN el colaborador?</span>
-                            Este PIN de 4 dígitos permite al colaborador ingresar directamente al sistema de ventas de salón, despachos de cocina o mesa de mandos según su cargo. Mantenga este número en privado para asegurar la confidencialidad de la caja y mesas asignadas.
+                            Este PIN de 4 a 6 dígitos permite al colaborador ingresar directamente al sistema de ventas de salón, despachos de cocina o mesa de mandos según su cargo. Mantenga este número en privado para asegurar la confidencialidad de la caja y mesas asignadas.
                           </div>
                         </div>
 
@@ -1698,12 +1724,13 @@ export default function PersonalView() {
 
                         {/* Real list of salary payments */}
                         <div className="space-y-3">
-                          {[
-                            'Julio 2026',
-                            'Junio 2026',
-                            'Mayo 2026',
-                            'Abril 2026'
-                          ].map((monthName) => {
+                          {Array.from({ length: 4 }, (_, idx) => {
+                            const d = new Date();
+                            d.setDate(1);
+                            d.setMonth(d.getMonth() - idx);
+                            const raw = d.toLocaleDateString('es-ES', { month: 'long', year: 'numeric' }).replace(' de ', ' ');
+                            return raw.charAt(0).toUpperCase() + raw.slice(1);
+                          }).map((monthName) => {
                             const realPayment = employeePayrolls.find(p => p.month === monthName && p.type === 'salary');
                             const isPaid = !!realPayment;
                             const amount = isPaid ? realPayment.amount : (selectedEmployee.salary || 0);
@@ -1729,7 +1756,7 @@ export default function PersonalView() {
                                 </div>
 
                                 <div className="text-right">
-                                  <span className="font-black text-slate-900 text-xs block">${amount.toFixed(2)} USD</span>
+                                  <span className="font-black text-slate-900 text-xs block">{formatPrice(amount)} {activeCurrency}</span>
                                   <button 
                                     onClick={() => {
                                       if (!isPaid) {
@@ -1767,7 +1794,7 @@ export default function PersonalView() {
                                     </div>
                                   </div>
                                   <div className="text-right shrink-0">
-                                    <span className="font-black text-emerald-700 text-xs block">+${bonus.amount.toFixed(2)} USD</span>
+                                    <span className="font-black text-emerald-700 text-xs block">+{formatPrice(bonus.amount)} {activeCurrency}</span>
                                     <span className="text-[9px] uppercase tracking-wider text-emerald-600 font-bold block mt-0.5">Pagado</span>
                                   </div>
                                 </div>
@@ -1855,6 +1882,7 @@ export default function PersonalView() {
                       <option value="waiter">Mesero / Salón</option>
                       <option value="cook">Cocinero / Cocina</option>
                       <option value="finance">Cajero / Finance</option>
+                      <option value="delivery">Repartidor / Delivery</option>
                       <option value="admin">Administrador</option>
                     </select>
                   </div>
@@ -1914,9 +1942,9 @@ export default function PersonalView() {
                     />
                   </div>
                   <div>
-                    <label className="block text-[10px] uppercase font-black text-slate-400 mb-1.5">Sueldo Base Mensual ($ USD) *</label>
+                    <label className="block text-[10px] uppercase font-black text-slate-400 mb-1.5">Sueldo Base Mensual ({currencySymbol} {activeCurrency}) *</label>
                     <div className="relative">
-                      <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs font-bold">$</span>
+                      <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs font-bold">{currencySymbol}</span>
                       <input 
                         type="number" 
                         min="0"
@@ -1957,21 +1985,6 @@ export default function PersonalView() {
                       className="w-full p-3 bg-slate-50 border border-slate-100 focus:border-black outline-none rounded-xl text-xs font-semibold mt-1"
                     />
                   )}
-                </div>
-
-                <div>
-                  <label className="block text-[10px] uppercase font-black text-slate-400 mb-1.5">Sueldo Base Mensual ($ USD)</label>
-                  <div className="relative">
-                    <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs font-bold">$</span>
-                    <input 
-                      type="number" 
-                      min="0"
-                      required
-                      value={empSalary}
-                      onChange={e => setEmpSalary(Number(e.target.value))}
-                      className="w-full pl-8 pr-4 p-3 bg-slate-50 border border-slate-100 focus:border-black outline-none rounded-xl text-xs font-bold"
-                    />
-                  </div>
                 </div>
 
                 <div>
@@ -2071,6 +2084,7 @@ export default function PersonalView() {
                       <option value="waiter">Mesero / Salón</option>
                       <option value="cook">Cocinero / Cocina</option>
                       <option value="finance">Cajero / Finance</option>
+                      <option value="delivery">Repartidor / Delivery</option>
                       <option value="admin">Administrador</option>
                     </select>
                   </div>
@@ -2124,9 +2138,9 @@ export default function PersonalView() {
                     />
                   </div>
                   <div>
-                    <label className="block text-[10px] uppercase font-black text-slate-400 mb-1.5">Sueldo Base Mensual ($ USD) *</label>
+                    <label className="block text-[10px] uppercase font-black text-slate-400 mb-1.5">Sueldo Base Mensual ({currencySymbol} {activeCurrency}) *</label>
                     <div className="relative">
-                      <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs font-bold">$</span>
+                      <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs font-bold">{currencySymbol}</span>
                       <input 
                         type="number" 
                         min="0"
@@ -2167,21 +2181,6 @@ export default function PersonalView() {
                       className="w-full p-3 bg-slate-50 border border-slate-100 focus:border-black outline-none rounded-xl text-xs font-semibold mt-1"
                     />
                   )}
-                </div>
-
-                <div>
-                  <label className="block text-[10px] uppercase font-black text-slate-400 mb-1.5">Sueldo Base Mensual ($ USD)</label>
-                  <div className="relative">
-                    <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs font-bold">$</span>
-                    <input 
-                      type="number" 
-                      min="0"
-                      required
-                      value={editSalary}
-                      onChange={e => setEditSalary(Number(e.target.value))}
-                      className="w-full pl-8 pr-4 p-3 bg-slate-50 border border-slate-100 focus:border-black outline-none rounded-xl text-xs font-bold"
-                    />
-                  </div>
                 </div>
 
                 <div>
@@ -2252,9 +2251,9 @@ export default function PersonalView() {
               <form onSubmit={handleRegisterBonus} className="p-6 space-y-4">
                 
                 <div>
-                  <label className="block text-[10px] uppercase font-black text-slate-400 mb-1.5">Monto del Bono ($ USD) *</label>
+                  <label className="block text-[10px] uppercase font-black text-slate-400 mb-1.5">Monto del Bono ({currencySymbol} {activeCurrency}) *</label>
                   <div className="relative">
-                    <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs font-bold">$</span>
+                    <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs font-bold">{currencySymbol}</span>
                     <input 
                       type="number" 
                       min="1"

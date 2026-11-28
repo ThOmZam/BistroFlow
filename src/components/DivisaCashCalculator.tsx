@@ -1,5 +1,6 @@
 import React from 'react';
 import { DollarSign, ArrowRightLeft, CheckCircle2, AlertCircle, Phone, Landmark, CreditCard, Banknote } from 'lucide-react';
+import { useCurrency } from '../context/CurrencyContext';
 
 export interface DivisaCashCalculatorProps {
   totalUSD: number;
@@ -40,14 +41,16 @@ export const DivisaCashCalculator: React.FC<DivisaCashCalculatorProps> = ({
   onChangeVueltoRef,
   readOnly = false
 }) => {
+  const { activeCurrency, currencySymbol, formatPrice, formatBs } = useCurrency();
   const totalBs = totalUSD * currentRateBs;
+  const currencyLabelPlural = activeCurrency === 'EUR' ? 'Euros' : activeCurrency === 'USDT' ? 'USDT' : 'Dólares';
   
-  // Quick presets for common bill denominations ($5, $10, $20, $50, $100)
+  // Quick presets for common bill denominations
   const presets: { label: string; value: number }[] = [
     { label: 'Exacto', value: Math.round(totalUSD * 100) / 100 },
     ...[5, 10, 20, 50, 100]
       .filter(val => val >= totalUSD)
-      .map(val => ({ label: `$${val}`, value: val }))
+      .map(val => ({ label: formatPrice(val), value: val }))
   ];
 
   const changeUSD = Math.max(0, cashReceivedUSD - totalUSD);
@@ -67,7 +70,7 @@ export const DivisaCashCalculator: React.FC<DivisaCashCalculatorProps> = ({
           </div>
           <div>
             <h4 className="font-black text-xs sm:text-sm text-emerald-950 uppercase tracking-wide flex items-center gap-1.5">
-              Pago en Divisa / Efectivo $
+              Pago en Divisa / Efectivo ({currencySymbol})
             </h4>
             <p className="text-[10px] sm:text-xs text-emerald-800 font-medium">
               Calculadora de billete recibido y entrega de vuelto
@@ -85,11 +88,11 @@ export const DivisaCashCalculator: React.FC<DivisaCashCalculatorProps> = ({
       <div className="grid grid-cols-2 gap-2 sm:gap-3 text-xs">
         <div className="bg-white/90 p-3 rounded-xl border border-emerald-100 shadow-2xs">
           <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block">Total de la Cuenta</span>
-          <span className="font-black text-sm text-slate-900 font-mono">${totalUSD.toFixed(2)} USD</span>
+          <span className="font-black text-sm text-slate-900 font-mono">{formatPrice(totalUSD)} {activeCurrency}</span>
         </div>
         <div className="bg-white/90 p-3 rounded-xl border border-emerald-100 shadow-2xs">
-          <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block">Total en Bolívares ({currentRateBs.toFixed(2)} Bs/$)</span>
-          <span className="font-black text-sm text-emerald-700 font-mono">Bs. {totalBs.toFixed(2)}</span>
+          <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block">Total en Bolívares ({currentRateBs.toFixed(2)} Bs/{currencySymbol})</span>
+          <span className="font-black text-sm text-emerald-700 font-mono">{formatBs(totalUSD)}</span>
         </div>
       </div>
 
@@ -100,7 +103,7 @@ export const DivisaCashCalculator: React.FC<DivisaCashCalculatorProps> = ({
             <div className="flex justify-between items-center">
               <label className="text-[10px] font-black uppercase tracking-wider text-slate-700 flex items-center gap-1">
                 <Banknote size={13} className="text-emerald-600" />
-                Cantidad / Billete Recibido ($ USD)
+                Cantidad / Billete Recibido ({activeCurrency})
               </label>
               {cashReceivedUSD > 0 && (
                 <button
@@ -114,7 +117,7 @@ export const DivisaCashCalculator: React.FC<DivisaCashCalculatorProps> = ({
             </div>
 
             <div className="relative">
-              <span className="absolute left-3.5 top-1/2 -translate-y-1/2 font-black text-slate-400 text-sm">$</span>
+              <span className="absolute left-3.5 top-1/2 -translate-y-1/2 font-black text-slate-400 text-xs">{currencySymbol}</span>
               <input
                 type="number"
                 step="0.01"
@@ -122,7 +125,7 @@ export const DivisaCashCalculator: React.FC<DivisaCashCalculatorProps> = ({
                 value={cashReceivedUSD || ''}
                 onChange={(e) => onChangeCashReceivedUSD(parseFloat(e.target.value) || 0)}
                 placeholder={`Ej. ${(Math.ceil(totalUSD / 5) * 5 || totalUSD).toFixed(2)}`}
-                className="w-full pl-8 pr-4 py-3 bg-white border border-emerald-300 rounded-xl font-mono font-black text-base text-slate-900 outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 transition-all shadow-2xs"
+                className="w-full pl-11 pr-4 py-3 bg-white border border-emerald-300 rounded-xl font-mono font-black text-base text-slate-900 outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 transition-all shadow-2xs"
               />
             </div>
 
@@ -140,7 +143,7 @@ export const DivisaCashCalculator: React.FC<DivisaCashCalculatorProps> = ({
                       : 'bg-white text-slate-700 border-emerald-200 hover:bg-emerald-100/70'
                   }`}
                 >
-                  {p.label === 'Exacto' ? `Exacto ($${p.value.toFixed(2)})` : `$${p.value}`}
+                  {p.label === 'Exacto' ? `Exacto (${formatPrice(p.value)})` : p.label}
                 </button>
               ))}
             </div>
@@ -152,7 +155,7 @@ export const DivisaCashCalculator: React.FC<DivisaCashCalculatorProps> = ({
               <AlertCircle size={16} className="text-amber-600 shrink-0 mt-0.5" />
               <div>
                 <span className="font-extrabold block text-amber-950">Monto insuficiente</span>
-                <span>Faltan <strong>${shortageUSD.toFixed(2)} USD</strong> (Bs. {shortageBs.toFixed(2)}) para completar el total.</span>
+                <span>Faltan <strong>{formatPrice(shortageUSD)} {activeCurrency}</strong> (Bs. {shortageBs.toFixed(2)}) para completar el total.</span>
               </div>
             </div>
           )}
@@ -167,7 +170,7 @@ export const DivisaCashCalculator: React.FC<DivisaCashCalculatorProps> = ({
                 </span>
                 <div className="text-right">
                   <span className="font-black text-emerald-700 text-sm font-mono block">
-                    ${changeUSD.toFixed(2)} USD
+                    {formatPrice(changeUSD)} {activeCurrency}
                   </span>
                   <span className="text-[10px] text-slate-500 font-mono font-extrabold">
                     (= Bs. {changeBs.toFixed(2)})
@@ -195,7 +198,7 @@ export const DivisaCashCalculator: React.FC<DivisaCashCalculatorProps> = ({
                             : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                         }`}
                       >
-                        <span>💵 Dólares ($)</span>
+                        <span>💵 {currencyLabelPlural} ({currencySymbol})</span>
                       </button>
 
                       <button

@@ -76,6 +76,9 @@ export async function verifyStaffEmail(rawEmail: string): Promise<{
   if (cleanEmail === 'caja@bistroflow.com') {
     return { exists: true, name: 'Roberto Cajero', role: 'finance' };
   }
+  if (cleanEmail === 'delivery@bistroflow.com' || cleanEmail === 'repartidor@bistroflow.com') {
+    return { exists: true, name: 'Carlos Repartidor', role: 'delivery' };
+  }
 
   // 4. Check Firestore 'employees' collection
   try {
@@ -210,6 +213,20 @@ export async function loginStaff(rawEmail: string, rawPin: string): Promise<Auth
       email: cleanEmail,
       pin: cleanPin,
       schedule: 'Turno Tarde'
+    };
+    persistLogin(user);
+    return { success: true, user };
+  }
+
+  if ((cleanEmail === 'delivery@bistroflow.com' || cleanEmail === 'repartidor@bistroflow.com') && (cleanPin === '7788' || cleanPin === '1234')) {
+    const user = {
+      id: 'delivery-carlos',
+      employeeId: 'delivery-carlos',
+      name: 'Carlos Repartidor',
+      role: 'delivery',
+      email: cleanEmail,
+      pin: cleanPin,
+      schedule: 'Turno Delivery'
     };
     persistLogin(user);
     return { success: true, user };

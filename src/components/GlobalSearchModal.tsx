@@ -17,6 +17,7 @@ import {
   DollarSign
 } from 'lucide-react';
 import { useRestaurantData } from '../hooks/useRestaurantData';
+import { useCurrency } from '../context/CurrencyContext';
 import { collection, onSnapshot, query } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 
@@ -28,6 +29,7 @@ interface GlobalSearchModalProps {
 
 export default function GlobalSearchModal({ isOpen, onClose, onViewChange }: GlobalSearchModalProps) {
   const { menu, tables } = useRestaurantData();
+  const { formatPrice } = useCurrency();
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   
@@ -91,7 +93,7 @@ export default function GlobalSearchModal({ isOpen, onClose, onViewChange }: Glo
           icon: UtensilsCrossed,
           badgeBg: 'bg-amber-100 text-amber-800 border-amber-200',
           title: item.name,
-          subtitle: `Categoría: ${item.category || 'General'} • $${item.price.toFixed(2)}`,
+          subtitle: `Categoría: ${item.category || 'General'} • ${formatPrice(item.price)}`,
           action: () => {
             window.dispatchEvent(new CustomEvent('select_menu_item', { detail: { item } }));
             onViewChange('menu_settings');
@@ -116,7 +118,7 @@ export default function GlobalSearchModal({ isOpen, onClose, onViewChange }: Glo
           icon: Users,
           badgeBg: hasCredit ? 'bg-emerald-100 text-emerald-800 border-emerald-200' : 'bg-blue-100 text-blue-800 border-blue-200',
           title: c.name || 'Cliente sin nombre',
-          subtitle: `Tel: ${c.phone || 'N/A'} ${c.creditBalance ? `• Saldo Pendiente: $${c.creditBalance.toFixed(2)}` : ''}`,
+          subtitle: `Tel: ${c.phone || 'N/A'} ${c.creditBalance ? `• Saldo Pendiente: ${formatPrice(c.creditBalance)}` : ''}`,
           action: () => {
             if (hasCredit) {
               window.dispatchEvent(new CustomEvent('set_caja_tab', { detail: 'credits' }));

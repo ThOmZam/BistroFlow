@@ -268,47 +268,33 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
   const currencySymbol = currentRate.symbol;
 
   /**
-   * Converts a base USD amount to the currently active currency
+   * Returns amount in the active currency (1:1 reference)
    */
-  const convert = (amountUSD: number): number => {
-    if (!amountUSD || isNaN(amountUSD)) return 0;
-    if (activeCurrency === 'USD') return amountUSD;
-    if (activeCurrency === 'USDT') return amountUSD; // 1:1 Crypto peg reference
-    if (activeCurrency === 'EUR') {
-      const usdRate = rates.USD.rate || DEFAULT_RATES.USD.rate;
-      const eurRate = rates.EUR.rate || DEFAULT_RATES.EUR.rate;
-      return (amountUSD * usdRate) / eurRate;
-    }
-    return amountUSD;
+  const convert = (amount: number): number => {
+    if (!amount || isNaN(amount)) return 0;
+    return Number(amount);
   };
 
   /**
-   * Calculates the exact Bolívares equivalent for a base USD amount using the active rate
+   * Calculates the exact Bolívares equivalent using the active rate (amount * active rate)
    */
-  const toBolivares = (amountUSD: number): number => {
-    if (!amountUSD || isNaN(amountUSD)) return 0;
-    if (activeCurrency === 'USD') return amountUSD * rates.USD.rate;
-    if (activeCurrency === 'USDT') return amountUSD * rates.USDT.rate;
-    if (activeCurrency === 'EUR') {
-      const eurAmount = convert(amountUSD);
-      return eurAmount * rates.EUR.rate;
-    }
-    return amountUSD * currentRateBs;
+  const toBolivares = (amount: number): number => {
+    if (!amount || isNaN(amount)) return 0;
+    return Number(amount) * currentRateBs;
   };
 
   /**
-   * Formats a base USD amount into the active currency string:
+   * Formats an amount using the active currency symbol:
    * USD -> "$10.00"
-   * EUR -> "8.93 €"
+   * EUR -> "10.00 €"
    * USDT -> "10.00 USDT"
    */
-  const formatPrice = (amountUSD: number): string => {
-    const converted = convert(amountUSD);
-    return formatActive(converted);
+  const formatPrice = (amount: number): string => {
+    return formatActive(amount);
   };
 
   /**
-   * Formats an amount that is already in the active currency:
+   * Formats an amount that is in the active currency:
    * USD -> "$10.00"
    * EUR -> "10.00 €"
    * USDT -> "10.00 USDT"
@@ -324,12 +310,12 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
     if (activeCurrency === 'USDT') {
       return `${val.toFixed(2)} USDT`;
     }
-    return `$${val.toFixed(2)}`;
+    return `${currencySymbol}${val.toFixed(2)}`;
   };
 
   /**
    * Formats an amount in Bolívares:
-   * "Bs. 8,747.30"
+   * "Bs. 9,790.80"
    */
   const formatBs = (amountBs: number): string => {
     const val = Number(amountBs) || 0;
@@ -337,14 +323,14 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
   };
 
   /**
-   * Formats base USD with its active currency and Bolívares equivalent:
+   * Formats amount with active currency and Bolívares equivalent:
    * USD -> "$10.00 (Bs. 8,747.30)"
-   * EUR -> "8.93 € (Bs. 8,747.30)"
+   * EUR -> "10.00 € (Bs. 9,790.80)"
    * USDT -> "10.00 USDT (Bs. 10,170.00)"
    */
-  const formatWithBs = (amountUSD: number): string => {
-    const priceStr = formatPrice(amountUSD);
-    const bsStr = formatBs(toBolivares(amountUSD));
+  const formatWithBs = (amount: number): string => {
+    const priceStr = formatPrice(amount);
+    const bsStr = formatBs(toBolivares(amount));
     return `${priceStr} (${bsStr})`;
   };
 

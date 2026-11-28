@@ -25,6 +25,7 @@ import {
   CameraOff
 } from 'lucide-react';
 import { useRestaurantData } from '../hooks/useRestaurantData';
+import { useCurrency } from '../context/CurrencyContext';
 import { motion, AnimatePresence } from 'motion/react';
 
 interface MyShiftViewProps {
@@ -33,6 +34,7 @@ interface MyShiftViewProps {
 
 export default function MyShiftView({ currentUser }: MyShiftViewProps) {
   const { settings } = useRestaurantData();
+  const { formatPrice } = useCurrency();
   const requirePhoto = settings?.requirePhotoForShift !== false;
   const [employees, setEmployees] = useState<any[]>([]);
   const [attendanceLogs, setAttendanceLogs] = useState<any[]>([]);
@@ -246,7 +248,7 @@ export default function MyShiftView({ currentUser }: MyShiftViewProps) {
 
   // Handle number click on keypad
   const handleNumberClick = (num: string) => {
-    if (pinCode.length < 4) {
+    if (pinCode.length < 6) {
       setPinCode(prev => prev + num);
       setPinError('');
       setActionSuccess('');
@@ -270,8 +272,8 @@ export default function MyShiftView({ currentUser }: MyShiftViewProps) {
     setPinError('');
     setActionSuccess('');
     
-    if (pinCode.length !== 4) {
-      setPinError('Por favor ingresa tu PIN de 4 dígitos.');
+    if (pinCode.length < 4 || pinCode.length > 6) {
+      setPinError('Por favor ingresa tu PIN de 4 a 6 dígitos.');
       return;
     }
 
@@ -359,6 +361,7 @@ export default function MyShiftView({ currentUser }: MyShiftViewProps) {
       case 'waiter': return 'Mesero / Garzón';
       case 'cook': return 'Cocinero / Chef';
       case 'finance': return 'Caja / Finanzas';
+      case 'delivery': return 'Repartidor / Delivery';
       default: return roleStr;
     }
   };
@@ -381,6 +384,7 @@ export default function MyShiftView({ currentUser }: MyShiftViewProps) {
     let tablesServed = 0;
     let dishesPrepared = 0;
     let salesGenerated = 0;
+    let deliveriesCompleted = 0;
 
     if (selectedEmployee.role === 'waiter') {
       const handledSessions = sessions.filter(s => s.waiterId === selectedEmployee.id || s.waiterName === selectedEmployee.name || s.createdBy === selectedEmployee.id);
@@ -389,6 +393,12 @@ export default function MyShiftView({ currentUser }: MyShiftViewProps) {
     } else if (selectedEmployee.role === 'cook') {
       const handledOrders = allOrders.filter(o => o.status === 'completed' || o.status === 'ready');
       dishesPrepared = handledOrders.reduce((acc, o) => acc + (o.quantity || 1), 0);
+    } else if (selectedEmployee.role === 'delivery') {
+      const handledDeliveries = sessions.filter(s =>
+        (s.driverId === selectedEmployee.id || s.assignedDriverId === selectedEmployee.id || s.driverName === selectedEmployee.name) &&
+        (s.deliveryStatus === 'delivered' || s.status === 'completed')
+      );
+      deliveriesCompleted = handledDeliveries.length;
     }
 
     return {
@@ -397,8 +407,9 @@ export default function MyShiftView({ currentUser }: MyShiftViewProps) {
       avgHours: avgHours.toFixed(1),
       shiftsThisMonth,
       tablesServed,
-      salesGenerated: salesGenerated.toFixed(2),
-      dishesPrepared
+      salesGenerated,
+      dishesPrepared,
+      deliveriesCompleted
     };
   }, [selectedEmployee, attendanceLogs, sessions, allOrders]);
 
@@ -533,7 +544,7 @@ export default function MyShiftView({ currentUser }: MyShiftViewProps) {
               
               {/* Dot Indicators */}
               <div className="flex justify-center gap-4 py-3 bg-slate-50 rounded-2xl border border-slate-100">
-                {[0, 1, 2, 3].map((i) => (
+                {Array.from({ length: Math.max(4, Math.min(6, Math.max(selectedEmployee.pin?.length || 4, pinCode.length))) }, (_, i) => (
                   <div 
                     key={i}
                     className={`w-3.5 h-3.5 rounded-full border-2 border-slate-900 transition-all ${
@@ -592,7 +603,7 @@ export default function MyShiftView({ currentUser }: MyShiftViewProps) {
                 onClick={handleClockAction}
                 disabled={pinCode.length < 4 || isProcessing}
                 className={`h-12 w-full text-[10px] font-black uppercase tracking-wider rounded-xl flex items-center justify-center transition-all ${
-                  pinCode.length === 4 && !isProcessing
+                  pinCode.length >= 4 && !isProcessing
                     ? activeLog 
                       ? 'bg-rose-600 text-white shadow-md active:scale-95 hover:bg-rose-700'
                       : 'bg-emerald-600 text-white shadow-md active:scale-95 hover:bg-emerald-700' 
@@ -632,7 +643,7 @@ export default function MyShiftView({ currentUser }: MyShiftViewProps) {
           </div>
 
           {/* Role-specific Metrics Card */}
-          {(selectedEmployee.role === 'waiter' || selectedEmployee.role === 'cook') && (
+          {(selectedEmployee.role === 'waiter' || selectedEmployee.role === 'cook' || selectedEmployee.role === 'delivery') && (
             <div className="bg-slate-900 text-white p-6 rounded-2xl border border-slate-800 shadow-lg relative overflow-hidden">
               <div className="absolute top-0 right-0 p-8 opacity-5 pointer-events-none">
                 <TrendingUp size={120} />
@@ -654,7 +665,7 @@ export default function MyShiftView({ currentUser }: MyShiftViewProps) {
                       <div className="bg-slate-800/80 backdrop-blur-sm p-4 rounded-xl border border-slate-700/50">
                         <span className="text-[9px] uppercase font-black text-slate-400 tracking-wider block">Ventas Generadas</span>
                         <span className="text-2xl font-black text-emerald-400 mt-1 block">
-                          ${employeeStats.salesGenerated}
+                          {formatPrice(employeeStats.salesGenerated)}
                         </span>
                       </div>
                     </>
@@ -664,6 +675,14 @@ export default function MyShiftView({ currentUser }: MyShiftViewProps) {
                       <span className="text-[9px] uppercase font-black text-slate-400 tracking-wider block">Platos Preparados</span>
                       <span className="text-2xl font-black text-rose-400 mt-1 block">
                         {employeeStats.dishesPrepared} <span className="text-xs font-bold text-slate-400">platos</span>
+                      </span>
+                    </div>
+                  )}
+                  {selectedEmployee.role === 'delivery' && (
+                    <div className="bg-slate-800/80 backdrop-blur-sm p-4 rounded-xl border border-slate-700/50 col-span-2">
+                      <span className="text-[9px] uppercase font-black text-slate-400 tracking-wider block">Entregas Completadas</span>
+                      <span className="text-2xl font-black text-amber-400 mt-1 block">
+                        {employeeStats.deliveriesCompleted} <span className="text-xs font-bold text-slate-400">pedidos</span>
                       </span>
                     </div>
                   )}

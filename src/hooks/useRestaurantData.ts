@@ -166,9 +166,9 @@ export function useRestaurantData() {
   const [coupons, setCoupons] = useState<Coupon[]>([]);
   const [flashDeals, setFlashDeals] = useState<FlashDeal[]>([]);
   const [activeSessions, setActiveSessions] = useState<Session[]>([]);
-  const [exchangeRate, setExchangeRate] = useState<number>(40); // Default Bs/$ 
+  const [exchangeRate, setExchangeRate] = useState<number>(874.73); // Default Bs/divisa
   const [settings, setSettings] = useState({
-    exchangeRate: 40,
+    exchangeRate: 874.73,
     pagoMovilBanco: 'Banesco',
     pagoMovilPhone: '0412-1234567',
     pagoMovilId: 'V-12345678',
@@ -191,6 +191,7 @@ export function useRestaurantData() {
     bgTheme: (localStorage.getItem('restaurant_bg_theme') as any) || 'kinetic',
     deliveryEnabled: true,
     pickupEnabled: true,
+    qrOrderingEnabled: true,
     deliveryZones: DEFAULT_DELIVERY_ZONES,
     minDeliveryOrderEnabled: false,
     minDeliveryOrderAmount: 10,
@@ -309,6 +310,7 @@ export function useRestaurantData() {
           bgTheme: data.bgTheme || localStorage.getItem('restaurant_bg_theme') || 'kinetic',
           deliveryEnabled: data.deliveryEnabled !== undefined ? data.deliveryEnabled : true,
           pickupEnabled: data.pickupEnabled !== undefined ? data.pickupEnabled : true,
+          qrOrderingEnabled: data.qrOrderingEnabled !== undefined ? data.qrOrderingEnabled : true,
           deliveryZones: data.deliveryZones && data.deliveryZones.length > 0 ? data.deliveryZones : DEFAULT_DELIVERY_ZONES,
           minDeliveryOrderEnabled: data.minDeliveryOrderEnabled !== undefined ? data.minDeliveryOrderEnabled : false,
           minDeliveryOrderAmount: data.minDeliveryOrderAmount !== undefined ? Number(data.minDeliveryOrderAmount) : 10,
@@ -352,7 +354,7 @@ export function useRestaurantData() {
           paymentMethodsList: data.paymentMethodsList && Array.isArray(data.paymentMethodsList) && data.paymentMethodsList.length > 0
             ? data.paymentMethodsList
             : DEFAULT_PAYMENT_METHODS
-        });
+        } as any);
 
         // Persist local copy for instant offline and reload restoration
         if (data.restaurantName) localStorage.setItem('restaurant_name', data.restaurantName);

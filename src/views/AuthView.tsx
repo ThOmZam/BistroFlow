@@ -22,6 +22,7 @@ export default function AuthView({ onOfflineLogin }: { onOfflineLogin?: (role: s
     waiter: 'Mesero / Salonero',
     cook: 'Cocina / Chef',
     finance: 'Caja / Finanzas',
+    delivery: 'Repartidor / Delivery',
     client: 'Cliente'
   };
 

@@ -19,7 +19,8 @@ import {
   Settings,
   Clock,
   MessageSquare,
-  TrendingUp
+  TrendingUp,
+  Truck
 } from 'lucide-react';
 import { useCurrency } from '../context/CurrencyContext';
 import { useBookmarks } from '../lib/bookmarks';
@@ -40,7 +41,9 @@ const VIEW_LABELS: Record<string, { label: string; icon: any }> = {
   kitchen: { label: 'Cocina', icon: ChefHat },
   caja: { label: 'Caja', icon: DollarSign },
   dashboard: { label: 'Inicio', icon: LayoutDashboard },
-  menu_settings: { label: 'Menú', icon: UtensilsCrossed },
+  menu_settings: { label: 'Configuración', icon: Settings },
+  delivery_dispatch: { label: 'Despacho', icon: Truck },
+  delivery_driver: { label: 'Mis Entregas', icon: Truck },
   inventory: { label: 'Inventario', icon: Package },
   finance: { label: 'Finanzas', icon: Wallet },
   crm: { label: 'Clientes', icon: Users },
@@ -63,7 +66,7 @@ export default function TopBar({
   restaurantName = "Q' Sandwich",
   logoUrl
 }: TopBarProps) {
-  const { activeCurrency, currentRateBs } = useCurrency();
+  const { activeCurrency, currentRateBs, currencySymbol } = useCurrency();
   const { bookmarks } = useBookmarks();
   const { settings } = useRestaurantData();
   const [unreadCount, setUnreadCount] = useState(0);
@@ -138,7 +141,7 @@ export default function TopBar({
             className="flex items-center gap-1 bg-emerald-50 border border-emerald-200/90 px-2.5 py-0.5 rounded-full text-[10px] font-bold text-emerald-800 shrink-0"
           >
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-            <span>1$ = Bs. {currentRateBs.toFixed(2)}</span>
+            <span>1 {currencySymbol} = Bs. {currentRateBs.toFixed(2)}</span>
           </div>
         </div>
 

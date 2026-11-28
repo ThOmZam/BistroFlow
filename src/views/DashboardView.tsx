@@ -66,7 +66,7 @@ function SortableItem({ id, isEditingLayout, children, className }: any) {
 
 export default function DashboardView({ currentUser, onViewChange }: { currentUser: any; onViewChange: (view: string) => void }) {
   const { tables, settings } = useRestaurantData();
-  const { activeCurrency, currentRateBs, formatPrice, toBolivares, formatBs } = useCurrency();
+  const { activeCurrency, currencySymbol, currentRateBs, formatPrice, toBolivares, formatBs } = useCurrency();
   const exchangeRate = currentRateBs || settings?.exchangeRate || 874.73;
   const [sessions, setSessions] = useState<any[]>([]);
   const [kitchenOrders, setKitchenOrders] = useState<any[]>([]);
@@ -285,7 +285,7 @@ export default function DashboardView({ currentUser, onViewChange }: { currentUs
       list.push({
         id: `pay-val-${pv.id}`,
         type: 'alert',
-        message: `${pv.customerName || 'Cliente'}: Pago de $${(pv.totalAmount || 0).toFixed(2)} por ${isCredit ? 'Crédito' : pv.paymentMethod || 'Pago Móvil'} en espera de validación.`,
+        message: `${pv.customerName || 'Cliente'}: Pago de ${formatPrice(pv.totalAmount || 0)} por ${isCredit ? 'Crédito' : pv.paymentMethod || 'Pago Móvil'} en espera de validación.`,
         time: 'Requiere Caja',
         link: 'caja'
       });
@@ -305,7 +305,7 @@ export default function DashboardView({ currentUser, onViewChange }: { currentUs
     });
 
     return list;
-  }, [tables, pendingValidations, activeDeliveries]);
+  }, [tables, pendingValidations, activeDeliveries, formatPrice]);
 
   // Group kitchen orders by batch/timestamp for KDS preview
   const groupedTickets = useMemo(() => {
@@ -678,7 +678,7 @@ export default function DashboardView({ currentUser, onViewChange }: { currentUs
 
           {/* Quick Official Exchange Rate Adjuster (ReadOnly for Cashier) */}
           <div className="bg-white p-3.5 rounded-2xl border border-slate-100 shadow-sm text-xs flex items-center gap-3">
-            <span className="text-slate-500 font-medium">Oficial: <strong className="text-slate-800">1$ = {exchangeRate} Bs.</strong></span>
+            <span className="text-slate-500 font-medium">Oficial: <strong className="text-slate-800">1 {currencySymbol} = {exchangeRate} Bs.</strong></span>
           </div>
         </header>
 
@@ -690,8 +690,8 @@ export default function DashboardView({ currentUser, onViewChange }: { currentUs
             </div>
             <div>
               <span className="text-[10px] uppercase font-black text-slate-400 block">Total en Caja (Efectivo/Val.)</span>
-              <div className="text-2xl font-black text-slate-900">${totalReconciled.toFixed(2)}</div>
-              <span className="text-[10px] font-mono text-slate-400">Bs. {(totalReconciled * exchangeRate).toFixed(2)}</span>
+              <div className="text-2xl font-black text-slate-900">{formatPrice(totalReconciled)}</div>
+              <span className="text-[10px] font-mono text-slate-400">{formatBs(toBolivares(totalReconciled))}</span>
             </div>
           </div>
 
@@ -744,7 +744,7 @@ export default function DashboardView({ currentUser, onViewChange }: { currentUs
                     <div>
                       <span className="font-black text-xs text-slate-800">{pv.customerName || 'Cliente'}</span>
                       <div className="text-[10px] text-slate-500 font-medium mt-0.5 uppercase tracking-wider">
-                        {isCredit ? 'Autorización de Crédito' : `Monto: $${(pv.totalAmount || 0).toFixed(2)} por ${pv.paymentMethod || 'Pago Móvil'}`}
+                        {isCredit ? 'Autorización de Crédito' : `Monto: ${formatPrice(pv.totalAmount || 0)} por ${pv.paymentMethod || 'Pago Móvil'}`}
                       </div>
                     </div>
                     <button 

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
+import { inventoryService } from '../services/inventoryService';
 import { 
   LogOut, 
   ShoppingBag, 
@@ -46,7 +47,7 @@ import { db, auth } from '../lib/firebase';
 import { signInAnonymously } from 'firebase/auth';
 import { useRestaurantData, DEFAULT_DELIVERY_ZONES } from '../hooks/useRestaurantData';
 import { logAction } from '../lib/logger';
-import { MenuItem, ExtraOption, Coupon, FlashDeal } from '../types';
+import { MenuItem, MenuItemVariant, ExtraOption, Coupon, FlashDeal } from '../types';
 import { DivisaCashCalculator } from '../components/DivisaCashCalculator';
 import PromotionsBanner from '../components/PromotionsBanner';
 import FlashDealsBanner from '../components/FlashDealsBanner';
@@ -177,7 +178,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
   }, [currentTableSession?.id]);
 
   // Shopping Cart State
-  const [cart, setCart] = useState<{ item: MenuItem; qty: number; note?: string; excludedIngredientIds?: string[]; selectedExtras?: ExtraOption[] }[]>([]);
+  const [cart, setCart] = useState<{ item: MenuItem; qty: number; note?: string; excludedIngredientIds?: string[]; selectedExtras?: ExtraOption[]; selectedVariant?: MenuItemVariant }[]>([]);
   const [selectedExtras, setSelectedExtras] = useState<ExtraOption[]>([]);
   const [excludedIds, setExcludedIds] = useState<string[]>([]);
   const [extraNote, setExtraNote] = useState<string>('');
@@ -190,6 +191,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
   const [isOrdering, setIsOrdering] = useState(false);
   const [deliveryType, setDeliveryType] = useState<'delivery' | 'pickup'>('delivery');
   const [selectedZoneId, setSelectedZoneId] = useState<string>('');
+  const [isEditingDeliveryInCheckout, setIsEditingDeliveryInCheckout] = useState(false);
   const [deliveryReference, setDeliveryReference] = useState<string>('');
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
@@ -458,7 +460,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
   // Synchronize default payment method based on what is active
   useEffect(() => {
     if (settings) {
-      const pm = settings.paymentMethods || {};
+      const pm = (settings as any).paymentMethods || {};
       if (pm.pagoMovil !== false) setPaymentMethod('pagomovil');
       else if (pm.zelle !== false) setPaymentMethod('zelle');
       else if (pm.cash !== false) setPaymentMethod('cash');
@@ -557,9 +559,10 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
     return { isAvailable, timingLabel: label };
   };
 
-  const getCartEntryPrice = (entry: { item: MenuItem; selectedExtras?: ExtraOption[] }) => {
+  const getCartEntryPrice = (entry: { item: MenuItem; selectedExtras?: ExtraOption[]; selectedVariant?: MenuItemVariant }) => {
+    const basePrice = entry.selectedVariant ? entry.selectedVariant.price : entry.item.price;
     const extrasTotal = (entry.selectedExtras || []).reduce((sum, ext) => sum + ext.price, 0);
-    return entry.item.price + extrasTotal;
+    return basePrice + extrasTotal;
   };
 
   // Handle addition to cart
@@ -599,7 +602,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
           return newQty > 0 ? { ...item, qty: newQty } : null;
         }
         return item;
-      }).filter(Boolean) as { item: MenuItem; qty: number; note?: string; excludedIngredientIds?: string[]; selectedExtras?: ExtraOption[] }[];
+      }).filter(Boolean) as { item: MenuItem; qty: number; note?: string; excludedIngredientIds?: string[]; selectedExtras?: ExtraOption[]; selectedVariant?: MenuItemVariant }[];
     });
   };
 
@@ -745,7 +748,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
     }
 
     if (found.minSpend && cartTotal < found.minSpend) {
-      setCouponError(`Requiere un consumo mínimo de $${found.minSpend.toFixed(2)} (tienes $${cartTotal.toFixed(2)})`);
+      setCouponError(`Requiere un consumo mínimo de ${formatPrice(found.minSpend)} (tienes ${formatPrice(cartTotal)})`);
       setCouponSuccess(null);
       return;
     }
@@ -819,16 +822,42 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
         // Add the order items to the session's default account
         const ordersRef = collection(db, 'sessions', sessionToUseId, 'accounts', 'default', 'orders');
         const batchId = Date.now().toString();
-        const initialStatus = (settings as any)?.kitchenMode === 'direct_print' ? 'enviado' : 'pending';
+        const isDirectPrint = (settings as any)?.kitchenMode === 'direct_print';
+        const initialStatus = isDirectPrint ? 'ready' : 'pending';
 
         for (const entry of cart) {
           const itemPrice = getCartEntryPrice(entry);
+          const displayItemName = entry.selectedVariant
+            ? `${entry.item.name} (${entry.selectedVariant.name})`
+            : entry.item.name;
+
+          let deductedNow = false;
+          if (isDirectPrint) {
+            try {
+              await inventoryService.deductIngredients(
+                entry.item.id,
+                entry.qty,
+                entry.excludedIngredientIds || [],
+                entry.selectedExtras || [],
+                entry.selectedVariant?.id
+              );
+              deductedNow = true;
+            } catch (invErr) {
+              console.warn('QR direct print inventory deduction warning:', invErr);
+            }
+          }
+
           await addDoc(ordersRef, {
             menuItemId: entry.item.id,
-            itemName: entry.item.name,
+            itemName: displayItemName,
+            rawItemName: entry.item.name,
+            variantId: entry.selectedVariant?.id || null,
+            variantName: entry.selectedVariant?.name || null,
+            variantPrice: entry.selectedVariant?.price || null,
             price: itemPrice,
             quantity: entry.qty,
             status: initialStatus,
+            inventoryDeducted: deductedNow,
             timestamp: new Date().toISOString(),
             note: entry.note || '',
             excludedIngredientIds: entry.excludedIngredientIds || [],
@@ -837,6 +866,13 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
             tableName: 'MESA ' + qrTable.number,
             customerName: customerName.trim()
           });
+        }
+
+        // Keep existing QR session totalAmount synced when adding more rounds
+        if (existingSession) {
+          await updateDoc(doc(db, 'sessions', sessionToUseId), {
+            totalAmount: Number(existingSession.totalAmount || 0) + cartTotal
+          }).catch(() => {});
         }
 
         // Log order sent by client via QR
@@ -856,7 +892,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
           items: orderItemsForVoucher,
           totalAmount: cartTotal,
           timestamp: new Date().toLocaleString()
-        });
+        } as any);
 
         // Clear cart and checkout inputs
         setCart([]);
@@ -876,7 +912,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
 
     const isDelivery = deliveryType === 'delivery';
     if (isDelivery && minDeliveryOrderEnabled && cartTotal < minDeliveryOrderAmount) {
-      alert(`El monto mínimo de productos para delivery es de $${minDeliveryOrderAmount.toFixed(2)} USD. Tu subtotal actual es de $${cartTotal.toFixed(2)} USD.`);
+      alert(`El monto mínimo de productos para delivery es de ${formatPrice(minDeliveryOrderAmount)} ${activeCurrency}. Tu subtotal actual es de ${formatPrice(cartTotal)} ${activeCurrency}.`);
       return;
     }
     if (!customerName.trim() || !customerPhone.trim() || (isDelivery && !customerAddress.trim()) || cart.length === 0) return;
@@ -919,7 +955,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
         customerAddress: isDelivery ? customerAddress : 'Retiro en Local (Pick Up)',
         paymentStatus: 'pending_validation',
         paymentMethod,
-        paymentReference: paymentMethod === 'cash' ? (cashReceivedUSD ? `EFECTIVO ($${cashReceivedUSD.toFixed(2)})` : 'EFECTIVO') : paymentReference.trim(),
+        paymentReference: paymentMethod === 'cash' ? (cashReceivedUSD ? `EFECTIVO (${formatPrice(cashReceivedUSD)})` : 'EFECTIVO') : paymentReference.trim(),
         paymentReceiptImage: paymentMethod === 'cash' ? null : paymentReceiptImage,
         cashReceivedUSD: paymentMethod === 'cash' ? (cashReceivedUSD || grandTotalUSD) : null,
         changeGivenUSD: paymentMethod === 'cash' ? Math.max(0, (cashReceivedUSD || grandTotalUSD) - grandTotalUSD) : 0,
@@ -934,7 +970,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
         } : null,
         pendingPayment: paymentMethod === 'cash' ? {
           method: 'cash',
-          reference: cashReceivedUSD ? `EFECTIVO ($${cashReceivedUSD.toFixed(2)})` : 'EFECTIVO',
+          reference: cashReceivedUSD ? `EFECTIVO (${formatPrice(cashReceivedUSD)})` : 'EFECTIVO',
           receiptImage: null,
           totalUSD: grandTotalUSD,
           cashReceivedUSD: cashReceivedUSD || grandTotalUSD,
@@ -942,13 +978,13 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
           changeGivenBs: Math.max(0, (cashReceivedUSD || grandTotalUSD) - grandTotalUSD) * currentRateBs,
           changeCurrency,
           changeMethod,
-          currency: 'USD'
+          currency: activeCurrency
         } : {
           method: paymentMethod,
           reference: paymentReference.trim(),
           receiptImage: paymentReceiptImage,
           totalUSD: grandTotalUSD,
-          currency: 'USD'
+          currency: activeCurrency
         },
         couponCode: appliedCoupon ? appliedCoupon.code : null,
         couponDiscountUSD: appliedCoupon ? couponDiscountUSD : 0,
@@ -973,9 +1009,16 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
 
       for (const entry of cart) {
         const itemPrice = getCartEntryPrice(entry);
+        const displayItemName = entry.selectedVariant
+          ? `${entry.item.name} (${entry.selectedVariant.name})`
+          : entry.item.name;
         await addDoc(ordersRef, {
           menuItemId: entry.item.id,
-          itemName: entry.item.name,
+          itemName: displayItemName,
+          rawItemName: entry.item.name,
+          variantId: entry.selectedVariant?.id || null,
+          variantName: entry.selectedVariant?.name || null,
+          variantPrice: entry.selectedVariant?.price || null,
           price: itemPrice,
           quantity: entry.qty,
           status: 'pending_payment_validation', // Does not show up on KDS until Cashier validates
@@ -984,14 +1027,14 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
           excludedIngredientIds: entry.excludedIngredientIds || [],
           extras: entry.selectedExtras || [],
           batchId,
-          tableName: 'Delivery',
+          tableName: deliveryType === 'delivery' ? 'Delivery' : 'Retiro en Local',
           customerName: customerName
         });
       }
 
       // Log delivery/pickup order creation
-      const deliveryItemNames = cart.map(c => `${c.qty}x ${c.item.name}`).join(', ');
-      await logAction('order', customerName, `Pidió ${deliveryType === 'delivery' ? 'Delivery' : 'Pick Up'}`, `${deliveryItemNames} | Total: $${grandTotalUSD.toFixed(2)}`);
+      const deliveryItemNames = cart.map(c => `${c.qty}x ${c.selectedVariant ? `${c.item.name} (${c.selectedVariant.name})` : c.item.name}`).join(', ');
+      await logAction('order', customerName, `Pidió ${deliveryType === 'delivery' ? 'Delivery' : 'Pick Up'}`, `${deliveryItemNames} | Total: ${formatPrice(grandTotalUSD)} ${activeCurrency}`);
 
       // Save the voucher data for the success receipt screen
       setSubmittedVoucher({
@@ -1240,7 +1283,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                 <Zap size={10} className="fill-amber-400 text-amber-500 shrink-0" /> {(item as any).prepTimeMinutes ? `${(item as any).prepTimeMinutes}m` : '20 min'}
               </span>
               <span>•</span>
-              <span className="truncate">🛵 $1.50</span>
+              <span className="truncate">🛵 {formatPrice(deliveryZones[0]?.priceUSD ?? 1.5)}</span>
             </div>
           </div>
 
@@ -1782,11 +1825,11 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
               {settings?.restaurantName || "Q' Sandwich"}
             </h3>
             
-            {(settings?.slogan || settings?.tagline) && (
+            {(settings?.slogan || (settings as any)?.tagline) && (
               <p className={`text-xs sm:text-sm font-medium max-w-md mx-auto px-4 ${
                 isDarkClient ? 'text-slate-400' : 'text-slate-500'
               }`}>
-                {settings?.slogan || settings?.tagline}
+                {settings?.slogan || (settings as any)?.tagline}
               </p>
             )}
 
@@ -2008,7 +2051,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
               <div className="text-left">
                 <span className="text-xs sm:text-sm font-black uppercase tracking-wider block leading-none">Ver Carrito</span>
                 {!qrTable && deliveryType === 'delivery' && (
-                  <span className="text-[10px] text-white/80 font-medium block mt-0.5">🛵 Envío (${deliveryFeeUSD.toFixed(2)})</span>
+                  <span className="text-[10px] text-white/80 font-medium block mt-0.5">🛵 Envío ({formatPrice(deliveryFeeUSD)})</span>
                 )}
               </div>
             </div>
@@ -2118,7 +2161,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                                 </span>
                                 <span className="text-xs font-bold truncate">{zone.name}</span>
                               </div>
-                              <span className="text-xs font-black shrink-0">+${zone.priceUSD.toFixed(2)} USD</span>
+                              <span className="text-xs font-black shrink-0">+{formatPrice(zone.priceUSD)} {activeCurrency}</span>
                             </button>
                           );
                         })}
@@ -2134,10 +2177,10 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                           <div className="flex items-center justify-between text-xs">
                             <span className="font-extrabold text-amber-950 flex items-center gap-1.5">
                               <ShoppingBag size={14} className="text-amber-600" />
-                              Pedido Mínimo Delivery: ${minDeliveryOrderAmount.toFixed(2)} USD
+                              Pedido Mínimo Delivery: {formatPrice(minDeliveryOrderAmount)} {activeCurrency}
                             </span>
                             <span className="font-black text-amber-800 text-[10.5px] bg-amber-100/90 px-2 py-0.5 rounded-full">
-                              Faltan ${deliveryMinimumDeficit.toFixed(2)}
+                              Faltan {formatPrice(deliveryMinimumDeficit)}
                             </span>
                           </div>
                           {/* Progress bar */}
@@ -2148,14 +2191,14 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                             />
                           </div>
                           <p className="text-[10px] text-amber-800 leading-tight">
-                            Te faltan <strong>${deliveryMinimumDeficit.toFixed(2)} USD</strong> en productos para entrega a domicilio. Agrega más ítems o cambia a <strong>Retiro en Local</strong>.
+                            Te faltan <strong>{formatPrice(deliveryMinimumDeficit)}</strong> en productos para entrega a domicilio. Agrega más ítems o cambia a <strong>Retiro en Local</strong>.
                           </p>
                         </div>
                       ) : (
                         <div className="bg-emerald-50 border border-emerald-200/80 rounded-xl px-3 py-2 flex items-center justify-between text-xs">
                           <span className="font-bold text-emerald-800 flex items-center gap-1.5 text-[11px]">
                             <CheckCircle2 size={13} className="text-emerald-600" />
-                            ¡Cumples con el pedido mínimo de delivery (${minDeliveryOrderAmount.toFixed(2)} USD)!
+                            ¡Cumples con el pedido mínimo de delivery ({formatPrice(minDeliveryOrderAmount)})!
                           </span>
                           <span className="text-[9px] font-black text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded-md">✓ OK</span>
                         </div>
@@ -2192,7 +2235,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                             {entry.note}
                           </span>
                         )}
-                        <span className="text-xs text-slate-400 block mt-0.5">${getCartEntryPrice(entry).toFixed(2)} c/u</span>
+                        <span className="text-xs text-slate-400 block mt-0.5">{formatPrice(getCartEntryPrice(entry))} c/u</span>
                       </div>
                     </div>
 
@@ -2215,8 +2258,8 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                       </div>
 
                       <div className="text-right flex flex-col items-end min-w-[70px]">
-                        <span className="font-bold text-sm text-black">${(getCartEntryPrice(entry) * entry.qty).toFixed(2)}</span>
-                        <span className="text-[10px] text-slate-400">Bs. {(getCartEntryPrice(entry) * entry.qty * exchangeRate).toFixed(2)}</span>
+                        <span className="font-bold text-sm text-black">{formatPrice(getCartEntryPrice(entry) * entry.qty)}</span>
+                        <span className="text-[10px] text-slate-400">{formatBs(toBolivares(getCartEntryPrice(entry) * entry.qty))}</span>
                       </div>
                     </div>
                   </div>
@@ -2254,12 +2297,12 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                         <span className="text-[10px] text-emerald-700 font-bold block">
                           {appliedCoupon.discountType === 'percentage' 
                             ? `${appliedCoupon.discountValue}% OFF aplicado` 
-                            : `-$${appliedCoupon.discountValue.toFixed(2)} USD aplicado`}
+                            : `-${formatPrice(appliedCoupon.discountValue)} aplicado`}
                         </span>
                       </div>
                     </div>
                     <span className="font-black text-xs text-emerald-700">
-                      -${couponDiscountUSD.toFixed(2)} USD
+                      -{formatPrice(couponDiscountUSD)}
                     </span>
                   </div>
                 ) : (
@@ -2303,20 +2346,20 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
               <div className="border-t border-slate-200/80 pt-4 mb-6 space-y-2 bg-slate-50 p-4 rounded-2xl">
                 <div className="flex justify-between items-center text-xs text-slate-500 font-medium">
                   <span>Subtotal Productos:</span>
-                  <span className="font-bold text-slate-800">${cartTotal.toFixed(2)} USD</span>
+                  <span className="font-bold text-slate-800">{formatPrice(cartTotal)}</span>
                 </div>
 
                 {appliedCoupon && couponDiscountUSD > 0 && (
                   <div className="flex justify-between items-center text-xs text-emerald-700 font-bold">
                     <span>Descuento ({appliedCoupon.code}):</span>
-                    <span>-${couponDiscountUSD.toFixed(2)} USD</span>
+                    <span>-{formatPrice(couponDiscountUSD)}</span>
                   </div>
                 )}
 
                 {!qrTable && deliveryType === 'delivery' && (
                   <div className="flex justify-between items-center text-xs text-amber-900 font-semibold">
                     <span>Costo Envío ({activeDeliveryZone?.name}):</span>
-                    <span className="font-extrabold text-amber-900">+${deliveryFeeUSD.toFixed(2)} USD</span>
+                    <span className="font-extrabold text-amber-900">+{formatPrice(deliveryFeeUSD)}</span>
                   </div>
                 )}
 
@@ -2328,8 +2371,8 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                 <div className="flex justify-between items-baseline">
                   <span className="text-xs font-black text-slate-700 uppercase tracking-wider">Total a Pagar:</span>
                   <div className="text-right">
-                    <span className="text-xl font-black text-slate-950">${grandTotalUSD.toFixed(2)}</span>
-                    <span className="text-xs text-slate-500 font-bold ml-2">Bs. {(grandTotalUSD * exchangeRate).toFixed(2)}</span>
+                    <span className="text-xl font-black text-slate-950">{formatPrice(grandTotalUSD)}</span>
+                    <span className="text-xs text-slate-500 font-bold ml-2">{formatBs(toBolivares(grandTotalUSD))}</span>
                   </div>
                 </div>
 
@@ -2337,7 +2380,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                   disabled={(qrTable !== null && settings?.qrOrderingEnabled === false) || isBelowDeliveryMinimum}
                   onClick={() => {
                     if (isBelowDeliveryMinimum) {
-                      alert(`El pedido mínimo para delivery es de $${minDeliveryOrderAmount.toFixed(2)} USD. Te faltan $${deliveryMinimumDeficit.toFixed(2)} USD en productos.`);
+                      alert(`El pedido mínimo para delivery es de ${formatPrice(minDeliveryOrderAmount)}. Te faltan ${formatPrice(deliveryMinimumDeficit)} en productos.`);
                       return;
                     }
                     setIsOrdering(true);
@@ -2348,7 +2391,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                   {qrTable 
                     ? (settings?.qrOrderingEnabled === false ? 'Pedidos QR Desactivados' : `Confirmar Orden en Mesa ${qrTable.number}`) 
                     : isBelowDeliveryMinimum
-                      ? `Mínimo Delivery: $${minDeliveryOrderAmount.toFixed(2)} (Faltan $${deliveryMinimumDeficit.toFixed(2)})`
+                      ? `Mínimo Delivery: ${formatPrice(minDeliveryOrderAmount)} (Faltan ${formatPrice(deliveryMinimumDeficit)})`
                       : 'Proceder al Pago'} <ArrowRight size={18} />
                 </button>
               </div>
@@ -2412,8 +2455,8 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                     <div className="flex justify-between items-center mb-6">
                       <span className="text-xs font-bold text-slate-400 uppercase tracking-widest">Total de la Orden</span>
                       <div className="text-right">
-                        <span className="block text-2xl font-black">${cartTotal.toFixed(2)}</span>
-                        <span className="block text-xs text-slate-500 font-bold">Bs. {(cartTotal * exchangeRate).toFixed(2)}</span>
+                        <span className="block text-2xl font-black">{formatPrice(cartTotal)}</span>
+                        <span className="block text-xs text-slate-500 font-bold">{formatBs(toBolivares(cartTotal))}</span>
                       </div>
                     </div>
 
@@ -2436,54 +2479,127 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
               ) : (
                 /* Original Delivery / Pickup wizard form */
                 <>
-                  {/* Delivery Type Selector */}
-                  {((settings?.deliveryEnabled !== false) || (settings?.pickupEnabled !== false)) && (
-                    <div className="space-y-3 mb-6">
-                      <div className="flex justify-between items-center">
-                        <h4 className="font-bold text-xs uppercase tracking-widest text-slate-400">Método de Entrega</h4>
-                        <span className="text-[11px] font-extrabold text-amber-900 bg-amber-50 px-2.5 py-1 rounded-lg border border-amber-200/80">
-                          {deliveryType === 'delivery' ? `🛵 Envío: +$${deliveryFeeUSD.toFixed(2)} USD` : '🛍️ Retiro: $0.00 USD'}
-                        </span>
+                  {/* Delivery / Pick Up Summary Card (Eliminates redundant re-selection) */}
+                  {!isEditingDeliveryInCheckout ? (
+                    <div className="bg-slate-50 border border-slate-200/90 rounded-2xl p-3.5 sm:p-4 mb-4 flex items-center justify-between gap-3 shadow-2xs">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-lg shrink-0 ${
+                          deliveryType === 'delivery' ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'
+                        }`}>
+                          {deliveryType === 'delivery' ? '🛵' : '🛍️'}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-black text-slate-900 truncate">
+                              {deliveryType === 'delivery' ? 'Delivery Express' : 'Retiro en Local (Pick Up)'}
+                            </span>
+                            <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full shrink-0 ${
+                              deliveryType === 'delivery' ? 'bg-amber-100 text-amber-900' : 'bg-emerald-100 text-emerald-900'
+                            }`}>
+                              {deliveryType === 'delivery' ? `+${formatPrice(deliveryFeeUSD)}` : formatPrice(0)}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                            {deliveryType === 'delivery' 
+                              ? `Zona: ${activeDeliveryZone?.name || 'General'}` 
+                              : 'Retiro directo en el restaurante'}
+                          </p>
+                        </div>
                       </div>
-                      <div className="grid grid-cols-2 gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setIsEditingDeliveryInCheckout(true)}
+                        className="text-xs font-bold text-indigo-600 hover:text-indigo-800 bg-white border border-slate-200 px-3 py-1.5 rounded-xl hover:bg-slate-50 transition-colors shrink-0 cursor-pointer shadow-2xs"
+                      >
+                        Cambiar
+                      </button>
+                    </div>
+                  ) : (
+                    /* Inline Modifier for Delivery/Pickup if the user clicks "Cambiar" */
+                    <div className="bg-slate-50 border border-slate-200 p-4 rounded-2xl mb-4 space-y-3">
+                      <div className="flex justify-between items-center">
+                        <h4 className="font-bold text-xs uppercase tracking-widest text-slate-500">Modificar Tipo de Entrega</h4>
+                        <button
+                          type="button"
+                          onClick={() => setIsEditingDeliveryInCheckout(false)}
+                          className="text-[11px] font-bold text-slate-600 hover:text-black bg-white px-2.5 py-1 rounded-lg border border-slate-200 cursor-pointer"
+                        >
+                          Listo ✓
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
                         {settings?.deliveryEnabled !== false && (
-                          <button 
+                          <button
                             type="button"
                             onClick={() => setDeliveryType('delivery')}
                             style={deliveryType === 'delivery' ? { backgroundColor: brandColor, borderColor: brandColor, color: '#ffffff' } : undefined}
-                            className={`p-4 rounded-2xl border text-center transition-all flex flex-col items-center justify-center gap-1 cursor-pointer ${settings?.pickupEnabled === false ? 'col-span-2' : ''} ${
-                              deliveryType === 'delivery' 
-                                ? 'text-white shadow-lg' 
-                                : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                            className={`p-3 rounded-xl border text-center transition-all flex flex-col items-center justify-center gap-1 cursor-pointer ${
+                              deliveryType === 'delivery'
+                                ? 'text-white shadow-sm font-bold'
+                                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100 text-xs'
                             }`}
                           >
-                            <span className="text-xl">🛵</span>
-                            <span className="font-bold text-xs">Delivery Express</span>
-                            <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-md mt-0.5 ${deliveryType === 'delivery' ? 'bg-white/20 text-white' : 'bg-amber-100 text-amber-900'}`}>
-                              +${deliveryFeeUSD.toFixed(2)} USD
+                            <span className="text-base">🛵</span>
+                            <span className="text-xs font-bold">Delivery Express</span>
+                            <span className={`text-[9px] font-black px-1.5 py-0.5 rounded ${deliveryType === 'delivery' ? 'bg-white/20 text-white' : 'bg-amber-100 text-amber-900'}`}>
+                              +{formatPrice(deliveryFeeUSD)}
                             </span>
                           </button>
                         )}
 
                         {settings?.pickupEnabled !== false && (
-                          <button 
+                          <button
                             type="button"
                             onClick={() => setDeliveryType('pickup')}
                             style={deliveryType === 'pickup' ? { backgroundColor: brandColor, borderColor: brandColor, color: '#ffffff' } : undefined}
-                            className={`p-4 rounded-2xl border text-center transition-all flex flex-col items-center justify-center gap-1 cursor-pointer ${settings?.deliveryEnabled === false ? 'col-span-2' : ''} ${
-                              deliveryType === 'pickup' 
-                                ? 'text-white shadow-lg' 
-                                : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                            className={`p-3 rounded-xl border text-center transition-all flex flex-col items-center justify-center gap-1 cursor-pointer ${
+                              deliveryType === 'pickup'
+                                ? 'text-white shadow-sm font-bold'
+                                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100 text-xs'
                             }`}
                           >
-                            <span className="text-xl">🛍️</span>
-                            <span className="font-bold text-xs">Retiro en Local</span>
-                            <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-md mt-0.5 ${deliveryType === 'pickup' ? 'bg-emerald-400/30 text-emerald-300' : 'bg-emerald-100 text-emerald-900'}`}>
-                              Sin Costo ($0.00)
+                            <span className="text-base">🛍️</span>
+                            <span className="text-xs font-bold">Retiro en Local</span>
+                            <span className={`text-[9px] font-black px-1.5 py-0.5 rounded ${deliveryType === 'pickup' ? 'bg-white/20 text-white' : 'bg-emerald-100 text-emerald-900'}`}>
+                              {formatPrice(0)}
                             </span>
                           </button>
                         )}
                       </div>
+
+                      {deliveryType === 'delivery' && (
+                        <div className="pt-2 border-t border-slate-200/80 space-y-1.5">
+                          <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider block">
+                            Zona de Cobertura:
+                          </label>
+                          <div className="space-y-1">
+                            {deliveryZones.map(zone => {
+                              const isSelected = activeDeliveryZone?.id === zone.id;
+                              return (
+                                <button
+                                  key={zone.id}
+                                  type="button"
+                                  onClick={() => setSelectedZoneId(zone.id)}
+                                  className={`w-full p-2.5 rounded-xl border text-left transition-all flex items-center justify-between gap-2 text-xs cursor-pointer ${
+                                    isSelected
+                                      ? 'bg-amber-500/10 border-amber-500 text-amber-950 font-bold'
+                                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <span className={`w-3 h-3 rounded-full border flex items-center justify-center shrink-0 ${isSelected ? 'border-amber-600 bg-amber-600' : 'border-slate-300'}`}>
+                                      {isSelected && <span className="w-1 h-1 rounded-full bg-white" />}
+                                    </span>
+                                    <span className="truncate font-bold">{zone.name}</span>
+                                  </div>
+                                  <span className="font-black shrink-0">+{formatPrice(zone.priceUSD)}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -2496,11 +2612,11 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                           Pedido mínimo para delivery no alcanzado
                         </span>
                         <span className="font-black text-amber-800 text-[11px] bg-amber-100 px-2 py-0.5 rounded-full">
-                          Mínimo: ${minDeliveryOrderAmount.toFixed(2)} USD
+                          Mínimo: {formatPrice(minDeliveryOrderAmount)} {activeCurrency}
                         </span>
                       </div>
                       <p className="text-xs text-amber-800 leading-relaxed">
-                        Tu subtotal actual es de <strong>${cartTotal.toFixed(2)} USD</strong>. Se requiere un pedido mínimo de <strong>${minDeliveryOrderAmount.toFixed(2)} USD</strong> en productos (te faltan <strong>${deliveryMinimumDeficit.toFixed(2)} USD</strong>).
+                        Tu subtotal actual es de <strong>{formatPrice(cartTotal)} {activeCurrency}</strong>. Se requiere un pedido mínimo de <strong>{formatPrice(minDeliveryOrderAmount)} {activeCurrency}</strong> en productos (te faltan <strong>{formatPrice(deliveryMinimumDeficit)} {activeCurrency}</strong>).
                       </p>
                       <div className="flex flex-wrap gap-2 pt-1">
                         <button
@@ -2521,67 +2637,6 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                           Cambiar a Retiro en Local ($0)
                         </button>
                       </div>
-                    </div>
-                  )}
-
-                  {/* Immediate Zone Selector or Pickup Info Notice */}
-                  {deliveryType === 'delivery' ? (
-                    <div className="bg-amber-500/10 border border-amber-500/30 p-4 rounded-2xl mb-6 space-y-3">
-                      <div className="flex justify-between items-center">
-                        <label className="text-xs font-black text-amber-950 uppercase tracking-wider flex items-center gap-1.5">
-                          <MapPin size={15} className="text-amber-600 shrink-0" /> Selecciona tu Zona de Delivery:
-                        </label>
-                        <span className="text-[10px] font-bold text-amber-900 bg-amber-200/60 px-2 py-0.5 rounded-md">
-                          {activeDeliveryZone?.name}
-                        </span>
-                      </div>
-                      
-                      <div className="space-y-2">
-                        {deliveryZones.map(zone => {
-                          const isSelected = (activeDeliveryZone?.id === zone.id);
-                          return (
-                            <button
-                              key={zone.id}
-                              type="button"
-                              onClick={() => setSelectedZoneId(zone.id)}
-                              className={`w-full p-3 rounded-xl border text-left transition-all flex items-start justify-between gap-3 cursor-pointer ${
-                                isSelected
-                                  ? 'bg-amber-50 border-amber-500 shadow-sm ring-2 ring-amber-500/20'
-                                  : 'bg-white border-slate-200 hover:bg-slate-50'
-                              }`}
-                            >
-                              <div className="space-y-0.5">
-                                <div className="flex items-center gap-2">
-                                  <span className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 ${isSelected ? 'border-amber-600 bg-amber-600' : 'border-slate-300'}`}>
-                                    {isSelected && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
-                                  </span>
-                                  <span className="font-extrabold text-xs text-slate-900">{zone.name}</span>
-                                </div>
-                                {zone.coveredAreas && (
-                                  <p className="text-[11px] text-slate-500 pl-5 leading-tight">{zone.coveredAreas}</p>
-                                )}
-                                {zone.estimatedTime && (
-                                  <p className="text-[10px] text-amber-900 font-semibold pl-5 mt-0.5">⏱️ Tiempo est: {zone.estimatedTime}</p>
-                                )}
-                              </div>
-                              <div className="text-right shrink-0">
-                                <span className="block font-black text-xs text-slate-900">+${zone.priceUSD.toFixed(2)} USD</span>
-                                <span className="block text-[10px] text-slate-400 font-bold">~{(zone.priceUSD * exchangeRate).toFixed(0)} Bs.</span>
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-center justify-between text-xs text-emerald-950 font-bold mb-6">
-                      <div className="flex items-center gap-2">
-                        <span className="text-base">🛍️</span>
-                        <span>Retiro en Local (Pick Up) sin recargo de envío</span>
-                      </div>
-                      <span className="text-[10px] bg-emerald-600 text-white font-black px-2.5 py-1 rounded-lg uppercase">
-                        $0.00 USD
-                      </span>
                     </div>
                   )}
 
@@ -2656,17 +2711,17 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                     <h4 className="font-bold text-xs uppercase tracking-widest text-slate-400">Método de Pago</h4>
                     <div className={`grid gap-3 ${
                       [
-                        settings?.paymentMethods?.pagoMovil !== false,
-                        settings?.paymentMethods?.zelle !== false,
-                        settings?.paymentMethods?.cash !== false
+                        (settings as any)?.paymentMethods?.pagoMovil !== false,
+                        (settings as any)?.paymentMethods?.zelle !== false,
+                        (settings as any)?.paymentMethods?.cash !== false
                       ].filter(Boolean).length === 3 ? 'grid-cols-3' : 
                       [
-                        settings?.paymentMethods?.pagoMovil !== false,
-                        settings?.paymentMethods?.zelle !== false,
-                        settings?.paymentMethods?.cash !== false
+                        (settings as any)?.paymentMethods?.pagoMovil !== false,
+                        (settings as any)?.paymentMethods?.zelle !== false,
+                        (settings as any)?.paymentMethods?.cash !== false
                       ].filter(Boolean).length === 2 ? 'grid-cols-2' : 'grid-cols-1'
                     }`}>
-                      {settings?.paymentMethods?.pagoMovil !== false && (
+                      {(settings as any)?.paymentMethods?.pagoMovil !== false && (
                         <button 
                           type="button"
                           onClick={() => setPaymentMethod('pagomovil')}
@@ -2682,7 +2737,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                         </button>
                       )}
 
-                      {settings?.paymentMethods?.zelle !== false && (
+                      {(settings as any)?.paymentMethods?.zelle !== false && (
                         <button 
                           type="button"
                           onClick={() => setPaymentMethod('zelle')}
@@ -2698,7 +2753,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                         </button>
                       )}
 
-                      {settings?.paymentMethods?.cash !== false && (
+                      {(settings as any)?.paymentMethods?.cash !== false && (
                         <button 
                           type="button"
                           onClick={() => setPaymentMethod('cash')}
@@ -2838,18 +2893,18 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                   <div className="p-4 bg-slate-50 border border-slate-200/80 rounded-2xl space-y-2 mb-6">
                     <div className="flex justify-between items-center text-xs text-slate-500 font-medium">
                       <span>Subtotal de productos:</span>
-                      <span className="font-bold text-slate-800">${cartTotal.toFixed(2)}</span>
+                      <span className="font-bold text-slate-800">{formatPrice(cartTotal)}</span>
                     </div>
                     {appliedCoupon && couponDiscountUSD > 0 && (
                       <div className="flex justify-between items-center text-xs text-emerald-700 font-bold">
                         <span>Descuento Cupón ({appliedCoupon.code}):</span>
-                        <span>-${couponDiscountUSD.toFixed(2)} USD</span>
+                        <span>-{formatPrice(couponDiscountUSD)}</span>
                       </div>
                     )}
                     {deliveryType === 'delivery' && (
                       <div className="flex justify-between items-center text-xs text-amber-900 font-medium">
                         <span>Envío ({activeDeliveryZone?.name || 'Delivery'}):</span>
-                        <span className="font-extrabold text-amber-900">+${deliveryFeeUSD.toFixed(2)} USD</span>
+                        <span className="font-extrabold text-amber-900">+{formatPrice(deliveryFeeUSD)}</span>
                       </div>
                     )}
                     <div className="flex justify-between items-baseline border-t border-slate-200/80 pt-2 text-slate-900">
@@ -2883,19 +2938,19 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                     ) : isBelowDeliveryMinimum ? (
                       <>
                         <span className="flex items-center gap-2 text-sm text-amber-200">
-                          Mínimo de Delivery no alcanzado (${minDeliveryOrderAmount.toFixed(2)} USD)
+                          Mínimo de Delivery no alcanzado ({formatPrice(minDeliveryOrderAmount)})
                         </span>
                         <span className="text-[10px] text-amber-400 font-normal">
-                          Faltan ${deliveryMinimumDeficit.toFixed(2)} USD en productos o cambia a Retiro en Local
+                          Faltan {formatPrice(deliveryMinimumDeficit)} en productos o cambia a Retiro en Local
                         </span>
                       </>
                     ) : (
                       <>
                         <span className="flex items-center gap-2 text-base">
-                          Confirmar Pedido (${grandTotalUSD.toFixed(2)}) <Navigation size={18} className="-rotate-45" />
+                          Confirmar Pedido ({formatPrice(grandTotalUSD)}) <Navigation size={18} className="-rotate-45" />
                         </span>
                         <span className="text-[10px] text-amber-300 font-normal">
-                          {deliveryType === 'delivery' ? `Incluye $${deliveryFeeUSD.toFixed(2)} USD de envío (${activeDeliveryZone?.name})` : 'Retiro en Local ($0.00 de envío)'}
+                          {deliveryType === 'delivery' ? `Incluye ${formatPrice(deliveryFeeUSD)} ${activeCurrency} de envío (${activeDeliveryZone?.name})` : `Retiro en Local (${formatPrice(0)} de envío)`}
                         </span>
                       </>
                     )}
@@ -3231,10 +3286,10 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                   {/* Prices */}
                   <div className="flex items-baseline gap-3 mt-2">
                     <span className="font-black text-2xl text-black">
-                      ${selectedItem.price.toFixed(2)}
+                      {formatPrice(selectedItem.price)}
                     </span>
                     <span className="text-sm text-slate-400 font-semibold">
-                      Bs. {(selectedItem.price * exchangeRate).toFixed(2)}
+                      {formatBs(toBolivares(selectedItem.price))}
                     </span>
                   </div>
                 </div>
@@ -3244,7 +3299,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                   {(() => {
                     const cat = selectedItem.category?.toLowerCase() || '';
                     if (cat.includes('burg') || cat.includes('hambur')) {
-                      return 'Exquisita hamburguesa gourmet preparada al momento con carne de res premium seleccionada, queso cheddar fundido, lechuga fresca, tomates jugosos y nuestra exclusiva salsa de la casa BistroFlow, todo abrazado por un esponjoso pan brioche tostado con mantequilla.';
+                      return 'Exquisita hamburguesa gourmet preparada al momento con carne de res premium seleccionada, queso cheddar fundido, lechuga fresca, tomates jugosos y nuestra exclusiva salsa de la casa, todo abrazado por un esponjoso pan brioche tostado con mantequilla.';
                     }
                     if (cat.includes('bebi') || cat.includes('soda') || cat.includes('refr')) {
                       return 'Refrescante bebida servida bien fría con hielo y rodaja de limón. El acompañante idóneo para realzar cada uno de los sabores de tu comida favorita en un día caluroso.';
@@ -3253,7 +3308,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                       return 'Un deleite dulce para cerrar con broche de oro. Preparado de manera totalmente artesanal por nuestros maestros reposteros, combinando texturas suaves y sabores irresistibles.';
                     }
                     if (cat.includes('entr') || cat.includes('snack') || cat.includes('papa')) {
-                      return 'El acompañamiento perfecto para picar solo o compartir. Crujiente, dorado a la perfección en aceite limpio y sazonado con nuestra mezcla secreta de opiáceos de la casa.';
+                      return 'El acompañamiento perfecto para picar solo o compartir. Crujiente, dorado a la perfección en aceite limpio y sazonado con nuestra mezcla secreta de especias de la casa.';
                     }
                     return 'Una magnífica creación culinaria de nuestra cocina autor, preparada cuidadosamente por el chef del día empleando ingredientes frescos, locales y de la más alta calidad para garantizar un sabor extraordinario e inolvidable.';
                   })()}
@@ -3365,7 +3420,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                               <span className="text-xs">{extra.name}</span>
                             </div>
                             <span className="text-xs font-black text-indigo-600 bg-indigo-50/50 px-2 py-0.5 rounded-lg border border-indigo-100/40">
-                              +${extra.price.toFixed(2)}
+                              +{formatPrice(extra.price)}
                             </span>
                           </label>
                         );

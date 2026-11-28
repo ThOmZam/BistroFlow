@@ -82,12 +82,14 @@ import { collection, onSnapshot, collectionGroup, doc, updateDoc, setDoc, addDoc
 import { logAction } from '../lib/logger';
 import { db } from '../lib/firebase';
 import { useRestaurantData } from '../hooks/useRestaurantData';
+import { useCurrency } from '../context/CurrencyContext';
 import CurrencySelector from '../components/CurrencySelector';
 
 type AdminTab = 'intel' | 'payroll' | 'crm' | 'config' | 'payments';
 
 export default function AdminView({ currentUser }: { currentUser?: any }) {
   const { menu, exchangeRate, settings } = useRestaurantData();
+  const { formatPrice } = useCurrency();
   const [activeTab, setActiveTab] = useState<AdminTab>('intel');
 
   const [adminWidgetOrder, setAdminWidgetOrder] = useState(['ticket', 'orders', 'items', 'revenue']);
@@ -498,10 +500,10 @@ export default function AdminView({ currentUser }: { currentUser?: any }) {
               <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
                 {adminWidgetOrder.map(widgetId => (
                   <SortableItem key={widgetId} id={widgetId} className="h-full cursor-grab active:cursor-grabbing">
-                    {widgetId === 'ticket' && <KPICard title="Ticket Promedio" value={`${metrics.ticketPromedio.toFixed(2)}`} sub="Frecuencia real" icon={Hash} />}
+                    {widgetId === 'ticket' && <KPICard title="Ticket Promedio" value={formatPrice(metrics.ticketPromedio)} sub="Frecuencia real" icon={Hash} />}
                     {widgetId === 'orders' && <KPICard title="Órdenes Totales" value={metrics.deliveryCount + metrics.pickupCount + metrics.salonCount} sub="Pedidos cerrados" icon={Users} />}
                     {widgetId === 'items' && <KPICard title="Artículos / Ticket" value={metrics.articulosPorTicket.toFixed(1)} sub="Variedad" icon={Zap} />}
-                    {widgetId === 'revenue' && <KPICard title="Venta Facturada" value={`${metrics.totalRevenue.toFixed(2)}`} sub="Total hoy" icon={TrendingUp} />}
+                    {widgetId === 'revenue' && <KPICard title="Venta Facturada" value={formatPrice(metrics.totalRevenue)} sub="Total hoy" icon={TrendingUp} />}
                   </SortableItem>
                 ))}
               </div>

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   collection, 
@@ -20,6 +20,7 @@ import {
   Calendar, 
   ArrowUpRight, 
   ArrowDownRight,
+  ArrowLeftRight,
   CheckCircle2,
   Filter,
   Tag,
@@ -51,6 +52,14 @@ import {
 import { useRestaurantData } from '../hooks/useRestaurantData';
 import { useCurrency } from '../context/CurrencyContext';
 import ThermalReceiptTicket from '../components/ThermalReceiptTicket';
+import FinanceAccountsSection from '../components/FinanceAccountsSection';
+import {
+  AccountTransfer,
+  FinanceAccount,
+  computeAccountBalances,
+  findAccountForEntry,
+  getDefaultFinanceAccounts
+} from '../lib/financeAccounts';
 import {
   AreaChart,
   Area,
@@ -81,9 +90,17 @@ interface FinanceEntry {
   withholdingRate?: number;
   withholdingAmount?: number;
   paymentMethod: string;
+  financeAccountId?: string;
   isAutomatic?: boolean;
   sessionId?: string;
   accountId?: string;
+  igtfAmount?: number;
+  fiscalControl?: string;
+  clientName?: string;
+  paymentReference?: string;
+  receiptImage?: string;
+  clientId?: string;
+  waiterName?: string;
 }
 
 interface SupplierBill {
@@ -122,6 +139,9 @@ export default function FinanceView() {
   const [manualEntries, setManualEntries] = useState<FinanceEntry[]>([]);
   const [supplierBills, setSupplierBills] = useState<SupplierBill[]>([]);
   const [clients, setClients] = useState<any[]>([]);
+  const [financeAccounts, setFinanceAccounts] = useState<FinanceAccount[]>([]);
+  const [accountTransfers, setAccountTransfers] = useState<AccountTransfer[]>([]);
+  const hasSeededAccountsRef = useRef(false);
   const [selectedDebtClientId, setSelectedDebtClientId] = useState<string>('');
   const [isLoading, setIsLoading] = useState(true);
 
@@ -154,7 +174,7 @@ export default function FinanceView() {
 
   const getPaymentMethodLabel = (method: string) => {
     const m = (method || '').toLowerCase();
-    if (m === 'cash' || m === 'divisa') return '💵 Efectivo ($)';
+    if (m === 'cash' || m === 'divisa') return `💵 Efectivo (${currencySymbol} ${activeCurrency})`;
     if (m === 'pagomovil' || m === 'pago_movil') return '📱 Pago Móvil';
     if (m === 'zelle') return '📧 Zelle';
     if (m === 'card' || m === 'punto') return '💳 Tarjeta (Punto/Bs)';
@@ -204,7 +224,7 @@ Referencia:  ${reference}
     if (entry.isFiscal) {
       text += `----------------------------------------\n`;
       text += `Factura Fiscal: #${entry.fiscalInvoice || 'N/A'}\n`;
-      text += `IVA (${entry.taxRate || 16}%): $${(entry.taxAmount || 0).toFixed(2)}\n`;
+      text += `IVA (${entry.taxRate || 16}%): ${formatPrice(entry.taxAmount || 0)}\n`;
     }
 
     text += `========================================
@@ -221,9 +241,18 @@ Referencia:  ${reference}
   };
 
   const handlePrintEntry = (entry: any, orders: any[]) => {
+    const esc = (v: unknown) =>
+      String(v ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+
     const dateStr = new Date(entry.timestamp).toLocaleString();
     const paymentText = getPaymentMethodText(entry.paymentMethod);
     const reference = entry.paymentReference || entry.reference || 'N/A';
+    const restTitle = settings?.restaurantName || 'COMPROBANTE';
     
     let ordersHtml = '';
     if (orders && orders.length > 0) {
@@ -241,12 +270,12 @@ Referencia:  ${reference}
           <tbody>
             ${orders.map(o => `
               <tr>
-                <td>${o.quantity || 1}x</td>
-                <td>${o.itemName || o.menuItem?.name || 'Producto'}</td>
-                <td align="right">${formatPrice(Number(o.price || 0))}</td>
-                <td align="right">${formatPrice((o.price || 0) * (o.quantity || 1))}</td>
+                <td>${Number(o.quantity || 1)}x</td>
+                <td>${esc(o.itemName || o.menuItem?.name || 'Producto')}</td>
+                <td align="right">${esc(formatPrice(Number(o.price || 0)))}</td>
+                <td align="right">${esc(formatPrice((o.price || 0) * (o.quantity || 1)))}</td>
               </tr>
-              ${o.note ? `<tr><td colspan="4" style="font-style: italic; font-size: 9px; padding-left: 10px;">* Nota: ${o.note}</td></tr>` : ''}
+              ${o.note ? `<tr><td colspan="4" style="font-style: italic; font-size: 9px; padding-left: 10px;">* Nota: ${esc(o.note)}</td></tr>` : ''}
             `).join('')}
           </tbody>
         </table>
@@ -275,29 +304,29 @@ Referencia:  ${reference}
           </head>
           <body onload="window.print(); window.close();">
             <div class="text-xs">
-              <h2 class="center">BISTROFLOW</h2>
+              <h2 class="center">${esc(restTitle)}</h2>
               <h3 class="center">${entry.isAutomatic ? 'TICKET DE CONSUMO POS' : 'COMPROBANTE DE TRANSACCION'}</h3>
               <hr />
-              <p><strong>Ref ID:</strong> #${entry.id ? entry.id.substring(0, 8) : 'N/A'}</p>
-              <p><strong>Concepto:</strong> ${entry.description}</p>
-              <p><strong>Fecha:</strong> ${dateStr}</p>
-              <p><strong>Categoría:</strong> ${entry.category}</p>
-              <p><strong>Método:</strong> ${paymentText}</p>
-              <p><strong>Referencia:</strong> ${reference}</p>
+              <p><strong>Ref ID:</strong> #${esc(entry.id ? entry.id.substring(0, 8) : 'N/A')}</p>
+              <p><strong>Concepto:</strong> ${esc(entry.description)}</p>
+              <p><strong>Fecha:</strong> ${esc(dateStr)}</p>
+              <p><strong>Categoría:</strong> ${esc(entry.category)}</p>
+              <p><strong>Método:</strong> ${esc(paymentText)}</p>
+              <p><strong>Referencia:</strong> ${esc(reference)}</p>
               ${ordersHtml}
               <hr />
               <div class="flex-row" style="margin: 5px 0;">
                 <span class="bold">TOTAL:</span>
-                <span class="bold">${formatPrice(entry.amount)}</span>
+                <span class="bold">${esc(formatPrice(entry.amount))}</span>
               </div>
               <div class="flex-row" style="margin: 5px 0;">
                 <span class="bold">EQUIVALENTE:</span>
-                <span class="bold">${formatBs(toBolivares(entry.amount))}</span>
+                <span class="bold">${esc(formatBs(toBolivares(entry.amount)))}</span>
               </div>
               ${entry.isFiscal ? `
                 <hr />
-                <p><strong>Factura Fiscal SENIAT:</strong> #${entry.fiscalInvoice || 'N/A'}</p>
-                <p><strong>IVA Aplicado (${entry.taxRate || 16}%):</strong> $${(entry.taxAmount || 0).toFixed(2)}</p>
+                <p><strong>Factura Fiscal SENIAT:</strong> #${esc(entry.fiscalInvoice || 'N/A')}</p>
+                <p><strong>IVA Aplicado (${Number(entry.taxRate || 16)}%):</strong> ${esc(formatPrice(entry.taxAmount || 0))}</p>
               ` : ''}
               <hr />
               <p class="center bold">¡Gracias por su preferencia!</p>
@@ -436,7 +465,8 @@ Referencia:  ${reference}
     taxAmount: 0,
     withholdingRate: 0,
     withholdingAmount: 0,
-    paymentMethod: 'cash'
+    paymentMethod: 'cash',
+    financeAccountId: ''
   });
 
   // Bill creation form state
@@ -510,12 +540,44 @@ Referencia:  ${reference}
       console.error('Error loading clients in Finance:', err);
     });
 
+    // 6. Listen to real treasury accounts (finance_accounts)
+    const unsubAccounts = onSnapshot(query(collection(db, 'finance_accounts')), async (snap) => {
+      if (snap.empty && !hasSeededAccountsRef.current) {
+        hasSeededAccountsRef.current = true;
+        try {
+          const defaults = getDefaultFinanceAccounts(settings);
+          for (const acc of defaults) {
+            await addDoc(collection(db, 'finance_accounts'), acc);
+          }
+        } catch (seedErr) {
+          console.error('Error seeding default finance accounts:', seedErr);
+        }
+        return;
+      }
+      const list = snap.docs.map(d => ({ id: d.id, ...d.data() } as FinanceAccount));
+      list.sort((a, b) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime());
+      setFinanceAccounts(list);
+    }, (err) => {
+      console.error('Error loading finance accounts:', err);
+    });
+
+    // 7. Listen to internal account transfers (account_transfers)
+    const unsubTransfers = onSnapshot(query(collection(db, 'account_transfers')), (snap) => {
+      const list = snap.docs.map(d => ({ id: d.id, ...d.data() } as AccountTransfer));
+      list.sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
+      setAccountTransfers(list);
+    }, (err) => {
+      console.error('Error loading account transfers:', err);
+    });
+
     return () => {
       unsubSessions();
       unsubTrans();
       unsubManual();
       unsubBills();
       unsubClients();
+      unsubAccounts();
+      unsubTransfers();
     };
   }, []);
 
@@ -524,7 +586,7 @@ Referencia:  ${reference}
     // Each transaction in 'transactions' is an approved payment!
     return transactions
       .filter(t => t.method !== 'credito')
-      .map(t => {
+      .map((t): FinanceEntry => {
       // Find session to get customer name / table
       const session = sessions.find(s => s.id === t.sessionId);
       
@@ -573,6 +635,11 @@ Referencia:  ${reference}
     // Sort chronologically newest first
     return combined.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
   }, [salesIncomes, manualEntries]);
+
+  // Compute real-time balances per treasury account (initial + sales/entries + internal transfers)
+  const treasurySummary = useMemo(() => {
+    return computeAccountBalances(financeAccounts, allEntries, accountTransfers);
+  }, [financeAccounts, allEntries, accountTransfers]);
 
   // Calculate stats based on ALL entries
   const stats = useMemo(() => {
@@ -793,8 +860,13 @@ Referencia:  ${reference}
     }
 
     try {
+      const resolvedAccountId =
+        formData.financeAccountId ||
+        findAccountForEntry(financeAccounts, { paymentMethod: formData.paymentMethod })?.id ||
+        '';
       const entryData = {
         ...formData,
+        financeAccountId: resolvedAccountId,
         amount: Number(formData.amount),
         taxAmount: formData.isFiscal ? Number(formData.taxAmount) : 0,
         withholdingAmount: (formData.isFiscal && formData.type === 'expense') ? Number(formData.withholdingAmount) : 0,
@@ -845,20 +917,43 @@ Referencia:  ${reference}
     }
   };
 
-  // Delete manual entry
+  // Delete or create accounting reversal for manual entry (respects immutable ledger rules)
   const handleDeleteEntry = async (id: string) => {
     if (id.startsWith('sale-')) {
       alert('Las ventas automáticas de caja no se pueden eliminar desde Finanzas. Deben ser anuladas o devueltas en el módulo de Caja.');
       return;
     }
 
-    if (confirm('¿Está seguro de que desea eliminar este registro financiero de forma permanente? Esta acción no se puede deshacer.')) {
-      try {
-        await deleteDoc(doc(db, 'finance_entries', id));
-      } catch (err) {
-        console.error('Error deleting entry:', err);
-        alert('Error al eliminar el registro.');
+    const target = manualEntries.find(e => e.id === id);
+    if (!confirm('¿Deseas eliminar o reversar contablemente este registro financiero?')) {
+      return;
+    }
+
+    try {
+      await deleteDoc(doc(db, 'finance_entries', id));
+    } catch (err: any) {
+      // Firestore audit rules keep finance_entries immutable: create an offsetting reversal entry instead
+      if (target) {
+        try {
+          await addDoc(collection(db, 'finance_entries'), {
+            type: target.type === 'income' ? 'expense' : 'income',
+            category: 'Anulación / Reverso',
+            amount: Number(target.amount || 0),
+            description: `Reverso contable de: ${target.description || target.category} (Ref #${id.slice(0, 8)})`,
+            timestamp: new Date().toISOString(),
+            paymentMethod: target.paymentMethod || 'cash',
+            ...(target.accountId ? { accountId: target.accountId } : {}),
+            isFiscal: false,
+            reversedEntryId: id
+          });
+          alert('Por trazabilidad contable, los asientos no se borran físicamente. Se registró un contra-asiento de reverso para dejar el saldo en cero.');
+          return;
+        } catch (revErr) {
+          console.error('Error creating reversal entry:', revErr);
+        }
       }
+      console.error('Error deleting entry:', err);
+      alert('Error al anular el registro financiero.');
     }
   };
 
@@ -1283,7 +1378,7 @@ Referencia:  ${reference}
                 <div className="bg-white p-6 rounded-[28px] border border-slate-100 shadow-sm lg:col-span-2">
                   <div className="flex justify-between items-center mb-6">
                     <div>
-                      <h3 className="text-base font-extrabold text-slate-900">Historial de Flujo de Caja (USD)</h3>
+                      <h3 className="text-base font-extrabold text-slate-900">Historial de Flujo de Caja ({currencySymbol} {activeCurrency})</h3>
                       <p className="text-xs text-slate-400">Tendencia histórica de ingresos vs egresos operacionales diarios.</p>
                     </div>
                   </div>
@@ -1315,8 +1410,8 @@ Referencia:  ${reference}
                             itemStyle={{ fontSize: '12px' }}
                           />
                           <Legend verticalAlign="top" height={36} iconType="circle" />
-                          <Area type="monotone" name="Ingresos ($)" dataKey="ingresos" stroke="#10b981" strokeWidth={2.5} fillOpacity={1} fill="url(#colorIngresos)" />
-                          <Area type="monotone" name="Egresos ($)" dataKey="egresos" stroke="#f43f5e" strokeWidth={2.5} fillOpacity={1} fill="url(#colorEgresos)" />
+                          <Area type="monotone" name={`Ingresos (${currencySymbol})`} dataKey="ingresos" stroke="#10b981" strokeWidth={2.5} fillOpacity={1} fill="url(#colorIngresos)" />
+                          <Area type="monotone" name={`Egresos (${currencySymbol})`} dataKey="egresos" stroke="#f43f5e" strokeWidth={2.5} fillOpacity={1} fill="url(#colorEgresos)" />
                         </AreaChart>
                       </ResponsiveContainer>
                     </div>
@@ -1344,7 +1439,7 @@ Referencia:  ${reference}
                             <div key={item.name} className="space-y-1">
                               <div className="flex justify-between text-xs font-semibold">
                                 <span className="text-slate-700">{item.name}</span>
-                                <span className="text-slate-900 font-bold">${item.value.toFixed(2)} ({percent.toFixed(0)}%)</span>
+                                <span className="text-slate-900 font-bold">{formatPrice(item.value)} ({percent.toFixed(0)}%)</span>
                               </div>
                               <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
                                 <div className={`${color} h-full rounded-full`} style={{ width: `${percent}%` }} />
@@ -1377,46 +1472,41 @@ Referencia:  ${reference}
                 </div>
               </div>
 
-              {/* Cash Balance Breakdown Card */}
-              <div className="bg-slate-900 text-white p-8 rounded-[36px] shadow-sm relative overflow-hidden">
-                <div className="absolute top-0 right-0 w-36 h-36 bg-emerald-500/10 rounded-full blur-3xl" />
-                <div className="absolute bottom-0 left-1/3 w-36 h-36 bg-indigo-500/10 rounded-full blur-3xl" />
-                
-                <h3 className="text-lg font-bold text-emerald-400">Balance del Caja Chica & Conciliación Bancaria</h3>
-                <p className="text-slate-400 text-xs mt-1">Saldos proyectados del efectivo real y fondos conciliados por pasarela de pago.</p>
-                
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-6 mt-8">
-                  {/* Cash USD */}
-                  <div className="border-l-2 border-emerald-500 pl-4">
-                    <span className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider block">Caja Efectivo (USD)</span>
-                    <span className="text-xl font-bold mt-1 block">
-                      ${allEntries.filter(e => e.paymentMethod === 'cash' || e.paymentMethod === 'divisa').reduce((acc, e) => acc + (e.type === 'income' ? e.amount : -e.amount), 0).toFixed(2)}
-                    </span>
+              {/* Real Treasury Accounts Summary Card */}
+              <div className="bg-slate-900 text-white p-6 sm:p-8 rounded-[32px] border border-slate-800 space-y-6">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div>
+                    <h3 className="text-lg font-bold text-emerald-400">Saldos Reales por Cuenta & Tesorería</h3>
+                    <p className="text-slate-400 text-xs mt-1">
+                      Disponibilidad real por método de pago incluyendo saldos iniciales y transferencias entre cuentas.
+                    </p>
                   </div>
+                  <button
+                    onClick={() => setActiveTab('accounts')}
+                    className="px-4 py-2.5 bg-white/10 hover:bg-white/15 text-white border border-white/15 rounded-xl text-xs font-bold flex items-center gap-2 transition-colors cursor-pointer shrink-0 self-start sm:self-auto"
+                  >
+                    <ArrowLeftRight size={14} className="text-emerald-400" />
+                    <span>Gestionar Cuentas y Transferir</span>
+                  </button>
+                </div>
 
-                  {/* Pago Movil */}
-                  <div className="border-l-2 border-indigo-500 pl-4">
-                    <span className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider block">Pago Móvil (Bs.)</span>
-                    <span className="text-xl font-bold mt-1 block">
-                      Bs. {(allEntries.filter(e => e.paymentMethod === 'pagomovil' || e.paymentMethod === 'pago_movil').reduce((acc, e) => acc + (e.type === 'income' ? e.amount : -e.amount), 0) * exchangeRate).toFixed(2)}
-                    </span>
-                  </div>
-
-                  {/* Zelle */}
-                  <div className="border-l-2 border-sky-400 pl-4">
-                    <span className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider block">Bancos USA (Zelle)</span>
-                    <span className="text-xl font-bold mt-1 block">
-                      ${allEntries.filter(e => e.paymentMethod === 'zelle').reduce((acc, e) => acc + (e.type === 'income' ? e.amount : -e.amount), 0).toFixed(2)}
-                    </span>
-                  </div>
-
-                  {/* Card / Transfer */}
-                  <div className="border-l-2 border-slate-500 pl-4">
-                    <span className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider block">Tarjetas y Bancos VES</span>
-                    <span className="text-xl font-bold mt-1 block">
-                      Bs. {(allEntries.filter(e => e.paymentMethod === 'card' || e.paymentMethod === 'punto' || e.paymentMethod === 'bank_transfer' || e.paymentMethod === 'credito').reduce((acc, e) => acc + (e.type === 'income' ? e.amount : -e.amount), 0) * exchangeRate).toFixed(2)}
-                    </span>
-                  </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 pt-2 border-t border-white/10">
+                  {treasurySummary.computedAccounts.slice(0, 8).map(acc => {
+                    const isVes = acc.displayCurrency === 'VES';
+                    return (
+                      <div key={acc.id} className="p-3.5 rounded-2xl bg-white/5 border border-white/10">
+                        <span className="text-[11px] text-slate-400 font-semibold block truncate">
+                          {acc.name}
+                        </span>
+                        <span className={`text-lg font-black font-mono tabular-nums mt-1 block ${acc.realBalance < 0 ? 'text-rose-400' : 'text-white'}`}>
+                          {isVes ? formatBs(toBolivares(acc.realBalance)) : formatPrice(acc.realBalance)}
+                        </span>
+                        <span className="text-[10px] text-slate-400 font-mono tabular-nums block mt-0.5">
+                          {isVes ? formatPrice(acc.realBalance) : formatBs(toBolivares(acc.realBalance))}
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </div>
@@ -1568,7 +1658,7 @@ Referencia:  ${reference}
                         <th className="pb-4 font-bold">Fecha de Registro</th>
                         <th className="pb-4 font-bold">Estatus Fiscal</th>
                         <th className="pb-4 font-bold">Método</th>
-                        <th className="pb-4 font-bold text-right">Monto (USD / Bs.)</th>
+                        <th className="pb-4 font-bold text-right">Monto ({currencySymbol} {activeCurrency} / Bs.)</th>
                         <th className="pb-4 font-bold text-center">Acción</th>
                       </tr>
                     </thead>
@@ -1634,10 +1724,10 @@ Referencia:  ${reference}
                             {/* Amount USD/VES */}
                             <td className="py-4 text-right">
                               <span className={`font-black text-sm block ${isIncome ? 'text-emerald-600' : 'text-slate-900'}`}>
-                                {isIncome ? '+' : '-'}${entry.amount.toFixed(2)}
+                                {isIncome ? '+' : '-'}{formatPrice(entry.amount)}
                               </span>
                               <span className="text-[10px] text-slate-400 font-mono font-bold block">
-                                Bs. {(entry.amount * exchangeRate).toFixed(2)}
+                                {formatBs(toBolivares(entry.amount))}
                               </span>
                             </td>
 
@@ -1690,13 +1780,13 @@ Referencia:  ${reference}
                   <div>
                     <span className="text-[10px] text-slate-300 uppercase font-extrabold block">Deuda Total por Cobrar</span>
                     <span className="text-2xl font-black text-emerald-400">
-                      ${clients.reduce((sum, c) => sum + (c.debt || 0), 0).toFixed(2)}
+                      {formatPrice(clients.reduce((sum, c) => sum + (c.debt || 0), 0))}
                     </span>
                   </div>
                   <div className="border-l border-white/20 pl-4">
                     <span className="text-[10px] text-slate-300 uppercase font-extrabold block">Equivalente VES</span>
                     <span className="text-sm font-bold text-white font-mono">
-                      Bs. {(clients.reduce((sum, c) => sum + (c.debt || 0), 0) * exchangeRate).toFixed(2)}
+                      {formatBs(toBolivares(clients.reduce((sum, c) => sum + (c.debt || 0), 0)))}
                     </span>
                   </div>
                 </div>
@@ -1726,7 +1816,7 @@ Referencia:  ${reference}
                           <th className="pb-3">Cliente (CRM)</th>
                           <th className="pb-3">Cédula / RIF</th>
                           <th className="pb-3">Teléfono</th>
-                          <th className="pb-3 text-right">Monto Deuda ($ USD)</th>
+                          <th className="pb-3 text-right">Monto Deuda ({currencySymbol} {activeCurrency})</th>
                           <th className="pb-3 text-right">Monto Deuda (Bs)</th>
                           <th className="pb-3 text-center">Acción</th>
                         </tr>
@@ -1743,10 +1833,10 @@ Referencia:  ${reference}
                             <td className="py-3.5 font-mono text-slate-600 font-bold">{client.cedula || 'N/A'}</td>
                             <td className="py-3.5 text-slate-600">{client.phone || 'N/A'}</td>
                             <td className="py-3.5 font-black text-rose-600 text-right text-sm">
-                              ${(client.debt || 0).toFixed(2)}
+                              {formatPrice(client.debt || 0)}
                             </td>
                             <td className="py-3.5 font-bold font-mono text-slate-500 text-right">
-                              Bs. {((client.debt || 0) * exchangeRate).toFixed(2)}
+                              {formatBs(toBolivares(client.debt || 0))}
                             </td>
                             <td className="py-3.5 text-center">
                               <button
@@ -1809,8 +1899,8 @@ Referencia:  ${reference}
                   </div>
                   <div>
                     <span className="text-[10px] uppercase tracking-widest text-slate-400 font-extrabold block">Deuda Pendiente Total</span>
-                    <span className="text-xl font-black text-slate-900">${stats.totalPendingPayable.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                    <span className="text-[10px] text-slate-400 font-mono block">Bs. {(stats.totalPendingPayable * exchangeRate).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                    <span className="text-xl font-black text-slate-900">{formatPrice(stats.totalPendingPayable)}</span>
+                    <span className="text-[10px] text-slate-400 font-mono block">{formatBs(toBolivares(stats.totalPendingPayable))}</span>
                   </div>
                 </div>
 
@@ -1944,8 +2034,8 @@ Referencia:  ${reference}
 
                               {/* Amount */}
                               <td className="py-4 text-right">
-                                <span className="font-black text-sm text-slate-950 block">${bill.amount.toFixed(2)}</span>
-                                <span className="text-[10px] text-slate-400 font-mono font-bold block">Bs. {(bill.amount * exchangeRate).toFixed(2)}</span>
+                                <span className="font-black text-sm text-slate-950 block">{formatPrice(bill.amount)}</span>
+                                <span className="text-[10px] text-slate-400 font-mono font-bold block">{formatBs(toBolivares(bill.amount))}</span>
                               </td>
 
                               {/* Action - Inline payment choice */}
@@ -1959,11 +2049,12 @@ Referencia:  ${reference}
                                           onChange={e => setPayBillMethod(e.target.value)}
                                           className="bg-white border border-slate-200 text-[11px] font-bold rounded px-1.5 py-1 cursor-pointer"
                                         >
-                                          <option value="cash">💵 Efectivo USD</option>
-                                          <option value="pagomovil">📱 Pago Móvil</option>
-                                          <option value="zelle">📧 Zelle USD</option>
-                                          <option value="card">💳 Tarjeta (VES)</option>
-                                          <option value="bank_transfer">🏦 Transf (VES)</option>
+                                          <option value="cash">💵 Efectivo {activeCurrency}</option>
+                                          <option value="pagomovil">📱 Pago Móvil (Bs)</option>
+                                          <option value="zelle">📧 Zelle</option>
+                                          <option value="card">💳 Punto / Tarjeta (Bs)</option>
+                                          <option value="bank_transfer">🏦 Transferencia Bancaria</option>
+                                          <option value="efectivo_bs">🇻🇪 Efectivo Bs.</option>
                                         </select>
                                         <button
                                           onClick={() => handlePayBill(bill, payBillMethod)}
@@ -2016,193 +2107,20 @@ Referencia:  ${reference}
             </div>
           )}
 
-          {/* TAB: CUENTAS Y BANCOS / ARQUEOS */}
+          {/* TAB: CUENTAS Y BANCOS / TESORERÍA REAL Y TRANSFERENCIAS */}
           {activeTab === 'accounts' && (
-            <div className="space-y-6">
-              {/* Header Card */}
-              <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white p-6 sm:p-8 rounded-[32px] shadow-lg flex flex-col md:flex-row items-start md:items-center justify-between gap-6 border border-indigo-900/40">
-                <div>
-                  <span className="bg-indigo-500/20 text-indigo-300 text-[10px] font-black uppercase tracking-widest px-3 py-1 rounded-full inline-block mb-2 border border-indigo-500/30">
-                    Saldos por Cuenta & Arqueo
-                  </span>
-                  <h3 className="text-2xl font-black">Consolidado de Bancos y Bóvedas de Efectivo</h3>
-                  <p className="text-xs text-slate-300 mt-1">Disponibilidad en tiempo real dividida por pasarelas de pago, cajas físicas y bancos nacionales/internacionales.</p>
-                </div>
-                <div className="flex items-baseline gap-4 shrink-0 bg-white/10 px-6 py-4 rounded-2xl border border-white/10">
-                  <div>
-                    <span className="text-[10px] text-slate-300 uppercase font-extrabold block">Liquidez Total Estimada</span>
-                    <span className="text-2xl font-black text-emerald-400">
-                      ${stats.totalIncomes >= stats.totalExpenses ? (stats.totalIncomes - stats.totalExpenses).toFixed(2) : '0.00'}
-                    </span>
-                  </div>
-                  <div className="border-l border-white/20 pl-4">
-                    <span className="text-[10px] text-slate-300 uppercase font-extrabold block">Tasa Oficial TCV/BCV</span>
-                    <span className="text-sm font-bold text-white font-mono">
-                      Bs. {exchangeRate.toFixed(2)}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Accounts Breakdown Cards */}
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                {/* 1. Caja Principal USD */}
-                <div className="bg-white p-6 rounded-[28px] border border-slate-100 shadow-sm space-y-4">
-                  <div className="flex justify-between items-start">
-                    <div className="flex items-center gap-3">
-                      <div className="p-3 bg-emerald-50 rounded-2xl text-emerald-600 font-bold">
-                        💵
-                      </div>
-                      <div>
-                        <h4 className="font-extrabold text-sm text-slate-900">Caja Efectivo USD</h4>
-                        <p className="text-[10px] text-slate-400">Divisas en Bóveda / Caja Chica</p>
-                      </div>
-                    </div>
-                    <span className="text-[10px] bg-emerald-50 text-emerald-700 font-black px-2.5 py-1 rounded-full border border-emerald-100">
-                      USD ($)
-                    </span>
-                  </div>
-                  <div className="pt-2">
-                    <span className="text-2xl font-black text-slate-900">
-                      ${allEntries.filter(e => e.paymentMethod === 'cash' || e.paymentMethod === 'divisa').reduce((acc, e) => acc + (e.type === 'income' ? e.amount : -e.amount), 0).toFixed(2)}
-                    </span>
-                    <span className="block text-xs text-slate-400 font-mono mt-0.5">
-                      Sincronizado con cierres de turno
-                    </span>
-                  </div>
-                </div>
-
-                {/* 2. Pago Móvil / Banesco */}
-                <div className="bg-white p-6 rounded-[28px] border border-slate-100 shadow-sm space-y-4">
-                  <div className="flex justify-between items-start">
-                    <div className="flex items-center gap-3">
-                      <div className="p-3 bg-sky-50 rounded-2xl text-sky-600 font-bold">
-                        📱
-                      </div>
-                      <div>
-                        <h4 className="font-extrabold text-sm text-slate-900">Pago Móvil & Banco Banesco</h4>
-                        <p className="text-[10px] text-slate-400">Fondos acumulados en Bolívares</p>
-                      </div>
-                    </div>
-                    <span className="text-[10px] bg-sky-50 text-sky-700 font-black px-2.5 py-1 rounded-full border border-sky-100">
-                      VES (Bs)
-                    </span>
-                  </div>
-                  <div className="pt-2">
-                    <span className="text-2xl font-black text-slate-900">
-                      Bs. {(allEntries.filter(e => e.paymentMethod === 'pagomovil' || e.paymentMethod === 'pago_movil').reduce((acc, e) => acc + (e.type === 'income' ? e.amount : -e.amount), 0) * exchangeRate).toFixed(2)}
-                    </span>
-                    <span className="block text-xs text-slate-400 font-mono mt-0.5">
-                      Equivalente: ${allEntries.filter(e => e.paymentMethod === 'pagomovil' || e.paymentMethod === 'pago_movil').reduce((acc, e) => acc + (e.type === 'income' ? e.amount : -e.amount), 0).toFixed(2)} USD
-                    </span>
-                  </div>
-                </div>
-
-                {/* 3. Zelle / Banco Exterior USA */}
-                <div className="bg-white p-6 rounded-[28px] border border-slate-100 shadow-sm space-y-4">
-                  <div className="flex justify-between items-start">
-                    <div className="flex items-center gap-3">
-                      <div className="p-3 bg-purple-50 rounded-2xl text-purple-600 font-bold">
-                        🏛️
-                      </div>
-                      <div>
-                        <h4 className="font-extrabold text-sm text-slate-900">Zelle / Banco USA</h4>
-                        <p className="text-[10px] text-slate-400">Transferencias internacionales activas</p>
-                      </div>
-                    </div>
-                    <span className="text-[10px] bg-purple-50 text-purple-700 font-black px-2.5 py-1 rounded-full border border-purple-100">
-                      USD ($)
-                    </span>
-                  </div>
-                  <div className="pt-2">
-                    <span className="text-2xl font-black text-slate-900">
-                      ${allEntries.filter(e => e.paymentMethod === 'zelle').reduce((acc, e) => acc + (e.type === 'income' ? e.amount : -e.amount), 0).toFixed(2)}
-                    </span>
-                    <span className="block text-xs text-slate-400 font-mono mt-0.5">
-                      Verificación inmediata vía comprobante
-                    </span>
-                  </div>
-                </div>
-
-                {/* 4. Tarjetas / Punto de Venta */}
-                <div className="bg-white p-6 rounded-[28px] border border-slate-100 shadow-sm space-y-4">
-                  <div className="flex justify-between items-start">
-                    <div className="flex items-center gap-3">
-                      <div className="p-3 bg-indigo-50 rounded-2xl text-indigo-600 font-bold">
-                        💳
-                      </div>
-                      <div>
-                        <h4 className="font-extrabold text-sm text-slate-900">Punto de Venta (Tarjetas)</h4>
-                        <p className="text-[10px] text-slate-400">Lote pendiente por abonar banco</p>
-                      </div>
-                    </div>
-                    <span className="text-[10px] bg-indigo-50 text-indigo-700 font-black px-2.5 py-1 rounded-full border border-indigo-100">
-                      VES (Bs)
-                    </span>
-                  </div>
-                  <div className="pt-2">
-                    <span className="text-2xl font-black text-slate-900">
-                      Bs. {(allEntries.filter(e => e.paymentMethod === 'card' || e.paymentMethod === 'punto').reduce((acc, e) => acc + (e.type === 'income' ? e.amount : -e.amount), 0) * exchangeRate).toFixed(2)}
-                    </span>
-                    <span className="block text-xs text-slate-400 font-mono mt-0.5">
-                      Equivalente: ${allEntries.filter(e => e.paymentMethod === 'card' || e.paymentMethod === 'punto').reduce((acc, e) => acc + (e.type === 'income' ? e.amount : -e.amount), 0).toFixed(2)} USD
-                    </span>
-                  </div>
-                </div>
-
-                {/* 5. Cuentas por Cobrar (Fiado CRM) */}
-                <div className="bg-white p-6 rounded-[28px] border border-slate-100 shadow-sm space-y-4">
-                  <div className="flex justify-between items-start">
-                    <div className="flex items-center gap-3">
-                      <div className="p-3 bg-amber-50 rounded-2xl text-amber-600 font-bold">
-                        📜
-                      </div>
-                      <div>
-                        <h4 className="font-extrabold text-sm text-slate-900">Cartera de Crédito (CxC)</h4>
-                        <p className="text-[10px] text-slate-400">Cuentas pendientes por cobrar CRM</p>
-                      </div>
-                    </div>
-                    <span className="text-[10px] bg-amber-50 text-amber-700 font-black px-2.5 py-1 rounded-full border border-amber-100">
-                      Activo No Líquido
-                    </span>
-                  </div>
-                  <div className="pt-2">
-                    <span className="text-2xl font-black text-rose-600">
-                      ${clients.reduce((sum, c) => sum + (c.debt || 0), 0).toFixed(2)}
-                    </span>
-                    <span className="block text-xs text-slate-400 font-mono mt-0.5">
-                      {clients.filter(c => (c.debt || 0) > 0).length} clientes activos
-                    </span>
-                  </div>
-                </div>
-
-                {/* 6. Pasivos por Pagar (Proveedores) */}
-                <div className="bg-white p-6 rounded-[28px] border border-slate-100 shadow-sm space-y-4">
-                  <div className="flex justify-between items-start">
-                    <div className="flex items-center gap-3">
-                      <div className="p-3 bg-rose-50 rounded-2xl text-rose-600 font-bold">
-                        🏢
-                      </div>
-                      <div>
-                        <h4 className="font-extrabold text-sm text-slate-900">Deudas Proveedores (CxP)</h4>
-                        <p className="text-[10px] text-slate-400">Cuentas pendientes por liquidar</p>
-                      </div>
-                    </div>
-                    <span className="text-[10px] bg-rose-50 text-rose-700 font-black px-2.5 py-1 rounded-full border border-rose-100">
-                      Pasivo
-                    </span>
-                  </div>
-                  <div className="pt-2">
-                    <span className="text-2xl font-black text-rose-600">
-                      ${supplierBills.filter(b => b.status === 'pending').reduce((sum, b) => sum + b.amount, 0).toFixed(2)}
-                    </span>
-                    <span className="block text-xs text-slate-400 font-mono mt-0.5">
-                      {supplierBills.filter(b => b.status === 'pending').length} facturas pendientes
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </div>
+            <FinanceAccountsSection
+              computedAccounts={treasurySummary.computedAccounts}
+              totalLiquidBalance={treasurySummary.totalLiquidBalance}
+              unassignedNet={treasurySummary.unassignedNet}
+              unassignedCount={treasurySummary.unassignedEntries.length}
+              transfers={accountTransfers}
+              totalReceivables={clients.reduce((sum, c) => sum + (c.debt || 0), 0)}
+              receivablesCount={clients.filter(c => (c.debt || 0) > 0).length}
+              totalPayables={supplierBills.filter(b => b.status === 'pending').reduce((sum, b) => sum + b.amount, 0)}
+              payablesCount={supplierBills.filter(b => b.status === 'pending').length}
+              onNavigateTab={(tab) => setActiveTab(tab)}
+            />
           )}
 
           {/* TAB 3: FISCAL & TAXES (CONTROL FISCAL) */}
@@ -2225,9 +2143,9 @@ Referencia:  ${reference}
                 <div className="bg-white p-6 rounded-[28px] border border-slate-100 shadow-sm relative overflow-hidden flex flex-col justify-between">
                   <div>
                     <span className="text-[9px] uppercase tracking-widest text-slate-400 font-extrabold block">Débito Fiscal Recaudado (IVA 16%)</span>
-                    <div className="text-3xl font-black text-rose-600 mt-2">${stats.totalIvaDebito.toFixed(2)}</div>
+                    <div className="text-3xl font-black text-rose-600 mt-2">{formatPrice(stats.totalIvaDebito)}</div>
                     <div className="text-xs text-slate-400 font-mono font-bold mt-1">
-                      Bs. {(stats.totalIvaDebito * exchangeRate).toFixed(2)}
+                      {formatBs(toBolivares(stats.totalIvaDebito))}
                     </div>
                   </div>
                   <p className="text-[10px] text-slate-400 mt-4 leading-normal">Total IVA cobrado de facturas y ventas por caja registradas en el período.</p>
@@ -2237,9 +2155,9 @@ Referencia:  ${reference}
                 <div className="bg-white p-6 rounded-[28px] border border-slate-100 shadow-sm relative overflow-hidden flex flex-col justify-between">
                   <div>
                     <span className="text-[9px] uppercase tracking-widest text-slate-400 font-extrabold block">Crédito Fiscal Deducible (IVA Pagado)</span>
-                    <div className="text-3xl font-black text-emerald-600 mt-2">${stats.totalIvaCredito.toFixed(2)}</div>
+                    <div className="text-3xl font-black text-emerald-600 mt-2">{formatPrice(stats.totalIvaCredito)}</div>
                     <div className="text-xs text-slate-400 font-mono font-bold mt-1">
-                      Bs. {(stats.totalIvaCredito * exchangeRate).toFixed(2)}
+                      {formatBs(toBolivares(stats.totalIvaCredito))}
                     </div>
                   </div>
                   <p className="text-[10px] text-slate-400 mt-4 leading-normal">IVA deducible proveniente de egresos operacionales justificados con Factura Fiscal.</p>
@@ -2250,15 +2168,15 @@ Referencia:  ${reference}
                   <div>
                     <span className="text-[9px] uppercase tracking-widest text-slate-400 font-extrabold block">Retenciones Acumuladas & IGTF 3%</span>
                     <div className="text-3xl font-black text-indigo-400 mt-2">
-                      ${(stats.totalWithholdings + stats.totalIgtfCollected).toFixed(2)}
+                      {formatPrice(stats.totalWithholdings + stats.totalIgtfCollected)}
                     </div>
                     <div className="text-xs text-slate-400 font-mono mt-1">
-                      Bs. {((stats.totalWithholdings + stats.totalIgtfCollected) * exchangeRate).toFixed(2)}
+                      {formatBs(toBolivares(stats.totalWithholdings + stats.totalIgtfCollected))}
                     </div>
                   </div>
                   <div className="mt-4 pt-3 border-t border-slate-800 text-[10px] flex justify-between text-slate-400">
-                    <span>Retenciones ISLR: ${stats.totalWithholdings.toFixed(2)}</span>
-                    <span>IGTF Efectivo: ${stats.totalIgtfCollected.toFixed(2)}</span>
+                    <span>Retenciones ISLR: {formatPrice(stats.totalWithholdings)}</span>
+                    <span>IGTF Efectivo: {formatPrice(stats.totalIgtfCollected)}</span>
                   </div>
                 </div>
               </div>
@@ -2304,11 +2222,11 @@ Referencia:  ${reference}
                         <tr className="border-b border-slate-100 text-[10px] font-black uppercase tracking-widest text-slate-400">
                           <th className="pb-4 font-bold">Nro. Factura</th>
                           <th className="pb-4 font-bold">Detalle / Proveedor</th>
-                          <th className="pb-4 font-bold">Monto Base USD</th>
+                          <th className="pb-4 font-bold">Monto Base {activeCurrency}</th>
                           <th className="pb-4 font-bold text-right">Alícuota IVA</th>
-                          <th className="pb-4 font-bold text-right">Monto IVA USD</th>
+                          <th className="pb-4 font-bold text-right">Monto IVA {activeCurrency}</th>
                           <th className="pb-4 font-bold text-right">Retenciones Deducidas</th>
-                          <th className="pb-4 font-bold text-right">Total Facturado USD</th>
+                          <th className="pb-4 font-bold text-right">Total Facturado {activeCurrency}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 text-xs font-medium">
@@ -2336,13 +2254,13 @@ Referencia:  ${reference}
                                 <span className="font-bold text-slate-800 block truncate max-w-[200px]">{entry.description}</span>
                                 <span className="text-[9px] text-slate-400 uppercase font-black">{entry.category}</span>
                               </td>
-                              <td className="py-4 font-mono">${baseAmount.toFixed(2)}</td>
+                              <td className="py-4 font-mono">{formatPrice(baseAmount)}</td>
                               <td className="py-4 text-right font-bold text-slate-500">{rate}%</td>
-                              <td className="py-4 text-right font-mono text-rose-500">${vatAmount.toFixed(2)}</td>
+                              <td className="py-4 text-right font-mono text-rose-500">{formatPrice(vatAmount)}</td>
                               <td className="py-4 text-right font-mono text-indigo-500">
-                                {entry.withholdingAmount ? `-$${entry.withholdingAmount.toFixed(2)} (${entry.withholdingRate}%)` : '$0.00'}
+                                {entry.withholdingAmount ? `-${formatPrice(entry.withholdingAmount)} (${entry.withholdingRate}%)` : formatPrice(0)}
                               </td>
-                              <td className="py-4 text-right font-black text-slate-900">${total.toFixed(2)}</td>
+                              <td className="py-4 text-right font-black text-slate-900">{formatPrice(total)}</td>
                             </tr>
                           );
                         })}
@@ -2374,14 +2292,14 @@ Referencia:  ${reference}
                 <div className="space-y-4">
                   <h4 className="text-xs uppercase tracking-widest font-black text-emerald-600 flex justify-between">
                     <span>1. Ingresos y Ventas</span>
-                    <span>USD</span>
+                    <span>{activeCurrency}</span>
                   </h4>
                   
                   <div className="divide-y divide-slate-100/60 text-xs">
                     {/* POS Sales (automatic) */}
                     <div className="py-3 flex justify-between font-medium">
                       <span className="text-slate-600">Ventas de Salón y Delivery (Caja POS)</span>
-                      <span className="font-bold text-slate-900">${salesIncomes.reduce((acc, s) => acc + s.amount, 0).toFixed(2)}</span>
+                      <span className="font-bold text-slate-900">{formatPrice(salesIncomes.reduce((acc, s) => acc + s.amount, 0))}</span>
                     </div>
 
                     {/* Manual Incomes */}
@@ -2390,7 +2308,7 @@ Referencia:  ${reference}
                       return (
                         <div key={cat} className="py-3 flex justify-between font-medium">
                           <span className="text-slate-600">{cat}</span>
-                          <span className="font-bold text-slate-900">${amount.toFixed(2)}</span>
+                          <span className="font-bold text-slate-900">{formatPrice(amount)}</span>
                         </div>
                       );
                     })}
@@ -2398,13 +2316,13 @@ Referencia:  ${reference}
                     {manualEntries.filter(e => e.type === 'income').length === 0 && (
                       <div className="py-3 flex justify-between font-medium text-slate-400 italic">
                         <span>Sin otros ingresos adicionales</span>
-                        <span>$0.00</span>
+                        <span>{formatPrice(0)}</span>
                       </div>
                     )}
 
                     <div className="py-4 flex justify-between font-extrabold text-sm text-emerald-700 bg-emerald-50/50 px-3 rounded-xl mt-2">
                       <span>Ingresos Totales Brutos</span>
-                      <span>${stats.totalIncomes.toFixed(2)}</span>
+                      <span>{formatPrice(stats.totalIncomes)}</span>
                     </div>
                   </div>
                 </div>
@@ -2413,7 +2331,7 @@ Referencia:  ${reference}
                 <div className="space-y-4">
                   <h4 className="text-xs uppercase tracking-widest font-black text-rose-500 flex justify-between">
                     <span>2. Costos de Venta y Egresos</span>
-                    <span>USD</span>
+                    <span>{activeCurrency}</span>
                   </h4>
                   
                   <div className="divide-y divide-slate-100/60 text-xs">
@@ -2421,7 +2339,7 @@ Referencia:  ${reference}
                     {stats.simulatedFoodCost > 0 && (
                       <div className="py-3 flex justify-between font-medium">
                         <span className="text-slate-600">Costo Estimado de Alimentos (Simulación: {foodCostPercent}%)</span>
-                        <span className="font-bold text-slate-900">${stats.simulatedFoodCost.toFixed(2)}</span>
+                        <span className="font-bold text-slate-900">{formatPrice(stats.simulatedFoodCost)}</span>
                       </div>
                     )}
 
@@ -2431,7 +2349,7 @@ Referencia:  ${reference}
                       return (
                         <div key={cat} className="py-3 flex justify-between font-medium">
                           <span className="text-slate-600">{cat}</span>
-                          <span className="font-bold text-slate-900">${amount.toFixed(2)}</span>
+                          <span className="font-bold text-slate-900">{formatPrice(amount)}</span>
                         </div>
                       );
                     })}
@@ -2439,13 +2357,13 @@ Referencia:  ${reference}
                     {manualEntries.filter(e => e.type === 'expense').length === 0 && stats.simulatedFoodCost === 0 && (
                       <div className="py-3 flex justify-between font-medium text-slate-400 italic">
                         <span>Sin gastos registrados</span>
-                        <span>$0.00</span>
+                        <span>{formatPrice(0)}</span>
                       </div>
                     )}
 
                     <div className="py-4 flex justify-between font-extrabold text-sm text-rose-700 bg-rose-50/50 px-3 rounded-xl mt-2">
                       <span>Egresos Totales Operativos</span>
-                      <span>${stats.totalExpenses.toFixed(2)}</span>
+                      <span>{formatPrice(stats.totalExpenses)}</span>
                     </div>
                   </div>
                 </div>
@@ -2456,10 +2374,10 @@ Referencia:  ${reference}
                 <div>
                   <h4 className="text-xs uppercase tracking-widest font-black text-emerald-400">Resultado Neto Consolidado del Ejercicio</h4>
                   <div className="text-3xl font-black text-white mt-1">
-                    ${stats.netProfit.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    {formatPrice(stats.netProfit)}
                   </div>
                   <p className="text-xs text-slate-400 font-mono mt-1">
-                    Equivalente en Bolívares: Bs. {(stats.netProfit * exchangeRate).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    Equivalente en Bolívares: {formatBs(toBolivares(stats.netProfit))}
                   </p>
                 </div>
                 <div className="bg-slate-900 border border-slate-800 px-6 py-4 rounded-2xl flex flex-col items-center">
@@ -2508,9 +2426,9 @@ Referencia:  ${reference}
                 {/* Amount and Due Date */}
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <label className="text-[10px] font-black uppercase text-slate-400 block mb-1">Monto de la Deuda (USD)</label>
+                    <label className="text-[10px] font-black uppercase text-slate-400 block mb-1">Monto de la Deuda ({currencySymbol} {activeCurrency})</label>
                     <div className="relative">
-                      <DollarSign size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-slate-400 text-xs">{currencySymbol}</span>
                       <input 
                         type="number" 
                         step="0.01"
@@ -2655,9 +2573,9 @@ Referencia:  ${reference}
                 {/* Amount */}
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <label className="text-[10px] font-black uppercase text-slate-400 block mb-1">Monto (USD)</label>
+                    <label className="text-[10px] font-black uppercase text-slate-400 block mb-1">Monto ({currencySymbol} {activeCurrency})</label>
                     <div className="relative">
-                      <DollarSign size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-slate-400 text-xs">{currencySymbol}</span>
                       <input 
                         type="number" 
                         step="0.01"
@@ -2675,7 +2593,7 @@ Referencia:  ${reference}
                     <input 
                       type="text" 
                       disabled
-                      value={formData.amount ? `Bs. ${(formData.amount * exchangeRate).toFixed(2)}` : 'Bs. 0.00'}
+                      value={formData.amount ? formatBs(toBolivares(formData.amount)) : 'Bs. 0.00'}
                       className="px-3 py-2.5 w-full bg-slate-100 border border-transparent rounded-xl text-xs font-bold font-mono text-slate-500"
                     />
                   </div>
@@ -2735,7 +2653,7 @@ Referencia:  ${reference}
                       <option value="">-- Seleccionar de la lista --</option>
                       {clients.map(c => (
                         <option key={c.id} value={c.id}>
-                          👤 {c.name} {c.cedula ? `(CI: ${c.cedula})` : ''} - Deuda actual: ${c.debt || 0}
+                          👤 {c.name} {c.cedula ? `(CI: ${c.cedula})` : ''} - Deuda actual: {formatPrice(c.debt || 0)}
                         </option>
                       ))}
                     </select>
@@ -2777,14 +2695,40 @@ Referencia:  ${reference}
                       onChange={handleFormChange}
                       className="px-3 py-2.5 w-full bg-slate-50 border border-slate-100 rounded-xl text-xs outline-none focus:border-black font-bold cursor-pointer text-slate-700"
                     >
-                      <option value="cash">💵 Efectivo</option>
-                      <option value="pagomovil">📱 Pago Móvil</option>
+                      <option value="cash">💵 Efectivo ({activeCurrency})</option>
+                      <option value="pagomovil">📱 Pago Móvil (Bs.)</option>
                       <option value="zelle">📧 Zelle</option>
-                      <option value="card">💳 Tarjeta Débito/Crédito</option>
+                      <option value="card">💳 Punto / Tarjeta (Bs.)</option>
+                      <option value="efectivo_bs">🇻🇪 Efectivo Bolívares</option>
                       <option value="bank_transfer">🏦 Transferencia Bancaria</option>
+                      <option value="binance">🪙 Binance / USDT</option>
                     </select>
                   </div>
                 </div>
+
+                {/* Target Treasury Account Selector */}
+                {treasurySummary.computedAccounts.length > 0 && (
+                  <div>
+                    <label className="text-[10px] font-black uppercase text-slate-400 block mb-1">
+                      Cuenta de Tesorería Afectada (opcional · auto por método)
+                    </label>
+                    <select
+                      name="financeAccountId"
+                      value={formData.financeAccountId || ''}
+                      onChange={handleFormChange}
+                      className="px-3 py-2.5 w-full bg-slate-50 border border-slate-100 rounded-xl text-xs outline-none focus:border-black font-bold cursor-pointer text-slate-700"
+                    >
+                      <option value="">
+                        Automática según método ({findAccountForEntry(financeAccounts, { paymentMethod: formData.paymentMethod })?.name || 'Sin asignar'})
+                      </option>
+                      {treasurySummary.computedAccounts.map(acc => (
+                        <option key={acc.id} value={acc.id}>
+                          {acc.name} — Saldo: {formatPrice(acc.realBalance)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
 
                 {/* Fiscal Toggle */}
                 <div className="p-4 bg-slate-50 rounded-2xl space-y-3">
@@ -2854,7 +2798,7 @@ Referencia:  ${reference}
                             <input 
                               type="text" 
                               disabled
-                              value={formData.withholdingAmount ? `$ ${formData.withholdingAmount.toFixed(2)}` : '$ 0.00'}
+                              value={formData.withholdingAmount ? formatPrice(formData.withholdingAmount) : formatPrice(0)}
                               className="px-2.5 py-1.5 w-full bg-slate-100 border border-transparent rounded-lg text-xs font-bold font-mono text-slate-500"
                             />
                           </div>
@@ -2862,9 +2806,9 @@ Referencia:  ${reference}
                       )}
 
                       <div className="p-2.5 bg-indigo-50/50 rounded-xl text-[10px] text-indigo-900 flex justify-between font-semibold font-mono">
-                        <span>IVA Calculado: ${formData.taxAmount?.toFixed(2)}</span>
+                        <span>IVA Calculado: {formatPrice(formData.taxAmount || 0)}</span>
                         {formData.type === 'expense' && formData.withholdingAmount ? (
-                          <span>Monto Neto con Retención: ${(formData.amount + (formData.taxAmount || 0) - (formData.withholdingAmount || 0)).toFixed(2)}</span>
+                          <span>Monto Neto con Retención: {formatPrice(formData.amount + (formData.taxAmount || 0) - (formData.withholdingAmount || 0))}</span>
                         ) : null}
                       </div>
                     </motion.div>
@@ -3180,15 +3124,15 @@ Referencia:  ${reference}
                     <div className="grid grid-cols-3 gap-2 pt-1 border-t border-slate-800">
                       <div>
                         <span className="text-[9px] text-slate-400 block font-bold">Ingresos</span>
-                        <span className="text-sm font-black text-emerald-400">${ing.toFixed(2)}</span>
+                        <span className="text-sm font-black text-emerald-400">{formatPrice(ing)}</span>
                       </div>
                       <div>
                         <span className="text-[9px] text-slate-400 block font-bold">Egresos</span>
-                        <span className="text-sm font-black text-rose-400">${egr.toFixed(2)}</span>
+                        <span className="text-sm font-black text-rose-400">{formatPrice(egr)}</span>
                       </div>
                       <div>
                         <span className="text-[9px] text-slate-400 block font-bold">Utilidad Neta</span>
-                        <span className="text-sm font-black text-white">${(ing - egr).toFixed(2)}</span>
+                        <span className="text-sm font-black text-white">{formatPrice(ing - egr)}</span>
                       </div>
                     </div>
                   </div>

@@ -3,7 +3,7 @@ import { collection, doc, updateDoc, addDoc, deleteDoc, setDoc } from 'firebase/
 import { db } from '../lib/firebase';
 import { useRestaurantData, DEFAULT_DELIVERY_ZONES, DEFAULT_PAYMENT_METHODS } from '../hooks/useRestaurantData';
 import { MenuItem, MenuItemVariant, Table, Promotion, ExtraOption, DeliveryZone, PaymentMethodItem } from '../types';
-import { Settings, Plus, Save, Trash2, X, DollarSign, GripHorizontal, Tag, Sparkles, QrCode, Printer, Download, ExternalLink, Copy, Check, Star, MapPin, Edit, CreditCard, Smartphone, ShieldCheck, AlertCircle, ToggleLeft, ToggleRight, CheckCircle2, ChevronRight, Edit3, Globe, ShoppingBag, UtensilsCrossed, Grid, Building2, Bell, Zap, Lock, ArrowLeft, Clock, Image as ImageIcon, Palette, Instagram, MessageCircle } from 'lucide-react';
+import { Settings, Plus, Save, Trash2, X, DollarSign, GripHorizontal, Tag, Sparkles, QrCode, Printer, Download, ExternalLink, Copy, Check, Star, MapPin, Edit, CreditCard, Smartphone, ShieldCheck, AlertCircle, ToggleLeft, ToggleRight, CheckCircle2, ChevronRight, Edit3, Globe, ShoppingBag, UtensilsCrossed, Grid, Building2, Bell, Zap, Lock, ArrowLeft, Clock, Image as ImageIcon, Palette, Instagram, MessageCircle, Database } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { logAction } from '../lib/logger';
 import { playNotificationSound, playSuccessSound, playErrorSound, playClickSound, playCashSound } from '../lib/audio';
@@ -11,14 +11,14 @@ import { getMenuItemStockAlert } from '../lib/stockUtils';
 import { useBookmarks } from '../lib/bookmarks';
 import { useCurrency } from '../context/CurrencyContext';
 import CurrencySelector from '../components/CurrencySelector';
+import FirebaseDatabaseSettings from '../components/FirebaseDatabaseSettings';
 import { getQRCodeUrl, getFallbackQRCodeUrl } from '../lib/qrUtils';
-import { clearAndSeedQSandwichMenu } from '../lib/seedQSandwich';
 
 export default function MenuSettingsView({ currentUser }: { currentUser?: any }) {
   const { menu = [], tables = [], exchangeRate, settings, promotions = [], ingredients = [] } = useRestaurantData() || {};
   const { activeCurrency, currentRateBs, currencySymbol, updateManualRate, toBolivares, formatBs, formatPrice } = useCurrency();
   const { isBookmarked, toggleBookmark } = useBookmarks();
-  const [activeTab, setActiveTab] = useState<'menu' | 'tables' | 'general' | 'toast_pos' | 'promotions' | 'payments' | 'notifications'>('menu');
+  const [activeTab, setActiveTab] = useState<'menu' | 'tables' | 'general' | 'toast_pos' | 'promotions' | 'payments' | 'notifications' | 'database'>('menu');
 
   useEffect(() => {
     const handleSetTab = (e: any) => {
@@ -91,27 +91,11 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
   });
   const [selectedMenuIdToAdd, setSelectedMenuIdToAdd] = useState('');
   const [selectedQtyToAdd, setSelectedQtyToAdd] = useState<number>(1);
-  const [isSeedingQSandwich, setIsSeedingQSandwich] = useState(false);
-  const [isSeedingConfirmOpen, setIsSeedingConfirmOpen] = useState(false);
 
   // In-app Deletion confirmation states (never blocked by browser iframe)
   const [itemToDelete, setItemToDelete] = useState<MenuItem | null>(null);
   const [isDeletingItem, setIsDeletingItem] = useState(false);
   const [tableToDelete, setTableToDelete] = useState<Table | null>(null);
-
-  const handleSeedQSandwich = async () => {
-    setIsSeedingQSandwich(true);
-    setIsSeedingConfirmOpen(false);
-    try {
-      await clearAndSeedQSandwichMenu();
-      playSuccessSound();
-    } catch (err) {
-      console.error('Error seeding menu:', err);
-      playErrorSound();
-    } finally {
-      setIsSeedingQSandwich(false);
-    }
-  };
 
   // Recipe form state inside modal
   const [modalRecipeIngId, setModalRecipeIngId] = useState('');
@@ -473,7 +457,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
     setServiceChargePercentInput(settings?.serviceChargePercent !== undefined ? settings?.serviceChargePercent : 10);
     setCloseDineInOnPaymentReportInput(settings?.closeDineInOnPaymentReport !== undefined ? settings?.closeDineInOnPaymentReport : false);
     setRequirePhotoForShiftInput(settings?.requirePhotoForShift !== undefined ? settings?.requirePhotoForShift : true);
-    setStoreStatusInput(settings?.storeStatus || 'auto');
+    setStoreStatusInput((settings?.storeStatus as any) || 'auto');
     setBreakfastStartInput((settings as any)?.breakfastStart || '06:00');
     setBreakfastEndInput((settings as any)?.breakfastEnd || '09:00');
     setLunchStartInput((settings as any)?.lunchStart || '11:00');
@@ -708,7 +692,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
   // TABLE LOGIC
   const handleEditTable = (t: Table) => {
     setEditingTable(t); setIsCreatingTable(false);
-    setTableData({ number: t.number, capacity: t.capacity, status: t.status });
+    setTableData({ number: String(t.number), capacity: t.capacity, status: t.status });
   };
   const handleSaveTable = async () => {
     if (isSavingTable) return;
@@ -1100,14 +1084,6 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
               <Sparkles size={16} />
               <span>Crear Combo Especial</span>
             </button>
-            <button 
-              onClick={() => setIsSeedingConfirmOpen(true)}
-              disabled={isSeedingQSandwich}
-              className="flex items-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs shadow-md transition-all disabled:opacity-50 cursor-pointer"
-            >
-              {isSeedingQSandwich ? <span className="animate-spin">⏳</span> : <span className="font-black">🥪</span>}
-              <span>{isSeedingQSandwich ? 'Cargando Menú...' : 'Cargar Menú Q\' Sandwich'}</span>
-            </button>
           </div>
         )}
       </header>
@@ -1123,7 +1099,8 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
             { id: 'general', label: 'General & Local', icon: Building2 },
             { id: 'payments', label: 'Moneda & Pagos', icon: DollarSign, highlight: true },
             { id: 'toast_pos', label: 'Operaciones & KDS', icon: Zap },
-            { id: 'notifications', label: 'Alertas & Sistema', icon: Bell }
+            { id: 'notifications', label: 'Alertas & Sistema', icon: Bell },
+            { id: 'database', label: 'Base de Datos', icon: Database }
           ].map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
@@ -4657,38 +4634,6 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
           </div>
         )}
 
-        {/* Modal de Confirmación para Cargar Menú Q' Sandwich */}
-        {isSeedingConfirmOpen && (
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-            <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="bg-white rounded-3xl p-6 sm:p-7 w-full max-w-md shadow-2xl border border-slate-100">
-              <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center mb-4 mx-auto text-2xl font-black">
-                🥪
-              </div>
-              <h3 className="text-lg font-black text-slate-900 text-center mb-2">Cargar Menú Oficial Q' Sandwich</h3>
-              <p className="text-xs text-slate-500 text-center mb-6 leading-relaxed">
-                Esta acción restablecerá el menú y el inventario con los platos oficiales (Sandwiches 15cm y 30cm, Hamburguesas, Club House, Papas, Ensaladas, Bebidas y Postres) extraídos de las imágenes del cliente.
-              </p>
-              <div className="grid grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  onClick={() => setIsSeedingConfirmOpen(false)}
-                  className="py-3 px-4 rounded-xl border border-slate-200 text-slate-600 font-bold text-xs hover:bg-slate-50 transition-colors cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  disabled={isSeedingQSandwich}
-                  onClick={handleSeedQSandwich}
-                  className="py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs transition-colors flex items-center justify-center gap-1.5 shadow-md shadow-emerald-600/25 cursor-pointer disabled:opacity-50"
-                >
-                  {isSeedingQSandwich ? 'Cargando...' : 'Sí, Cargar Menú'}
-                </button>
-              </div>
-            </motion.div>
-          </div>
-        )}
-
         {(editingTable || isCreatingTable) && (
           <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50 p-6">
             <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.9, opacity: 0 }} className="bg-white rounded-[40px] p-8 w-full max-w-sm shadow-2xl relative">
@@ -5101,6 +5046,10 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
         </div>
       )}
 
+      {activeTab === 'database' && (
+        <FirebaseDatabaseSettings brandColor={brandColor} />
+      )}
+
         {/* Table QR Detail Modal */}
         {selectedQRTable && (
           <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50 p-6 overflow-y-auto">
@@ -5383,7 +5332,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Costo Envío ($ USD)</label>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Costo Envío ({activeCurrency})</label>
                     <input 
                       type="number" 
                       step="0.25"
@@ -5393,7 +5342,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
                       className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 outline-none focus:border-black transition-colors"
                     />
                     <span className="text-[10px] text-slate-400 block mt-1">
-                      Equivalente: ~{( (parseFloat(zoneForm.priceUSD) || 0) * exchangeRate ).toFixed(0)} Bs.
+                      Equivalente: ~{formatBs(parseFloat(zoneForm.priceUSD) || 0)}
                     </span>
                   </div>
 
