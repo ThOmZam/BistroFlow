@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { collection, doc, updateDoc, addDoc, deleteDoc, setDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useRestaurantData, DEFAULT_DELIVERY_ZONES, DEFAULT_PAYMENT_METHODS } from '../hooks/useRestaurantData';
@@ -12,13 +12,17 @@ import { useBookmarks } from '../lib/bookmarks';
 import { useCurrency } from '../context/CurrencyContext';
 import CurrencySelector from '../components/CurrencySelector';
 import FirebaseDatabaseSettings from '../components/FirebaseDatabaseSettings';
+import ERPPageHeader from '../components/ERPPageHeader';
+import ERPSubMenuTabs from '../components/ERPSubMenuTabs';
 import { getQRCodeUrl, getFallbackQRCodeUrl } from '../lib/qrUtils';
 
 export default function MenuSettingsView({ currentUser }: { currentUser?: any }) {
   const { menu = [], tables = [], exchangeRate, settings, promotions = [], ingredients = [] } = useRestaurantData() || {};
   const { activeCurrency, currentRateBs, currencySymbol, updateManualRate, toBolivares, formatBs, formatPrice } = useCurrency();
   const { isBookmarked, toggleBookmark } = useBookmarks();
-  const [activeTab, setActiveTab] = useState<'menu' | 'tables' | 'general' | 'toast_pos' | 'promotions' | 'payments' | 'notifications' | 'database'>('menu');
+  const [activeTab, setActiveTab] = useState<'general' | 'payments' | 'toast_pos' | 'tables' | 'menu' | 'promotions' | 'notifications' | 'database'>('general');
+  const dirtyFieldsRef = useRef<Set<string>>(new Set());
+  const [generalFeedback, setGeneralFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
     const handleSetTab = (e: any) => {
@@ -173,7 +177,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
 
   // Restaurant General Info & Theme Personalization State
   const [restaurantNameInput, setRestaurantNameInput] = useState(
-    settings?.restaurantName || localStorage.getItem('restaurant_name') || "Q' Sandwich"
+    settings?.restaurantName || localStorage.getItem('restaurant_name') || 'Mi Restaurante'
   );
   const [logoUrlInput, setLogoUrlInput] = useState(
     (settings as any)?.logoUrl || localStorage.getItem('restaurant_logo') || ''
@@ -199,8 +203,12 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
   const [websiteUrlInput, setWebsiteUrlInput] = useState(
     (settings as any)?.websiteUrl || localStorage.getItem('restaurant_website') || ''
   );
-  const [restaurantPhoneInput, setRestaurantPhoneInput] = useState(settings?.restaurantPhone || '+584121234567');
-  const [restaurantAddressInput, setRestaurantAddressInput] = useState(settings?.restaurantAddress || 'Caracas, Venezuela');
+  const [restaurantPhoneInput, setRestaurantPhoneInput] = useState(
+    settings?.restaurantPhone ?? localStorage.getItem('restaurant_phone') ?? ''
+  );
+  const [restaurantAddressInput, setRestaurantAddressInput] = useState(
+    settings?.restaurantAddress ?? localStorage.getItem('restaurant_address') ?? ''
+  );
   const [brandColorInput, setBrandColorInput] = useState<string>(
     (settings as any)?.brandColor || localStorage.getItem('restaurant_brand_color') || '#2563eb'
   );
@@ -275,25 +283,53 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
 
   const handleQuickSaveBrandInfo = async () => {
     try {
-      const name = restaurantNameInput.trim() || "Q' Sandwich";
+      const name = restaurantNameInput.trim() || 'Mi Restaurante';
       const logo = logoUrlInput.trim();
       const slogan = sloganInput.trim();
       const rif = rifInput.trim();
+      const phone = restaurantPhoneInput.trim();
+      const address = restaurantAddressInput.trim();
+      const instagram = instagramUrlInput.trim();
+      const tiktok = tiktokUrlInput.trim();
+      const whatsapp = whatsappUrlInput.trim();
+      const facebook = facebookUrlInput.trim();
+      const website = websiteUrlInput.trim();
+
       localStorage.setItem('restaurant_name', name);
       localStorage.setItem('restaurant_logo', logo);
       localStorage.setItem('restaurant_slogan', slogan);
       localStorage.setItem('restaurant_rif', rif);
+      localStorage.setItem('restaurant_phone', phone);
+      localStorage.setItem('restaurant_address', address);
+      localStorage.setItem('restaurant_instagram', instagram);
+      localStorage.setItem('restaurant_tiktok', tiktok);
+      localStorage.setItem('restaurant_whatsapp_link', whatsapp);
+      localStorage.setItem('restaurant_facebook', facebook);
+      localStorage.setItem('restaurant_website', website);
+
       await setDoc(doc(db, 'settings', 'general'), {
         restaurantName: name,
         logoUrl: logo,
-        slogan: slogan,
-        rif: rif
+        slogan,
+        rif,
+        restaurantPhone: phone,
+        restaurantAddress: address,
+        instagramUrl: instagram,
+        tiktokUrl: tiktok,
+        whatsappUrl: whatsapp,
+        facebookUrl: facebook,
+        websiteUrl: website
       }, { merge: true });
+
+      ['restaurantName', 'logoUrl', 'slogan', 'rif', 'restaurantPhone', 'restaurantAddress', 'instagramUrl', 'tiktokUrl', 'whatsappUrl', 'facebookUrl', 'websiteUrl'].forEach(k => dirtyFieldsRef.current.delete(k));
       window.dispatchEvent(new Event('settings_updated'));
       window.dispatchEvent(new Event('storage'));
-      alert('✅ Nombre y Logo guardados con éxito en la base de datos');
+      playSuccessSound();
+      setGeneralFeedback({ type: 'success', text: 'Identidad, teléfono, dirección y redes guardados correctamente.' });
+      setTimeout(() => setGeneralFeedback(null), 4000);
     } catch (e) {
-      alert('Error al guardar datos del restaurante');
+      playErrorSound();
+      setGeneralFeedback({ type: 'error', text: 'Error al guardar datos del restaurante.' });
     }
   };
   const [deliveryEnabledInput, setDeliveryEnabledInput] = useState(true);
@@ -373,62 +409,94 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
     setPagoMovilIdInput(settings?.pagoMovilId || 'V-12345678');
     setZelleEmailInput(settings?.zelleEmail || 'pagos@bistroflow.com');
     setZelleNameInput(settings?.zelleName || 'BistroFlow SL');
-    if (settings?.restaurantName) {
-      setRestaurantNameInput(settings.restaurantName);
-    } else {
-      const storedName = localStorage.getItem('restaurant_name');
-      if (storedName) setRestaurantNameInput(storedName);
+    if (!dirtyFieldsRef.current.has('restaurantName')) {
+      if (settings?.restaurantName) {
+        setRestaurantNameInput(settings.restaurantName);
+      } else {
+        const storedName = localStorage.getItem('restaurant_name');
+        if (storedName) setRestaurantNameInput(storedName);
+      }
     }
-    if ((settings as any)?.logoUrl !== undefined && (settings as any).logoUrl !== '') {
-      setLogoUrlInput((settings as any).logoUrl);
-    } else {
-      const storedLogo = localStorage.getItem('restaurant_logo');
-      if (storedLogo) setLogoUrlInput(storedLogo);
+    if (!dirtyFieldsRef.current.has('logoUrl')) {
+      if ((settings as any)?.logoUrl !== undefined && (settings as any).logoUrl !== '') {
+        setLogoUrlInput((settings as any).logoUrl);
+      } else {
+        const storedLogo = localStorage.getItem('restaurant_logo');
+        if (storedLogo) setLogoUrlInput(storedLogo);
+      }
     }
-    if ((settings as any)?.slogan || (settings as any)?.tagline) {
-      setSloganInput((settings as any).slogan || (settings as any).tagline);
-    } else {
-      const storedSlogan = localStorage.getItem('restaurant_slogan');
-      if (storedSlogan) setSloganInput(storedSlogan);
+    if (!dirtyFieldsRef.current.has('slogan')) {
+      if ((settings as any)?.slogan || (settings as any)?.tagline) {
+        setSloganInput((settings as any).slogan || (settings as any).tagline);
+      } else {
+        const storedSlogan = localStorage.getItem('restaurant_slogan');
+        if (storedSlogan) setSloganInput(storedSlogan);
+      }
     }
-    if ((settings as any)?.rif !== undefined) {
-      setRifInput((settings as any).rif);
-    } else {
-      const storedRif = localStorage.getItem('restaurant_rif');
-      if (storedRif) setRifInput(storedRif);
+    if (!dirtyFieldsRef.current.has('rif')) {
+      if ((settings as any)?.rif !== undefined) {
+        setRifInput((settings as any).rif);
+      } else {
+        const storedRif = localStorage.getItem('restaurant_rif');
+        if (storedRif) setRifInput(storedRif);
+      }
     }
-    if ((settings as any)?.instagramUrl !== undefined) {
-      setInstagramUrlInput((settings as any).instagramUrl);
-    } else {
-      const storedIg = localStorage.getItem('restaurant_instagram');
-      if (storedIg) setInstagramUrlInput(storedIg);
+    if (!dirtyFieldsRef.current.has('instagramUrl')) {
+      if ((settings as any)?.instagramUrl !== undefined) {
+        setInstagramUrlInput((settings as any).instagramUrl);
+      } else {
+        const storedIg = localStorage.getItem('restaurant_instagram');
+        if (storedIg) setInstagramUrlInput(storedIg);
+      }
     }
-    if ((settings as any)?.tiktokUrl !== undefined) {
-      setTiktokUrlInput((settings as any).tiktokUrl);
-    } else {
-      const storedTt = localStorage.getItem('restaurant_tiktok');
-      if (storedTt) setTiktokUrlInput(storedTt);
+    if (!dirtyFieldsRef.current.has('tiktokUrl')) {
+      if ((settings as any)?.tiktokUrl !== undefined) {
+        setTiktokUrlInput((settings as any).tiktokUrl);
+      } else {
+        const storedTt = localStorage.getItem('restaurant_tiktok');
+        if (storedTt) setTiktokUrlInput(storedTt);
+      }
     }
-    if ((settings as any)?.whatsappUrl !== undefined) {
-      setWhatsappUrlInput((settings as any).whatsappUrl);
-    } else {
-      const storedWa = localStorage.getItem('restaurant_whatsapp_link');
-      if (storedWa) setWhatsappUrlInput(storedWa);
+    if (!dirtyFieldsRef.current.has('whatsappUrl')) {
+      if ((settings as any)?.whatsappUrl !== undefined) {
+        setWhatsappUrlInput((settings as any).whatsappUrl);
+      } else {
+        const storedWa = localStorage.getItem('restaurant_whatsapp_link');
+        if (storedWa) setWhatsappUrlInput(storedWa);
+      }
     }
-    if ((settings as any)?.facebookUrl !== undefined) {
-      setFacebookUrlInput((settings as any).facebookUrl);
-    } else {
-      const storedFb = localStorage.getItem('restaurant_facebook');
-      if (storedFb) setFacebookUrlInput(storedFb);
+    if (!dirtyFieldsRef.current.has('facebookUrl')) {
+      if ((settings as any)?.facebookUrl !== undefined) {
+        setFacebookUrlInput((settings as any).facebookUrl);
+      } else {
+        const storedFb = localStorage.getItem('restaurant_facebook');
+        if (storedFb) setFacebookUrlInput(storedFb);
+      }
     }
-    if ((settings as any)?.websiteUrl !== undefined) {
-      setWebsiteUrlInput((settings as any).websiteUrl);
-    } else {
-      const storedWeb = localStorage.getItem('restaurant_website');
-      if (storedWeb) setWebsiteUrlInput(storedWeb);
+    if (!dirtyFieldsRef.current.has('websiteUrl')) {
+      if ((settings as any)?.websiteUrl !== undefined) {
+        setWebsiteUrlInput((settings as any).websiteUrl);
+      } else {
+        const storedWeb = localStorage.getItem('restaurant_website');
+        if (storedWeb) setWebsiteUrlInput(storedWeb);
+      }
     }
-    setRestaurantPhoneInput(settings?.restaurantPhone || '+584121234567');
-    setRestaurantAddressInput(settings?.restaurantAddress || 'Caracas, Venezuela');
+    if (!dirtyFieldsRef.current.has('restaurantPhone')) {
+      if (settings?.restaurantPhone !== undefined) {
+        setRestaurantPhoneInput(settings.restaurantPhone);
+      } else {
+        const storedPhone = localStorage.getItem('restaurant_phone');
+        if (storedPhone !== null) setRestaurantPhoneInput(storedPhone);
+      }
+    }
+    if (!dirtyFieldsRef.current.has('restaurantAddress')) {
+      if (settings?.restaurantAddress !== undefined) {
+        setRestaurantAddressInput(settings.restaurantAddress);
+      } else {
+        const storedAddress = localStorage.getItem('restaurant_address');
+        if (storedAddress !== null) setRestaurantAddressInput(storedAddress);
+      }
+    }
     if ((settings as any)?.brandColor) {
       setBrandColorInput((settings as any).brandColor);
     } else {
@@ -842,10 +910,12 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
         dinnerEnd: dinnerEndInput
       }, { merge: true });
 
-      localStorage.setItem('restaurant_name', restaurantNameInput);
+      localStorage.setItem('restaurant_name', restaurantNameInput.trim() || 'Mi Restaurante');
       localStorage.setItem('restaurant_logo', logoUrlInput);
       localStorage.setItem('restaurant_slogan', sloganInput);
       localStorage.setItem('restaurant_rif', rifInput);
+      localStorage.setItem('restaurant_phone', restaurantPhoneInput.trim());
+      localStorage.setItem('restaurant_address', restaurantAddressInput.trim());
       localStorage.setItem('restaurant_instagram', instagramUrlInput);
       localStorage.setItem('restaurant_tiktok', tiktokUrlInput);
       localStorage.setItem('restaurant_whatsapp_link', whatsappUrlInput);
@@ -855,8 +925,12 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
       localStorage.setItem('restaurant_sidebar_theme', sidebarThemeInput);
       localStorage.setItem('restaurant_bg_theme', bgThemeInput);
 
+      dirtyFieldsRef.current.clear();
+
       const changes: string[] = [];
       if (settings?.restaurantName !== restaurantNameInput) changes.push(`Nombre: ${restaurantNameInput}`);
+      if (settings?.restaurantPhone !== restaurantPhoneInput) changes.push(`Teléfono: ${restaurantPhoneInput}`);
+      if (settings?.restaurantAddress !== restaurantAddressInput) changes.push(`Dirección: ${restaurantAddressInput}`);
       if (settings?.storeStatus !== storeStatusInput) changes.push(`Estado: ${storeStatusInput}`);
       if (settings?.qrOrderingEnabled !== qrOrderingEnabledInput) changes.push(`Autoservicio QR: ${qrOrderingEnabledInput ? 'SÍ' : 'NO'}`);
       if (settings?.closeDineInOnPaymentReport !== closeDineInOnPaymentReportInput) changes.push(`Liberación de Mesas: ${closeDineInOnPaymentReportInput ? 'ACTIVO' : 'INACTIVO'}`);
@@ -871,8 +945,13 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
       await logAction('system', currentUser?.name || 'Administrador', 'Actualizó configuración general', detailsStr);
       window.dispatchEvent(new Event('settings_updated'));
       window.dispatchEvent(new Event('storage'));
-      alert('Configuración general actualizada correctamente');
-    } catch(err) { alert('Error guardando configuración general'); }
+      playSuccessSound();
+      setGeneralFeedback({ type: 'success', text: 'Configuración del local guardada correctamente.' });
+      setTimeout(() => setGeneralFeedback(null), 4000);
+    } catch(err) {
+      playErrorSound();
+      setGeneralFeedback({ type: 'error', text: 'Error guardando configuración del local.' });
+    }
   };
 
   const handleToggleMethod = (id: string) => {
@@ -1032,120 +1111,100 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
   };
 
   return (
-    <div className="w-full max-w-6xl mx-auto flex-1 flex flex-col space-y-6 pb-20 min-h-full px-2 sm:px-4">
-      <header className="mb-6 border-b border-slate-200/80 pb-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div>
-          <span className="text-[10px] uppercase tracking-widest font-black text-indigo-600 bg-indigo-50 px-3 py-1 rounded-full border border-indigo-100 inline-block mb-1.5">
-            Administración del Establecimiento
-          </span>
-          <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-slate-900">Configuración del Local</h2>
-          <p className="text-slate-500 text-xs sm:text-sm mt-0.5">Gestiona el menú, mesas, promociones, moneda y configuración general.</p>
-        </div>
-        {activeTab === 'menu' && !editingItem && !isCreatingMenu && !isCreatingCombo && (
-          <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
-            <button 
-              onClick={() => { 
-                setIsCreatingMenu(true); 
-                setMenuData({ 
-                  name: '', 
-                  price: 0, 
-                  category: 'Sandwiches', 
-                  image: '', 
-                  recipe: [],
-                  scheduleType: 'always', 
-                  availableFrom: '', 
-                  availableTo: '', 
-                  alerts: [], 
-                  extras: [], 
-                  variants: [], 
-                  preparationTime: '' 
-                }); 
-                setVariantFormName('');
-                setVariantFormPrice('');
-                setVariantFormIngId('');
-                setVariantFormQty('1');
-              }} 
-              style={{ backgroundColor: brandColor, color: '#ffffff' }}
-              className="flex items-center gap-2 px-4 py-2.5 text-white rounded-xl font-bold text-xs shadow-md transition-all cursor-pointer hover:scale-105"
-            >
-              <Plus size={16} />
-              <span>Nuevo Platillo</span>
-            </button>
-            <button 
-              onClick={() => { 
-                setEditingComboId(null);
-                setComboData({ name: '', price: '', description: '', image: '', items: [] });
-                setSelectedMenuIdToAdd('');
-                setSelectedQtyToAdd(1);
-                setIsCreatingCombo(true); 
-              }} 
-              className="flex items-center gap-2 px-4 py-2.5 bg-amber-500 hover:bg-amber-600 text-white rounded-xl font-bold text-xs shadow-md transition-all cursor-pointer"
-            >
-              <Sparkles size={16} />
-              <span>Crear Combo Especial</span>
-            </button>
-          </div>
-        )}
-      </header>
-
-      {/* Sub-menu Navegación de Ajustes - Se oculta durante la edición para máxima comodidad */}
-      {!editingItem && !isCreatingMenu && !isCreatingCombo && (
-        <div className="w-full mb-8">
-          <div className="bg-slate-100/80 p-1.5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar scroll-smooth">
-          {[
-            { id: 'menu', label: 'Menú & Platos', icon: UtensilsCrossed, badge: menu.length },
-            { id: 'tables', label: 'Mesas & QR', icon: Grid, badge: tables.length },
-            { id: 'promotions', label: 'Promociones', icon: Sparkles, badge: promotions.length },
-            { id: 'general', label: 'General & Local', icon: Building2 },
-            { id: 'payments', label: 'Moneda & Pagos', icon: DollarSign, highlight: true },
-            { id: 'toast_pos', label: 'Operaciones & KDS', icon: Zap },
-            { id: 'notifications', label: 'Alertas & Sistema', icon: Bell },
-            { id: 'database', label: 'Base de Datos', icon: Database }
-          ].map((tab) => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
-            return (
+    <div className="w-full max-w-6xl mx-auto flex-1 flex flex-col space-y-5 pb-20 min-h-full">
+      <ERPPageHeader
+        icon={<Settings size={20} />}
+        title="Ajustes del Local"
+        subtitle="Personalización de marca, operaciones POS, monedas, mesas y servidor"
+        actions={
+          <>
+            {activeTab === 'general' && (
               <button
-                key={tab.id}
                 type="button"
-                onClick={() => {
-                  setActiveTab(tab.id as any);
-                  playClickSound();
-                }}
-                style={isActive ? { backgroundColor: brandColor, color: '#ffffff' } : undefined}
-                className={`flex items-center gap-2 px-3.5 sm:px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold whitespace-nowrap transition-all shrink-0 cursor-pointer ${
-                  isActive
-                    ? 'text-white shadow-md scale-[1.01]'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/80 bg-transparent'
-                }`}
+                onClick={handleSaveGeneralSettings}
+                className="flex items-center gap-2 px-4 py-2 btn-brand rounded-xl font-bold text-xs cursor-pointer"
               >
-                <Icon size={16} className={isActive ? 'text-white' : tab.highlight ? 'text-emerald-600' : 'text-slate-400'} />
-                <span>{tab.label}</span>
-                {tab.badge !== undefined && (
-                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-                    isActive ? 'bg-white/20 text-white' : 'bg-slate-200/80 text-slate-600'
-                  }`}>
-                    {tab.badge}
-                  </span>
-                )}
-                {tab.highlight && !isActive && (
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                )}
+                <Save size={15} />
+                <span>Guardar Ajustes</span>
               </button>
-            );
-          })}
-        </div>
-      </div>
+            )}
+            {activeTab === 'menu' && !editingItem && !isCreatingMenu && !isCreatingCombo && (
+              <>
+                <button
+                  onClick={() => {
+                    setIsCreatingMenu(true);
+                    setMenuData({
+                      name: '',
+                      price: 0,
+                      category: 'Sandwiches',
+                      image: '',
+                      recipe: [],
+                      scheduleType: 'always',
+                      availableFrom: '',
+                      availableTo: '',
+                      alerts: [],
+                      extras: [],
+                      variants: [],
+                      preparationTime: ''
+                    });
+                    setVariantFormName('');
+                    setVariantFormPrice('');
+                    setVariantFormIngId('');
+                    setVariantFormQty('1');
+                  }}
+                  className="flex items-center gap-2 px-4 py-2 btn-brand rounded-xl font-bold text-xs cursor-pointer"
+                >
+                  <Plus size={15} />
+                  <span>Nuevo Platillo</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setEditingComboId(null);
+                    setComboData({ name: '', price: '', description: '', image: '', items: [] });
+                    setSelectedMenuIdToAdd('');
+                    setSelectedQtyToAdd(1);
+                    setIsCreatingCombo(true);
+                  }}
+                  className="flex items-center gap-2 px-4 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/80 rounded-xl font-bold text-xs shadow-2xs transition-all cursor-pointer"
+                >
+                  <Sparkles size={15} className="text-amber-500" />
+                  <span>Crear Combo</span>
+                </button>
+              </>
+            )}
+          </>
+        }
+      />
+
+      {/* Sub-menu Navegación de Ajustes estilo POS ERP (White Rounded-2xl Bar) */}
+      {!editingItem && !isCreatingMenu && !isCreatingCombo && (
+        <ERPSubMenuTabs
+          activeId={activeTab}
+          onChange={(id) => {
+            setActiveTab(id as any);
+            playClickSound();
+          }}
+          tabs={[
+            { id: 'general', label: 'Identidad & Marca', icon: <Building2 size={14} /> },
+            { id: 'toast_pos', label: 'Operaciones & KDS', icon: <Zap size={14} /> },
+            { id: 'payments', label: 'Monedas & Pagos', icon: <DollarSign size={14} /> },
+            { id: 'tables', label: 'Mesas & QR', icon: <Grid size={14} />, badge: tables.length },
+            { id: 'menu', label: 'Menú & Platos', icon: <UtensilsCrossed size={14} />, badge: menu.length },
+            { id: 'promotions', label: 'Banners & Promos', icon: <Sparkles size={14} />, badge: promotions.length },
+            { id: 'notifications', label: 'Alertas & Sonidos', icon: <Bell size={14} /> },
+            { id: 'database', label: 'Base de Datos', icon: <Database size={14} /> }
+          ]}
+        />
       )}
 
       {activeTab === 'menu' && (
         <>
           {!editingItem && !isCreatingMenu && !isCreatingCombo && (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
             {menu.map(item => {
               const isStarred = isBookmarked(item.id, 'menu');
               return (
-                <div key={item.id} className="bg-white rounded-[32px] p-6 shadow-sm border border-slate-100 flex flex-col group/card">
+                <div key={item.id} className="bg-white rounded-2xl p-5 shadow-2xs border border-slate-200/80 flex flex-col group/card">
                   <div className="aspect-video bg-slate-50 rounded-2xl mb-4 overflow-hidden relative group">
                     <img src={item.image || 'https://via.placeholder.com/300x200'} alt={item.name} className="w-full h-full object-cover transition-transform group-hover:scale-105" />
                     
@@ -1273,32 +1332,32 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
       {activeTab === 'tables' && (
         <>
           {/* TOP CONTROL CARD FOR QR ORDERS */}
-          <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white rounded-[32px] p-6 mb-8 border border-slate-800 shadow-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
+          <div className="bg-white rounded-2xl p-5 mb-6 border border-slate-200/80 shadow-2xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-5">
             <div className="flex items-center gap-4">
-              <div className={`w-14 h-14 rounded-2xl flex items-center justify-center font-bold text-2xl shrink-0 ${qrOrderingEnabledInput ? 'bg-indigo-500 text-white shadow-lg shadow-indigo-500/30' : 'bg-slate-800 text-slate-400'}`}>
-                📱
+              <div className={`w-12 h-12 rounded-2xl border flex items-center justify-center shrink-0 ${qrOrderingEnabledInput ? 'bg-brand-soft text-brand border-brand-soft' : 'bg-slate-50 text-slate-400 border-slate-200'}`}>
+                <QrCode size={22} />
               </div>
               <div>
-                <div className="flex items-center gap-2">
-                  <h3 className="font-extrabold text-base sm:text-lg text-white">Pedidos Directos por Código QR en Mesas</h3>
-                  <span className={`text-[10px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider ${qrOrderingEnabledInput ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'}`}>
-                    {qrOrderingEnabledInput ? '🟢 HABILITADO' : '🔴 DESACTIVADO'}
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="font-extrabold text-sm sm:text-base text-slate-900">Pedidos Directos por Código QR en Mesas</h3>
+                  <span className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-md uppercase tracking-wider border ${qrOrderingEnabledInput ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-rose-50 text-rose-700 border-rose-200'}`}>
+                    {qrOrderingEnabledInput ? 'Habilitado' : 'Desactivado'}
                   </span>
                 </div>
-                <p className="text-slate-300 text-xs mt-1 max-w-2xl leading-relaxed">
-                  {qrOrderingEnabledInput 
-                    ? 'Los comensales pueden escanear el código QR de su mesa y enviar pedidos directamente a cocina.' 
+                <p className="text-slate-500 text-xs mt-1 max-w-2xl leading-relaxed">
+                  {qrOrderingEnabledInput
+                    ? 'Los comensales pueden escanear el código QR de su mesa y enviar pedidos directamente a cocina.'
                     : 'La opción de pedir por QR está apagada. Al escanear el QR, los clientes verán el menú únicamente como catálogo informativo.'}
                 </p>
               </div>
             </div>
 
-            <button 
+            <button
               onClick={async () => {
                 const newValue = !qrOrderingEnabledInput;
                 setQrOrderingEnabledInput(newValue);
                 try {
-                  await setDoc(doc(db, 'settings', 'restaurant'), { qrOrderingEnabled: newValue }, { merge: true });
+                  await setDoc(doc(db, 'settings', 'general'), { qrOrderingEnabled: newValue }, { merge: true });
                   await logAction('system', currentUser?.name || 'Administrador', 'Cambió estado de Pedidos QR', `Nuevos pedidos QR: ${newValue ? 'HABILITADO' : 'DESACTIVADO'}`);
                   playSuccessSound();
                   alert(newValue ? '✅ Pedidos Directos por QR Activados para todas las mesas' : '⏸️ Pedidos por QR Desactivados (Modo Carta Informativa)');
@@ -1308,31 +1367,31 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
                   alert('Error al actualizar la opción de QR.');
                 }
               }}
-              className={`px-6 py-3.5 rounded-2xl font-black text-xs uppercase tracking-wider transition-all duration-200 shrink-0 shadow-lg flex items-center gap-2 cursor-pointer ${
-                qrOrderingEnabledInput 
-                  ? 'bg-emerald-500 hover:bg-emerald-600 text-slate-950 shadow-emerald-500/20' 
-                  : 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-indigo-600/20'
+              className={`px-4 py-2.5 rounded-xl font-bold text-xs transition-all shrink-0 shadow-2xs flex items-center gap-2 cursor-pointer ${
+                qrOrderingEnabledInput
+                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                  : 'btn-brand'
               }`}
             >
-              <QrCode size={16} />
+              <QrCode size={15} />
               <span>{qrOrderingEnabledInput ? 'Desactivar Pedidos QR' : 'Activar Pedidos QR'}</span>
             </button>
           </div>
 
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
             <div>
               <p className="text-slate-500 text-xs">Administra tus mesas y haz clic en sus códigos QR para imprimirlos o compartirlos con tus clientes.</p>
             </div>
-            <button onClick={() => { setIsCreatingTable(true); setTableData({ number: '', capacity: 4, status: 'free' }); }} className="flex items-center gap-2 px-6 py-3 bg-black text-white rounded-2xl font-bold text-sm shadow-lg shadow-black/10 hover:scale-105 transition-all self-end sm:self-auto cursor-pointer">
-              <Plus size={18} /> Nueva Mesa
+            <button onClick={() => { setIsCreatingTable(true); setTableData({ number: '', capacity: 4, status: 'free' }); }} className="flex items-center gap-2 px-4 py-2 btn-brand rounded-xl font-bold text-xs transition-all self-end sm:self-auto cursor-pointer">
+              <Plus size={15} /> Nueva Mesa
             </button>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
             {tables.map(t => {
               const qrUrl = `${window.location.origin}/?table=${t.id}`;
               const qrImageUrl = getQRCodeUrl(qrUrl, 200);
               return (
-                <div key={t.id} className="bg-white rounded-[32px] p-6 shadow-sm border border-slate-100 text-center flex flex-col items-center justify-between">
+                <div key={t.id} className="bg-white rounded-2xl p-5 shadow-2xs border border-slate-200/80 text-center flex flex-col items-center justify-between">
                   <div className="flex flex-col items-center w-full">
                     <div className="w-12 h-12 bg-slate-50 rounded-full flex items-center justify-center text-slate-400 mb-3 font-bold text-lg">
                       🍽️
@@ -1377,12 +1436,20 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
       )}
 
       {activeTab === 'general' && (
-        <div className="w-full max-w-4xl mx-auto bg-white rounded-[32px] p-6 sm:p-10 border border-slate-200/80 shadow-sm">
-          <h3 className="font-bold text-lg mb-6 flex items-center gap-2">🏢 Información del Restaurante</h3>
+        <div className="w-full max-w-5xl mx-auto bg-white rounded-2xl p-6 sm:p-8 border border-slate-200/80 shadow-2xs">
+          <div className="flex items-center gap-2.5 pb-4 mb-6 border-b border-slate-100">
+            <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 border border-blue-100 flex items-center justify-center">
+              <Building2 size={16} />
+            </div>
+            <div>
+              <h3 className="font-extrabold text-sm sm:text-base text-slate-900">Información Básica del Local</h3>
+              <p className="text-[11px] text-slate-400">Identidad comercial, logo, contacto y dirección del establecimiento.</p>
+            </div>
+          </div>
           <div className="space-y-6">
             {/* LOGO & BRAND IDENTITY */}
-            <div className="p-4 bg-slate-50/70 border border-slate-100 rounded-2xl flex flex-col sm:flex-row items-center gap-4">
-              <div className="w-20 h-20 rounded-2xl border-2 border-slate-200 bg-white overflow-hidden flex items-center justify-center shrink-0 shadow-xs relative group">
+            <div className="p-4 bg-slate-50/70 border border-slate-200/70 rounded-2xl flex flex-col sm:flex-row items-center gap-4">
+              <div className="w-20 h-20 rounded-2xl border border-slate-200 bg-white overflow-hidden flex items-center justify-center shrink-0 shadow-2xs relative group">
                 {logoUrlInput ? (
                   <img src={logoUrlInput} alt="Logo" className="w-full h-full object-cover" />
                 ) : (
@@ -1410,12 +1477,12 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
                 )}
               </div>
               <div className="flex-1 w-full space-y-2">
-                <div className="flex items-center justify-between">
-                  <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400">
-                    Logo / Imagen del Negocio
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Logo de Empresa / Local
                   </label>
-                  <label className="text-[11px] font-bold text-indigo-600 hover:text-indigo-700 cursor-pointer flex items-center gap-1 bg-indigo-50 hover:bg-indigo-100 px-3 py-1 rounded-lg transition-colors">
-                    <span>📁 Subir Imagen (JPG/PNG)</span>
+                  <label className="text-[11px] font-bold text-brand cursor-pointer flex items-center gap-1.5 bg-brand-soft border border-brand-soft px-3 py-1 rounded-lg transition-colors">
+                    <span>Subir Imagen (JPG/PNG)</span>
                     <input 
                       type="file" 
                       accept="image/*" 
@@ -1431,96 +1498,115 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
                     setLogoUrlInput(e.target.value);
                     localStorage.setItem('restaurant_logo', e.target.value);
                   }}
-                  className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 outline-none focus:border-black font-medium transition-colors text-xs"
+                  className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 outline-none focus:border-blue-500 font-medium transition-colors text-xs"
                   placeholder="https://ejemplo.com/logo.png o sube una imagen directa"
                 />
                 <span className="text-[10px] text-slate-400 block">
-                  Aparece en la barra superior y menú del cliente. Al subir una foto se comprime y guarda de inmediato en la base de datos.
+                  Aparece en el menú lateral, recibos térmicos y catálogo del cliente.
                 </span>
               </div>
             </div>
 
-            <div>
-              <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">Nombre del Restaurante</label>
-              <input 
-                type="text" 
-                value={restaurantNameInput}
-                onChange={e => {
-                  setRestaurantNameInput(e.target.value);
-                  localStorage.setItem('restaurant_name', e.target.value);
-                }}
-                className="w-full bg-slate-50 border border-slate-100 rounded-2xl p-4 outline-none focus:border-black font-medium transition-colors text-sm"
-                placeholder="Nombre comercial"
-              />
-              <span className="text-[10px] text-slate-400 mt-1 block">Este nombre aparecerá en el encabezado del menú lateral y la web de clientes.</span>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">Nombre del Restaurante</label>
+                <input 
+                  type="text" 
+                  value={restaurantNameInput}
+                  onChange={e => {
+                    dirtyFieldsRef.current.add('restaurantName');
+                    setRestaurantNameInput(e.target.value);
+                    localStorage.setItem('restaurant_name', e.target.value);
+                  }}
+                  className="w-full bg-slate-50/70 border border-slate-200 rounded-xl px-3.5 py-2.5 outline-none focus:bg-white focus:border-blue-500 font-semibold transition-colors text-sm text-slate-900"
+                  placeholder="Nombre comercial"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                  RIF / Documento Fiscal (Opcional)
+                </label>
+                <input 
+                  type="text" 
+                  value={rifInput}
+                  onChange={e => {
+                    dirtyFieldsRef.current.add('rif');
+                    setRifInput(e.target.value);
+                    localStorage.setItem('restaurant_rif', e.target.value);
+                  }}
+                  className="w-full bg-slate-50/70 border border-slate-200 rounded-xl px-3.5 py-2.5 outline-none focus:bg-white focus:border-blue-500 font-semibold transition-colors text-sm text-slate-900"
+                  placeholder="Ej. J-12345678-9 o V-12345678-0"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">Teléfono de Atención</label>
+                <input 
+                  type="text" 
+                  value={restaurantPhoneInput}
+                  onChange={e => {
+                    dirtyFieldsRef.current.add('restaurantPhone');
+                    setRestaurantPhoneInput(e.target.value);
+                    localStorage.setItem('restaurant_phone', e.target.value);
+                  }}
+                  className="w-full bg-slate-50/70 border border-slate-200 rounded-xl px-3.5 py-2.5 outline-none focus:bg-white focus:border-blue-500 font-semibold transition-colors text-sm text-slate-900"
+                  placeholder="Ej. +58 412-1234567"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">Ubicación / Dirección</label>
+                <input 
+                  type="text" 
+                  value={restaurantAddressInput}
+                  onChange={e => {
+                    dirtyFieldsRef.current.add('restaurantAddress');
+                    setRestaurantAddressInput(e.target.value);
+                    localStorage.setItem('restaurant_address', e.target.value);
+                  }}
+                  className="w-full bg-slate-50/70 border border-slate-200 rounded-xl px-3.5 py-2.5 outline-none focus:bg-white focus:border-blue-500 font-semibold transition-colors text-sm text-slate-900"
+                  placeholder="Ej. Las Mercedes, Caracas"
+                />
+              </div>
+
+              <div className="md:col-span-2">
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">Eslogan o Subtítulo del Menú</label>
+                <input 
+                  type="text" 
+                  value={sloganInput}
+                  onChange={e => {
+                    dirtyFieldsRef.current.add('slogan');
+                    setSloganInput(e.target.value);
+                    localStorage.setItem('restaurant_slogan', e.target.value);
+                  }}
+                  className="w-full bg-slate-50/70 border border-slate-200 rounded-xl px-3.5 py-2.5 outline-none focus:bg-white focus:border-blue-500 font-semibold transition-colors text-sm text-slate-900"
+                  placeholder="Ej. TU PARADA DE SABOR EN LA VÍA..."
+                />
+              </div>
             </div>
 
-            <div>
-              <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">Eslogan o Subtítulo del Menú</label>
-              <input 
-                type="text" 
-                value={sloganInput}
-                onChange={e => {
-                  setSloganInput(e.target.value);
-                  localStorage.setItem('restaurant_slogan', e.target.value);
-                }}
-                className="w-full bg-slate-50 border border-slate-100 rounded-2xl p-4 outline-none focus:border-black font-medium transition-colors text-sm"
-                placeholder="Ej. TU PARADA DE SABOR EN LA VÍA... o Maquillaje, Skincare Coreano"
-              />
-              <span className="text-[10px] text-slate-400 mt-1 block">Texto secundario que se muestra debajo del nombre en el menú y pie de página.</span>
-            </div>
+            {generalFeedback && (
+              <div className={`px-4 py-3 rounded-xl text-xs font-bold flex items-center gap-2 ${
+                generalFeedback.type === 'success'
+                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                  : 'bg-rose-50 text-rose-700 border border-rose-200'
+              }`}>
+                {generalFeedback.type === 'success' ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
+                <span>{generalFeedback.text}</span>
+              </div>
+            )}
 
-            <div>
-              <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">
-                RIF / Documento Fiscal (Opcional)
-              </label>
-              <input 
-                type="text" 
-                value={rifInput}
-                onChange={e => {
-                  setRifInput(e.target.value);
-                  localStorage.setItem('restaurant_rif', e.target.value);
-                }}
-                className="w-full bg-slate-50 border border-slate-100 rounded-2xl p-4 outline-none focus:border-black font-medium transition-colors text-sm"
-                placeholder="Ej. J-12345678-9 o V-12345678-0"
-              />
-              <span className="text-[10px] text-slate-400 mt-1 block">
-                Se mostrará de forma opcional en el pie de página del menú y en los comprobantes de pago.
-              </span>
-            </div>
-
-            {/* Quick Save Identity button */}
+            {/* Quick Save Identity & Contact button */}
             <div className="flex justify-end pt-1">
               <button
                 type="button"
                 onClick={handleQuickSaveBrandInfo}
-                className="px-5 py-2.5 bg-slate-900 hover:bg-black text-white text-xs font-bold rounded-xl shadow-sm transition-all hover:scale-[1.02] active:scale-95 cursor-pointer flex items-center gap-2"
+                className="px-4 py-2.5 btn-brand text-xs font-bold rounded-xl cursor-pointer flex items-center gap-2"
               >
-                <span>💾 Guardar Datos Identidad y RIF</span>
+                <Save size={14} />
+                <span>Guardar Identidad, Teléfono y Dirección</span>
               </button>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div>
-                <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">Teléfono de Atención</label>
-                <input 
-                  type="text" 
-                  value={restaurantPhoneInput}
-                  onChange={e => setRestaurantPhoneInput(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-100 rounded-2xl p-4 outline-none focus:border-black font-medium transition-colors text-sm"
-                  placeholder="Ej. +58 412-1234567"
-                />
-              </div>
-              <div>
-                <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">Ubicación / Dirección</label>
-                <input 
-                  type="text" 
-                  value={restaurantAddressInput}
-                  onChange={e => setRestaurantAddressInput(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-100 rounded-2xl p-4 outline-none focus:border-black font-medium transition-colors text-sm"
-                  placeholder="Ej. Las Mercedes, Caracas"
-                />
-              </div>
             </div>
 
             {/* REDES SOCIALES & ENLACES DE CONTACTO */}
@@ -1545,11 +1631,12 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
                     type="text" 
                     value={instagramUrlInput}
                     onChange={e => {
+                      dirtyFieldsRef.current.add('instagramUrl');
                       setInstagramUrlInput(e.target.value);
                       localStorage.setItem('restaurant_instagram', e.target.value);
                     }}
                     className="w-full bg-slate-50 border border-slate-100 rounded-xl px-3.5 py-2.5 outline-none focus:border-black text-xs font-medium"
-                    placeholder="Ej. @peoniasshop o https://instagram.com/peoniasshop"
+                    placeholder="Ej. @mirestaurante o https://instagram.com/mirestaurante"
                   />
                 </div>
 
@@ -1563,11 +1650,12 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
                     type="text" 
                     value={tiktokUrlInput}
                     onChange={e => {
+                      dirtyFieldsRef.current.add('tiktokUrl');
                       setTiktokUrlInput(e.target.value);
                       localStorage.setItem('restaurant_tiktok', e.target.value);
                     }}
                     className="w-full bg-slate-50 border border-slate-100 rounded-xl px-3.5 py-2.5 outline-none focus:border-black text-xs font-medium"
-                    placeholder="Ej. @peoniasshop o https://tiktok.com/@peoniasshop"
+                    placeholder="Ej. @mirestaurante o https://tiktok.com/@mirestaurante"
                   />
                 </div>
 
@@ -1581,6 +1669,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
                     type="text" 
                     value={whatsappUrlInput}
                     onChange={e => {
+                      dirtyFieldsRef.current.add('whatsappUrl');
                       setWhatsappUrlInput(e.target.value);
                       localStorage.setItem('restaurant_whatsapp_link', e.target.value);
                     }}
@@ -1599,11 +1688,12 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
                     type="text" 
                     value={facebookUrlInput}
                     onChange={e => {
+                      dirtyFieldsRef.current.add('facebookUrl');
                       setFacebookUrlInput(e.target.value);
                       localStorage.setItem('restaurant_facebook', e.target.value);
                     }}
                     className="w-full bg-slate-50 border border-slate-100 rounded-xl px-3.5 py-2.5 outline-none focus:border-black text-xs font-medium"
-                    placeholder="Ej. https://facebook.com/peoniasshop"
+                    placeholder="Ej. https://facebook.com/mirestaurante"
                   />
                 </div>
 
@@ -1617,11 +1707,12 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
                     type="text" 
                     value={websiteUrlInput}
                     onChange={e => {
+                      dirtyFieldsRef.current.add('websiteUrl');
                       setWebsiteUrlInput(e.target.value);
                       localStorage.setItem('restaurant_website', e.target.value);
                     }}
                     className="w-full bg-slate-50 border border-slate-100 rounded-xl px-3.5 py-2.5 outline-none focus:border-black text-xs font-medium"
-                    placeholder="Ej. https://peoniasshop.com"
+                    placeholder="Ej. https://mirestaurante.com"
                   />
                 </div>
               </div>
@@ -1631,10 +1722,10 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
             <div className="pt-8 border-t border-slate-100 space-y-6">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <Palette size={20} className="text-blue-600" />
+                  <Palette size={20} className="text-brand" />
                   <h3 className="font-black text-base text-slate-900">Personalización Visual & Marca de la Tienda</h3>
                 </div>
-                <span className="text-[10px] font-black uppercase px-3 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-100 self-start sm:self-center">
+                <span className="text-[10px] font-black uppercase px-3 py-1 rounded-full bg-brand-soft text-brand border border-brand-soft self-start sm:self-center">
                   Se aplica a todos los visitantes
                 </span>
               </div>
@@ -1674,7 +1765,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
                         }}
                         className={`p-3 rounded-2xl border text-left flex items-center gap-2.5 transition-all cursor-pointer ${
                           isSelected
-                            ? 'bg-blue-50/60 border-blue-600 ring-2 ring-blue-600/20 shadow-2xs font-extrabold'
+                            ? 'bg-brand-soft border-brand shadow-2xs font-extrabold'
                             : 'bg-white border-slate-200/80 hover:bg-slate-50'
                         }`}
                       >
@@ -1766,7 +1857,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
                         }}
                         className={`p-4 rounded-2xl border text-left space-y-1 transition-all cursor-pointer ${
                           isSelected
-                            ? 'bg-blue-50/60 border-blue-600 ring-2 ring-blue-600/20 shadow-2xs'
+                            ? 'bg-brand-soft border-brand shadow-2xs'
                             : 'bg-white border-slate-200/80 hover:bg-slate-50'
                         }`}
                       >
@@ -1827,7 +1918,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
                         }}
                         className={`p-4 rounded-2xl border text-left space-y-1 transition-all cursor-pointer ${
                           isSelected
-                            ? 'bg-blue-50/60 border-blue-600 ring-2 ring-blue-600/20 shadow-2xs'
+                            ? 'bg-brand-soft border-brand shadow-2xs'
                             : 'bg-white border-slate-200/80 hover:bg-slate-50'
                         }`}
                       >
@@ -1984,7 +2075,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
                     </div>
                     <button 
                       onClick={() => setDeliveryEnabledInput(!deliveryEnabledInput)}
-                      className={`w-12 h-6 rounded-full p-1 transition-colors duration-200 focus:outline-none ${deliveryEnabledInput ? 'bg-black' : 'bg-slate-200'}`}
+                      className={`w-12 h-6 rounded-full p-1 transition-colors duration-200 focus:outline-none cursor-pointer ${deliveryEnabledInput ? 'bg-brand' : 'bg-slate-200'}`}
                     >
                       <div className={`bg-white w-4 h-4 rounded-full shadow-md transform transition-transform duration-200 ${deliveryEnabledInput ? 'translate-x-6' : 'translate-x-0'}`} />
                     </button>
@@ -1996,7 +2087,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
                       <div className="flex items-center justify-between">
                         <div>
                           <span className="font-bold text-sm text-slate-950 flex items-center gap-1.5">
-                            <ShoppingBag size={16} className="text-blue-600" />
+                            <ShoppingBag size={16} className="text-brand" />
                             Regla de Pedido Mínimo para Delivery
                           </span>
                           <span className="text-xs text-slate-500 block mt-0.5">
@@ -2007,7 +2098,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
                           type="button"
                           onClick={() => setMinDeliveryOrderEnabledInput(!minDeliveryOrderEnabledInput)}
                           className={`w-12 h-6 rounded-full p-1 transition-colors duration-200 focus:outline-none shrink-0 cursor-pointer ${
-                            minDeliveryOrderEnabledInput ? 'bg-blue-600' : 'bg-slate-300'
+                            minDeliveryOrderEnabledInput ? 'bg-brand' : 'bg-slate-300'
                           }`}
                         >
                           <div className={`bg-white w-4 h-4 rounded-full shadow-md transform transition-transform duration-200 ${
@@ -2315,13 +2406,23 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
             </div>
           </div>
 
-          <div className="mt-8 pt-6 border-t border-slate-100">
+          <div className="mt-8 pt-6 border-t border-slate-100 space-y-3">
+            {generalFeedback && (
+              <div className={`px-4 py-3 rounded-xl text-xs font-bold flex items-center gap-2 ${
+                generalFeedback.type === 'success'
+                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                  : 'bg-rose-50 text-rose-700 border border-rose-200'
+              }`}>
+                {generalFeedback.type === 'success' ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
+                <span>{generalFeedback.text}</span>
+              </div>
+            )}
             <button 
               onClick={handleSaveGeneralSettings} 
               style={{ backgroundColor: brandColor, color: '#ffffff' }}
               className="w-full text-white p-4 rounded-xl font-bold shadow-lg flex items-center justify-center gap-2 hover:scale-[1.02] transition-transform cursor-pointer"
             >
-              <Save size={18} /> Guardar Configuración General
+              <Save size={18} /> Guardar Configuración del Local
             </button>
           </div>
         </div>

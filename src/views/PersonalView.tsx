@@ -37,6 +37,8 @@ import { db } from '../lib/firebase';
 import { motion, AnimatePresence } from 'motion/react';
 import { useBookmarks } from '../lib/bookmarks';
 import { useCurrency } from '../context/CurrencyContext';
+import ERPPageHeader from '../components/ERPPageHeader';
+import ERPSubMenuTabs from '../components/ERPSubMenuTabs';
 
 export default function PersonalView() {
   const { isBookmarked, toggleBookmark } = useBookmarks();
@@ -152,90 +154,7 @@ export default function PersonalView() {
 
   }, []);
 
-  // Pre-seed default schedules if collection is empty
-  useEffect(() => {
-    if (!isLoading && schedules.length === 0) {
-      const seedDefaults = async () => {
-        try {
-          const defaults = [
-            { name: 'Turno Mañana', timeStart: '08:00', timeEnd: '16:00', days: ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'], createdAt: new Date().toISOString() },
-            { name: 'Turno Tarde', timeStart: '12:00', timeEnd: '20:00', days: ['Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'], createdAt: new Date().toISOString() },
-            { name: 'Turno Noche', timeStart: '16:00', timeEnd: '00:00', days: ['Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo', 'Lunes'], createdAt: new Date().toISOString() },
-            { name: 'Turno Completo', timeStart: '08:00', timeEnd: '18:00', days: ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'], createdAt: new Date().toISOString() }
-          ];
-          for (const s of defaults) {
-            await addDoc(collection(db, 'schedules'), s);
-          }
-        } catch (e) {
-          console.error("Error seeding schedules:", e);
-        }
-      };
-      seedDefaults();
-    }
-  }, [isLoading, schedules]);
-
-  // Pre-seed base staff and admin if employees collection is empty
-  useEffect(() => {
-    if (!isLoading && employees.length === 0) {
-      const seedEmployees = async () => {
-        try {
-          const defaultStaff = [
-            {
-              name: 'Gerencia General',
-              role: 'admin',
-              email: 'admin@bistroflow.com',
-              pin: '1234',
-              schedule: 'Dirección General (08:00 - 22:00)',
-              salary: 1000,
-              phone: '+58 412 0000000',
-              notes: 'Administración Principal',
-              status: 'active',
-              createdAt: new Date().toISOString()
-            },
-            {
-              name: 'Carlos Mesero',
-              role: 'waiter',
-              email: 'mesero@bistroflow.com',
-              pin: '1234',
-              schedule: 'Turno Mañana (08:00 - 16:00)',
-              salary: 250,
-              phone: '+58 414 1111111',
-              status: 'active',
-              createdAt: new Date().toISOString()
-            },
-            {
-              name: 'Elena Cocinera',
-              role: 'cook',
-              email: 'cocina@bistroflow.com',
-              pin: '5678',
-              schedule: 'Turno Completo (10:00 - 20:00)',
-              salary: 300,
-              phone: '+58 414 2222222',
-              status: 'active',
-              createdAt: new Date().toISOString()
-            },
-            {
-              name: 'Roberto Cajero',
-              role: 'finance',
-              email: 'caja@bistroflow.com',
-              pin: '4321',
-              schedule: 'Turno Tarde (12:00 - 21:00)',
-              salary: 350,
-              phone: '+58 414 3333333',
-              status: 'active',
-              createdAt: new Date().toISOString()
-            }
-          ];
-          for (const s of defaultStaff) {
-            await addDoc(collection(db, 'employees'), s);
-          }
-        } catch (e) {
-          console.error('Error seeding employees in PersonalView:', e);
-        }
-      };
-      seedEmployees();
-    }
-  }, [isLoading, employees.length]);
+  // Base de datos limpia: no se auto-generan horarios ni empleados de demostración.
 
   const handleToggleSchedDay = (day: string) => {
     setSchedDays(prev => 
@@ -752,138 +671,102 @@ export default function PersonalView() {
   };
 
   return (
-    <div className="w-full space-y-6 pb-20" id="personal-dashboard-view">
-      
-      {/* SECTION HEADER */}
-      <div className="border-b border-slate-200/60 pb-5 shrink-0 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 sm:pr-40">
-        <div>
-          <span className="text-[10px] uppercase font-black tracking-widest text-indigo-600 bg-indigo-50 px-3 py-1 rounded-full border border-indigo-100 inline-block mb-1.5">
-            Módulo Administrativo de Capital Humano
-          </span>
-          <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-slate-900">Personal & Nómina</h1>
-          <p className="text-slate-500 text-xs sm:text-sm mt-0.5">Supervisión integrada de colaboradores, salarios, horarios de trabajo y credenciales rápidas de acceso.</p>
-        </div>
-        
-        {/* Register employee trigger */}
-        <div className="flex items-center gap-2.5 shrink-0">
-          <button 
+    <div className="w-full space-y-5 pb-20" id="personal-dashboard-view">
+      <ERPPageHeader
+        icon={<Users size={20} />}
+        title="Personal & Nómina"
+        subtitle="Directorio de colaboradores, salarios, horarios y reloj marcador"
+        actions={
+          <button
             onClick={() => setIsAddingEmployee(true)}
-            className="bg-black hover:bg-slate-800 text-white font-bold text-xs px-5 py-2.5 rounded-xl flex items-center gap-2 shadow-md transition-all cursor-pointer"
+            className="btn-brand font-bold text-xs px-4 py-2 rounded-xl flex items-center gap-2 cursor-pointer"
           >
-            <UserPlus size={16} />
+            <UserPlus size={15} />
             <span>Registrar Colaborador</span>
           </button>
-        </div>
-      </div>
+        }
+      />
 
-      {/* GLOBAL METRICS BENTO GRID (Visible when no specific employee is selected) */}
+      {/* GLOBAL METRICS BENTO GRID */}
       {!selectedEmployee ? (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 shrink-0">
-          <div className="bg-white p-5 rounded-3xl border border-slate-100 shadow-sm flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
-              <Users size={22} />
+          <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3.5">
+            <div className="w-11 h-11 rounded-xl bg-brand-soft text-brand border border-brand-soft flex items-center justify-center shrink-0">
+              <Users size={20} />
             </div>
             <div className="min-w-0">
-              <span className="text-[9px] uppercase font-bold text-slate-400 block tracking-wider truncate">Plantilla Total</span>
-              <span className="text-xl font-black text-slate-900 tracking-tight mt-0.5">{globalMetrics.totalCount} ({globalMetrics.activeStaff} activos)</span>
+              <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider truncate">Plantilla Total</span>
+              <span className="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight mt-0.5 block tabular-nums">{globalMetrics.totalCount} ({globalMetrics.activeStaff} activos)</span>
             </div>
           </div>
 
-          <div className="bg-white p-5 rounded-3xl border border-slate-100 shadow-sm flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
-              <DollarSign size={22} />
+          <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3.5">
+            <div className="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100/80 flex items-center justify-center shrink-0">
+              <DollarSign size={20} />
             </div>
             <div className="min-w-0">
-              <span className="text-[9px] uppercase font-bold text-slate-400 block tracking-wider truncate">Costo de Nómina</span>
-              <span className="text-xl font-black text-emerald-600 tracking-tight mt-0.5">{formatPrice(globalMetrics.totalPayroll)}</span>
+              <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider truncate">Costo de Nómina</span>
+              <span className="text-lg sm:text-xl font-extrabold text-emerald-600 tracking-tight mt-0.5 block tabular-nums">{formatPrice(globalMetrics.totalPayroll)}</span>
             </div>
           </div>
 
-          <div className="bg-white p-5 rounded-3xl border border-slate-100 shadow-sm flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
-              <Activity size={22} />
+          <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3.5">
+            <div className="w-11 h-11 rounded-xl bg-amber-50 text-amber-600 border border-amber-100/80 flex items-center justify-center shrink-0">
+              <Activity size={20} />
             </div>
             <div className="min-w-0">
-              <span className="text-[9px] uppercase font-bold text-slate-400 block tracking-wider truncate">Distribución de Roles</span>
-              <span className="text-sm font-extrabold text-slate-700 tracking-tight mt-1 block">{globalMetrics.distribution}</span>
+              <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider truncate">Distribución de Roles</span>
+              <span className="text-sm font-extrabold text-slate-800 tracking-tight mt-1 block tabular-nums">{globalMetrics.distribution}</span>
             </div>
           </div>
 
-          <div className="bg-white p-5 rounded-3xl border border-slate-100 shadow-sm flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
-              <Shield size={22} />
+          <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3.5">
+            <div className="w-11 h-11 rounded-xl bg-indigo-50 text-indigo-600 border border-indigo-100/80 flex items-center justify-center shrink-0">
+              <Shield size={20} />
             </div>
             <div className="min-w-0">
-              <span className="text-[9px] uppercase font-bold text-slate-400 block tracking-wider truncate">Filtros de Seguridad</span>
-              <span className="text-xl font-black text-slate-900 tracking-tight mt-0.5">PIN Activos</span>
+              <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider truncate">Filtros de Seguridad</span>
+              <span className="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight mt-0.5 block">PIN Activos</span>
             </div>
           </div>
         </div>
       ) : null}
 
       {/* MAIN CONTENT WORKSPACE */}
-      <div className="w-full space-y-6">
+      <div className="w-full space-y-5">
         {!selectedEmployee ? (
           <>
-            {/* TOP-LEVEL NAVIGATION TABS - STANDALONE ROOMY TAB BUTTONS */}
-            <div className="flex items-center gap-3 mb-6 overflow-x-auto whitespace-nowrap w-full scrollbar-none pb-1 shrink-0">
-              <button
-                onClick={() => setTopLevelTab('employees')}
-                className={`px-5 py-3 rounded-2xl text-xs font-black transition-all flex items-center gap-2.5 cursor-pointer shrink-0 ${
-                  topLevelTab === 'employees'
-                    ? 'bg-slate-950 text-white shadow-md scale-[1.01]'
-                    : 'bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-slate-200/80 shadow-xs'
-                }`}
-              >
-                <Users size={16} className={topLevelTab === 'employees' ? 'text-indigo-400' : 'text-slate-400'} />
-                <span>Colaboradores &amp; Directorio</span>
-              </button>
-              
-              <button
-                onClick={() => setTopLevelTab('schedules')}
-                className={`px-5 py-3 rounded-2xl text-xs font-black transition-all flex items-center gap-2.5 cursor-pointer shrink-0 ${
-                  topLevelTab === 'schedules'
-                    ? 'bg-slate-950 text-white shadow-md scale-[1.01]'
-                    : 'bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-slate-200/80 shadow-xs'
-                }`}
-              >
-                <Clock size={16} className={topLevelTab === 'schedules' ? 'text-amber-400' : 'text-slate-400'} />
-                <span>Gestión de Horarios</span>
-              </button>
-              
-              <button
-                onClick={() => setTopLevelTab('attendance')}
-                className={`px-5 py-3 rounded-2xl text-xs font-black transition-all flex items-center gap-2.5 cursor-pointer shrink-0 ${
-                  topLevelTab === 'attendance'
-                    ? 'bg-slate-950 text-white shadow-md scale-[1.01]'
-                    : 'bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-slate-200/80 shadow-xs'
-                }`}
-              >
-                <Calendar size={16} className={topLevelTab === 'attendance' ? 'text-emerald-400' : 'text-slate-400'} />
-                <span>Reloj Marcador &amp; Asistencia</span>
-              </button>
-            </div>
+            {/* TOP-LEVEL NAVIGATION TABS (White Rounded-2xl Bar) */}
+            <ERPSubMenuTabs
+              activeId={topLevelTab}
+              onChange={(id) => setTopLevelTab(id as any)}
+              tabs={[
+                { id: 'employees', label: 'Colaboradores & Directorio', icon: <Users size={14} />, badge: employees.length },
+                { id: 'schedules', label: 'Gestión de Horarios', icon: <Clock size={14} /> },
+                { id: 'attendance', label: 'Reloj Marcador & Asistencia', icon: <Calendar size={14} /> }
+              ]}
+            />
 
             {topLevelTab === 'employees' && (
               <>
                 {/* SEARCH AND FILTERING PANEL */}
-            <div className="bg-white p-5 sm:p-6 rounded-3xl border border-slate-200/80 shadow-xs space-y-4 mb-6 shrink-0">
-              <div className="flex flex-col md:flex-row gap-4 items-center justify-between">
+            <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/80 shadow-2xs space-y-4 shrink-0">
+              <div className="flex flex-col md:flex-row gap-3 items-center justify-between">
                 
                 {/* Search Bar */}
                 <div className="relative w-full md:max-w-md">
-                  <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
+                  <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
                   <input 
                     type="text"
                     placeholder="Buscar colaborador por nombre, rol, teléfono..."
                     value={searchQuery}
                     onChange={e => setSearchQuery(e.target.value)}
-                    className="w-full pl-11 pr-10 py-3 bg-slate-50/80 border border-slate-200/80 focus:border-black outline-none rounded-2xl text-xs sm:text-sm font-semibold placeholder:text-slate-400 transition-colors"
+                    className="w-full pl-10 pr-9 py-2.5 bg-slate-50/80 border border-slate-200/80 focus:bg-white focus:border-blue-500 outline-none rounded-xl text-xs sm:text-sm font-medium placeholder:text-slate-400 transition-colors"
                   />
                   {searchQuery && (
                     <button 
                       onClick={() => setSearchQuery('')}
-                      className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-black font-extrabold text-xs"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 font-extrabold text-xs"
                     >
                       ✕
                     </button>
@@ -891,13 +774,13 @@ export default function PersonalView() {
                 </div>
 
                 {/* Sort dropdown */}
-                <div className="flex items-center gap-2 self-end md:self-auto text-xs font-bold text-slate-600">
-                  <ArrowUpDown size={15} className="text-slate-400" />
+                <div className="flex items-center gap-2 self-end md:self-auto text-xs font-semibold text-slate-600">
+                  <ArrowUpDown size={14} className="text-slate-400" />
                   <span className="text-slate-500">Ordenar por:</span>
                   <select
                     value={orderByField}
                     onChange={e => setOrderByField(e.target.value as any)}
-                    className="bg-slate-50 px-3.5 py-2 border border-slate-200/80 rounded-xl text-slate-800 outline-none cursor-pointer hover:border-slate-300 font-extrabold text-xs"
+                    className="bg-slate-50 px-3 py-2 border border-slate-200/80 rounded-xl text-slate-800 outline-none cursor-pointer hover:border-slate-300 font-bold text-xs"
                   >
                     <option value="name">Nombre A-Z</option>
                     <option value="salary">Sueldo Base Mensual</option>
@@ -908,24 +791,24 @@ export default function PersonalView() {
               </div>
 
               {/* Filtering tabs */}
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
-                <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-hide text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
+                <div className="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar text-xs">
                   {[
-                    { id: 'all', label: 'Todos los Colaboradores' },
-                    { id: 'active', label: '🟢 Activos' },
-                    { id: 'inactive', label: '🔴 Inactivos' },
-                    { id: 'waiter', label: '🛒 Meseros' },
-                    { id: 'cook', label: '🍳 Cocina' },
-                    { id: 'finance', label: '💵 Cajeros' },
-                    { id: 'delivery', label: '🛵 Repartidores' },
-                    { id: 'admin', label: '🛡️ Admins' }
+                    { id: 'all', label: 'Todos' },
+                    { id: 'active', label: 'Activos' },
+                    { id: 'inactive', label: 'Inactivos' },
+                    { id: 'waiter', label: 'Meseros' },
+                    { id: 'cook', label: 'Cocina' },
+                    { id: 'finance', label: 'Cajeros' },
+                    { id: 'delivery', label: 'Repartidores' },
+                    { id: 'admin', label: 'Admins' }
                   ].map(tab => (
                     <button
                       key={tab.id}
                       onClick={() => setActiveFilter(tab.id as any)}
-                      className={`px-4 py-2 rounded-xl font-extrabold border tracking-wide whitespace-nowrap transition-all text-xs cursor-pointer ${
+                      className={`px-3 py-1.5 rounded-lg font-bold border whitespace-nowrap transition-all text-xs cursor-pointer ${
                         activeFilter === tab.id
-                          ? 'bg-slate-950 text-white border-slate-950 shadow-xs'
+                          ? 'tab-brand-active border-brand'
                           : 'bg-slate-50 text-slate-600 border-slate-200/80 hover:bg-slate-100 hover:text-slate-900'
                       }`}
                     >
@@ -934,14 +817,14 @@ export default function PersonalView() {
                   ))}
                 </div>
 
-                <span className="text-xs font-black text-slate-500">
-                  {filteredEmployees.length} {filteredEmployees.length === 1 ? 'colaborador encontrado' : 'colaboradores encontrados'}
+                <span className="text-xs font-bold text-slate-400 tabular-nums">
+                  {filteredEmployees.length} {filteredEmployees.length === 1 ? 'colaborador' : 'colaboradores'}
                 </span>
               </div>
             </div>
 
-            {/* DIRECTORY LIST TABLE - BALANCED & ELEGANT */}
-            <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xs overflow-hidden w-full flex flex-col mb-8">
+            {/* DIRECTORY LIST TABLE */}
+            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden w-full flex flex-col mb-8">
               <div className="overflow-x-auto scrollbar-thin">
                 <table className="w-full text-left border-collapse min-w-[900px]">
                   <thead>

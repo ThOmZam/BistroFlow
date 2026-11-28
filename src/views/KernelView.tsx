@@ -4,6 +4,7 @@ import { collection, onSnapshot, query, orderBy, limit } from 'firebase/firestor
 import { db } from '../lib/firebase';
 import { motion } from 'motion/react';
 import { jsPDF } from 'jspdf';
+import ERPPageHeader from '../components/ERPPageHeader';
 
 export default function KernelView() {
   const [logs, setLogs] = useState<any[]>([]);
@@ -191,144 +192,157 @@ export default function KernelView() {
 
   const getLogIcon = (type: string) => {
     switch (type) {
-      case 'auth': return <Shield size={14} className="text-purple-400" />;
-      case 'order': return <Activity size={14} className="text-emerald-400" />;
-      case 'finance': return <Activity size={14} className="text-amber-400" />;
-      case 'system': return <Server size={14} className="text-rose-400" />;
-      default: return <Code size={14} className="text-slate-400" />;
+      case 'auth': return <Shield size={15} className="text-purple-600" />;
+      case 'order': return <Activity size={15} className="text-emerald-600" />;
+      case 'finance': return <Activity size={15} className="text-amber-600" />;
+      case 'system': return <Server size={15} className="text-rose-600" />;
+      default: return <Code size={15} className="text-slate-500" />;
     }
   };
 
-  const getLogColor = (type: string) => {
+  const getLogBadgeStyle = (type: string) => {
     switch (type) {
-      case 'auth': return 'text-purple-400';
-      case 'order': return 'text-emerald-400';
-      case 'finance': return 'text-amber-400';
-      case 'system': return 'text-rose-400';
-      default: return 'text-slate-400';
+      case 'auth': return 'bg-purple-50 text-purple-700 border-purple-100';
+      case 'order': return 'bg-emerald-50 text-emerald-700 border-emerald-100';
+      case 'finance': return 'bg-amber-50 text-amber-700 border-amber-100';
+      case 'system': return 'bg-rose-50 text-rose-700 border-rose-100';
+      default: return 'bg-slate-100 text-slate-600 border-slate-200';
+    }
+  };
+
+  const getLogLabel = (type: string) => {
+    switch (type) {
+      case 'auth': return 'Acceso';
+      case 'order': return 'Pedidos';
+      case 'finance': return 'Finanzas';
+      case 'system': return 'Sistema';
+      default: return 'Evento';
     }
   };
 
   return (
-    <div className="w-full flex-1 flex flex-col space-y-6 pb-16 min-h-full">
-      <header className="mb-8 border-b border-slate-200/60 pb-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 sm:pr-40">
-        <div className="flex items-center gap-3">
-          <div className="w-12 h-12 bg-slate-900 rounded-2xl flex items-center justify-center text-emerald-400 shadow-sm shrink-0">
-            <Terminal size={24} />
-          </div>
-          <div>
-            <span className="text-[10px] uppercase tracking-widest font-black text-emerald-600 bg-emerald-50 px-3 py-1 rounded-full border border-emerald-100 inline-block mb-1">
-              Consola de Auditoría y Eventos
-            </span>
-            <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">System Kernel</h1>
-            <p className="text-slate-500 text-xs sm:text-sm mt-0.5 font-medium">Libro de Acciones y Registros de Seguridad del Sistema</p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            onClick={handleExportCSV}
-            className="flex items-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold px-4 py-2.5 rounded-xl border border-slate-200 transition-colors cursor-pointer"
-          >
-            <FileDown size={14} />
-            <span>Exportar CSV</span>
-          </button>
-          <button
-            onClick={handleExportPDF}
-            className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-4 py-2.5 rounded-xl shadow-sm hover:shadow transition-all cursor-pointer"
-          >
-            <FileText size={14} />
-            <span>Exportar PDF</span>
-          </button>
-        </div>
-      </header>
-
-      <div className="bg-slate-900 rounded-[24px] overflow-hidden shadow-2xl border border-slate-800 flex flex-col flex-1 h-[calc(100vh-190px)] md:h-[calc(100vh-200px)] min-h-[450px]">
-        {/* Terminal Header */}
-        <div className="bg-slate-950 px-6 py-4 flex justify-between items-center border-b border-slate-800">
-          <div className="flex gap-2">
-            <div className="w-3 h-3 rounded-full bg-rose-500"></div>
-            <div className="w-3 h-3 rounded-full bg-amber-500"></div>
-            <div className="w-3 h-3 rounded-full bg-emerald-500"></div>
-          </div>
-          <div className="flex gap-4">
-            <select 
-              value={filterType}
-              onChange={(e) => setFilterType(e.target.value)}
-              className="bg-slate-900 text-slate-300 text-xs font-mono border border-slate-700 rounded-lg px-3 py-1.5 focus:outline-none focus:border-emerald-500"
+    <div className="w-full flex-1 flex flex-col space-y-5 pb-16 min-h-full">
+      <ERPPageHeader
+        icon={<Shield size={20} />}
+        title="Bitácora de Auditoría"
+        subtitle="Trazabilidad forense global · Registro de operaciones y seguridad"
+        actions={
+          <>
+            <button
+              onClick={handleExportCSV}
+              className="flex items-center gap-2 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold px-3.5 py-2 rounded-xl border border-slate-200/80 shadow-2xs transition-colors cursor-pointer"
             >
-              <option value="all">TODOS_LOS_EVENTOS</option>
-              <option value="order">PEDIDOS_Y_MESAS</option>
-              <option value="finance">FINANZAS_Y_CAJA</option>
-              <option value="auth">SESIONES_Y_ACCESO</option>
-              <option value="system">CONFIGURACION_SISTEMA</option>
-            </select>
-            <div className="relative">
-              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
-              <input 
-                type="text" 
-                placeholder="grep..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                className="bg-slate-900 text-emerald-400 text-xs font-mono border border-slate-700 rounded-lg pl-8 pr-3 py-1.5 focus:outline-none focus:border-emerald-500 placeholder:text-slate-600 w-48"
-              />
-            </div>
-          </div>
+              <FileDown size={14} className="text-slate-500" />
+              <span>Exportar CSV</span>
+            </button>
+            <button
+              onClick={handleExportPDF}
+              className="flex items-center gap-2 btn-brand text-xs font-bold px-4 py-2 rounded-xl transition-all cursor-pointer"
+            >
+              <FileText size={14} />
+              <span>Exportar PDF</span>
+            </button>
+          </>
+        }
+      />
+
+      {/* Light Enterprise Filter Toolbar */}
+      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-3.5 sm:p-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+        <div className="relative flex-1 max-w-md">
+          <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+          <input
+            type="text"
+            placeholder="Buscar por usuario, acción, detalle o fecha..."
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            className="w-full bg-slate-50/80 text-slate-800 text-xs sm:text-sm font-medium border border-slate-200/80 rounded-xl pl-10 pr-4 py-2 focus:bg-white focus:outline-none focus:border-blue-500 placeholder:text-slate-400 transition-colors"
+          />
         </div>
 
-        {/* Terminal Body */}
-        <div className="flex-1 overflow-y-auto p-6 font-mono text-xs bg-slate-900/50">
-          {isLoading ? (
-            <div className="flex justify-center items-center h-full">
-              <span className="text-emerald-500 animate-pulse">Initializing kernel logs...</span>
-            </div>
-          ) : filteredLogs.length === 0 ? (
-            <div className="flex justify-center items-center h-full">
-              <span className="text-slate-600">No matching logs found in buffer.</span>
-            </div>
-          ) : (
-            <div className="space-y-1.5">
-              {filteredLogs.map((log) => (
-                <div key={log.id} className="flex items-start gap-4 hover:bg-slate-800/50 p-1.5 rounded transition-colors group">
-                  <span className="text-slate-500 shrink-0 mt-0.5 whitespace-nowrap">
-                    [{new Date(log.timestamp).toLocaleString('es-ES', { 
-                      month: 'short', day: '2-digit', 
-                      hour: '2-digit', minute:'2-digit', second:'2-digit' 
-                    })}]
-                  </span>
-                  
-                  <div className="shrink-0 mt-0.5">
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <select
+            value={filterType}
+            onChange={(e) => setFilterType(e.target.value)}
+            className="bg-slate-50 text-slate-700 text-xs font-bold border border-slate-200/80 rounded-xl px-3.5 py-2 focus:outline-none focus:border-blue-500 cursor-pointer"
+          >
+            <option value="all">Todos los eventos</option>
+            <option value="order">Pedidos y Mesas</option>
+            <option value="finance">Finanzas y Caja</option>
+            <option value="auth">Sesiones y Acceso</option>
+            <option value="system">Configuración del Sistema</option>
+          </select>
+
+          <span className="text-xs font-bold text-slate-400 bg-slate-50 border border-slate-200/70 px-3 py-2 rounded-xl tabular-nums">
+            {filteredLogs.length} {filteredLogs.length === 1 ? 'registro' : 'registros'}
+          </span>
+        </div>
+      </div>
+
+      {/* Audit Event Cards */}
+      <div className="flex-1">
+        {isLoading ? (
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-16 text-center text-slate-400 text-xs font-semibold">
+            Cargando registros de auditoría...
+          </div>
+        ) : filteredLogs.length === 0 ? (
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-16 text-center text-slate-400 text-xs font-semibold">
+            No se encontraron registros que coincidan con el filtro seleccionado.
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {filteredLogs.map((log) => (
+              <div
+                key={log.id}
+                className="bg-white rounded-2xl border border-slate-200/80 hover:border-slate-300 p-4 shadow-2xs transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="flex items-start gap-3.5 min-w-0">
+                  <div className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 ${getLogBadgeStyle(log.type || 'system')}`}>
                     {getLogIcon(log.type || 'system')}
                   </div>
-                  
-                  <div className="flex-1 min-w-0">
-                    <div className="flex flex-wrap items-baseline gap-2">
-                      <span className={`font-bold ${getLogColor(log.type || 'system')}`}>
-                        {log.actorName || 'System'}
-                        {log.actorRole && log.actorRole.toLowerCase() !== (log.actorName || '').toLowerCase() && (
-                          <span className="text-slate-400 font-medium ml-1.5 text-[10px] uppercase tracking-wider bg-slate-800 border border-slate-700/50 px-1.5 py-0.5 rounded-md">
-                            {log.actorRole}
-                          </span>
-                        )}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className={`text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-md border ${getLogBadgeStyle(log.type || 'system')}`}>
+                        {getLogLabel(log.type || 'system')}
                       </span>
-                      <span className="text-slate-400">
-                        {log.action}
-                      </span>
-                      <span className="text-slate-300">
-                        {log.details}
+                      <span className="text-xs sm:text-sm font-bold text-slate-900">
+                        {log.action || 'Evento registrado'}
                       </span>
                     </div>
-                    {log.metadata && Object.keys(log.metadata).length > 0 && (
-                      <div className="mt-1 text-slate-500 text-[10px] break-all hidden group-hover:block">
-                        {JSON.stringify(log.metadata)}
-                      </div>
+                    {log.details && (
+                      <p className="text-xs text-slate-600 mt-1 break-words leading-relaxed">
+                        {log.details}
+                      </p>
                     )}
+                    <div className="flex flex-wrap items-center gap-2 mt-1.5 text-[11px] text-slate-400 font-medium">
+                      <span className="inline-flex items-center gap-1 font-semibold text-slate-600">
+                        <User size={11} className="text-slate-400" />
+                        {log.actorName || 'Sistema'}
+                      </span>
+                      {log.actorRole && log.actorRole.toLowerCase() !== (log.actorName || '').toLowerCase() && (
+                        <span className="text-[10px] font-bold uppercase tracking-wider bg-slate-100 text-slate-500 px-1.5 py-0.5 rounded-md">
+                          {log.actorRole}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
-              ))}
-            </div>
-          )}
-        </div>
+
+                <div className="flex items-center gap-1.5 text-[11px] font-mono text-slate-400 shrink-0 self-end sm:self-center bg-slate-50 border border-slate-100 px-2.5 py-1.5 rounded-lg tabular-nums">
+                  <Clock size={12} className="text-slate-400" />
+                  <span>
+                    {new Date(log.timestamp).toLocaleString('es-ES', {
+                      month: 'short',
+                      day: '2-digit',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      second: '2-digit'
+                    })}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

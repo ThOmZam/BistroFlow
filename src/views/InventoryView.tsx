@@ -4,6 +4,8 @@ import { db } from '../lib/firebase';
 import { useRestaurantData } from '../hooks/useRestaurantData';
 import { useCurrency } from '../context/CurrencyContext';
 import CurrencySelector from '../components/CurrencySelector';
+import ERPPageHeader from '../components/ERPPageHeader';
+import ERPSubMenuTabs from '../components/ERPSubMenuTabs';
 import { Ingredient, MenuItem } from '../types';
 import { motion, AnimatePresence } from 'motion/react';
 import { playClickSound, playSuccessSound, playErrorSound } from '../lib/audio';
@@ -669,148 +671,95 @@ export default function InventoryView() {
   });
 
   return (
-    <div className="w-full flex-1 flex flex-col space-y-6 pb-16 min-h-full">
-      <header className="mb-8 border-b border-slate-200/60 pb-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 sm:pr-40">
-        <div>
-          <span className="text-[10px] uppercase tracking-widest font-black text-emerald-700 bg-emerald-50 px-3 py-1 rounded-full border border-emerald-100 inline-block mb-1.5">
-            Módulo Unificado de Menú, Insumos & Recetas
-          </span>
-          <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-slate-900">Menú, Inventario & Costos</h2>
-          <p className="text-slate-500 text-xs sm:text-sm mt-0.5">Gestión integral de platos, combos, inventario de insumos, escandallo de recetas y margen de rentabilidad.</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          {activeTab === 'menu' && (
-            <>
-              <button 
-                onClick={() => {
-                  setComboForm({ name: '', price: '', description: '', image: '', items: [] });
-                  setEditingComboId(null);
-                  setIsCreatingCombo(true);
-                }}
-                className="flex items-center gap-2 px-4 py-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-xl font-bold text-xs border border-indigo-200 transition-all cursor-pointer"
-              >
-                <Layers size={16} />
-                <span>+ Nuevo Combo</span>
-              </button>
-              <button 
-                onClick={handleOpenCreateDish}
-                className="flex items-center gap-2 px-5 py-2.5 bg-black hover:bg-slate-800 text-white rounded-xl font-bold text-xs shadow-md transition-all cursor-pointer"
-              >
-                <Plus size={16} />
-                <span>+ Nuevo Plato</span>
-              </button>
-            </>
-          )}
-
-          {activeTab === 'stock' && (
-            <>
-              {ingredients.length === 0 && (
-                <button 
-                  onClick={seedData} 
-                  disabled={isSeeding}
-                  className="flex items-center gap-2 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-xs transition-all disabled:opacity-50 cursor-pointer"
+    <div className="w-full flex-1 flex flex-col space-y-5 pb-16 min-h-full">
+      <ERPPageHeader
+        icon={<UtensilsCrossed size={20} />}
+        title="Menú, Inventario & Costos"
+        subtitle="Catálogo de platos, combos, insumos en stock, recetas y rentabilidad"
+        actions={
+          <>
+            {activeTab === 'menu' && (
+              <>
+                <button
+                  onClick={() => {
+                    setComboForm({ name: '', price: '', description: '', image: '', items: [] });
+                    setEditingComboId(null);
+                    setIsCreatingCombo(true);
+                  }}
+                  className="flex items-center gap-2 px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 rounded-xl font-bold text-xs border border-slate-200/80 shadow-2xs transition-all cursor-pointer"
                 >
-                  {isSeeding ? <RefreshCw size={14} className="animate-spin" /> : <Database size={14} />}
-                  <span>Cargar Insumos Demo</span>
+                  <Layers size={15} className="text-brand" />
+                  <span>Nuevo Combo</span>
                 </button>
-              )}
-              <button 
-                onClick={handleOpenCreateIng}
-                className="flex items-center gap-2 px-5 py-2.5 bg-black hover:bg-slate-800 text-white rounded-xl font-bold text-xs shadow-md transition-all cursor-pointer"
-              >
-                <Plus size={16} />
-                <span>Nuevo Insumo</span>
-              </button>
-            </>
-          )}
-        </div>
-      </header>
+                <button
+                  onClick={handleOpenCreateDish}
+                  className="flex items-center gap-2 px-4 py-2 btn-brand rounded-xl font-bold text-xs cursor-pointer"
+                >
+                  <Plus size={15} />
+                  <span>Nuevo Plato</span>
+                </button>
+              </>
+            )}
+
+            {activeTab === 'stock' && (
+              <>
+                {ingredients.length === 0 && (
+                  <button
+                    onClick={seedData}
+                    disabled={isSeeding}
+                    className="flex items-center gap-2 px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/80 rounded-xl font-bold text-xs transition-all disabled:opacity-50 cursor-pointer"
+                  >
+                    {isSeeding ? <RefreshCw size={14} className="animate-spin" /> : <Database size={14} />}
+                    <span>Cargar Insumos Demo</span>
+                  </button>
+                )}
+                <button
+                  onClick={handleOpenCreateIng}
+                  className="flex items-center gap-2 px-4 py-2 btn-brand rounded-xl font-bold text-xs cursor-pointer"
+                >
+                  <Plus size={15} />
+                  <span>Nuevo Insumo</span>
+                </button>
+              </>
+            )}
+          </>
+        }
+      />
 
       {/* Low Stock Banner Alert */}
       {lowStockCount > 0 && activeTab !== 'menu' && (
-        <div className="mb-8 p-4 bg-rose-50 border border-rose-100 rounded-3xl flex items-center gap-4 text-rose-950">
-          <div className="w-10 h-10 bg-rose-500 text-white rounded-2xl flex items-center justify-center shrink-0">
-            <AlertTriangle size={20} />
+        <div className="p-4 bg-rose-50 border border-rose-200/80 rounded-2xl flex items-center gap-3.5 text-rose-950">
+          <div className="w-10 h-10 bg-rose-600 text-white rounded-xl flex items-center justify-center shrink-0">
+            <AlertTriangle size={18} />
           </div>
           <div>
-            <div className="font-bold text-sm">Stock Crítico Detectado</div>
-            <p className="text-rose-600 text-xs">Hay {lowStockCount} insumo(s) que están por debajo de su stock de alerta.</p>
+            <div className="font-extrabold text-sm">Stock Crítico Detectado</div>
+            <p className="text-rose-700 text-xs">Hay {lowStockCount} insumo(s) que están por debajo de su stock de alerta.</p>
           </div>
         </div>
       )}
 
-      {/* SUB-MENU TABS DE NAVEGACIÓN */}
-      <div className="bg-white rounded-2xl p-2 border border-slate-200/90 shadow-sm flex items-center gap-2 overflow-x-auto scrollbar-none w-full sm:w-fit mb-6 shrink-0">
-        {[
-          { 
-            id: 'menu', 
-            label: 'Menú & Carta (Platos)', 
-            icon: UtensilsCrossed, 
-            badge: menu.length > 0 ? menu.length : null,
-            badgeColor: 'bg-emerald-100 text-emerald-800 font-extrabold'
-          },
-          { 
-            id: 'stock', 
-            label: 'Insumos (Stock)', 
-            icon: ClipboardList, 
-            badge: ingredients.length > 0 ? ingredients.length : null,
-            badgeColor: 'bg-slate-100 text-slate-800 font-extrabold'
-          },
-          { 
-            id: 'recipes', 
-            label: 'Costos & Recetas', 
-            icon: TrendingUp, 
-            badge: menu.length > 0 ? menu.length : null,
-            badgeColor: 'bg-indigo-50 text-indigo-700 font-extrabold'
-          },
-          { 
-            id: 'purchases', 
-            label: 'Registrar Compra', 
-            icon: ShoppingBag, 
-            badge: null
-          },
-          { 
-            id: 'waste', 
-            label: 'Mermas y Bajas', 
-            icon: Trash2, 
-            badge: wastes.length > 0 ? wastes.length : null,
-            badgeColor: 'bg-rose-50 text-rose-700 font-extrabold'
-          },
-        ].map((tab) => {
-          const Icon = tab.icon;
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              onClick={() => {
-                playClickSound();
-                setActiveTab(tab.id as any);
-              }}
-              className={`flex items-center gap-2.5 px-4 sm:px-5 py-2.5 rounded-xl font-black text-xs uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                isActive
-                  ? 'bg-black text-white shadow-md scale-[1.01]'
-                  : 'text-slate-600 hover:text-slate-950 hover:bg-slate-100'
-              }`}
-            >
-              <Icon size={16} className={isActive ? 'text-amber-400' : 'text-slate-500'} />
-              <span>{tab.label}</span>
-              {tab.badge !== null && tab.badge !== undefined && (
-                <span className={`text-[10px] px-2 py-0.5 rounded-full transition-colors ${
-                  isActive ? 'bg-white/20 text-white font-black' : tab.badgeColor
-                }`}>
-                  {tab.badge}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
+      {/* SUB-MENU TABS DE NAVEGACIÓN (White Rounded-2xl Bar) */}
+      <ERPSubMenuTabs
+        activeId={activeTab}
+        onChange={(id) => {
+          playClickSound();
+          setActiveTab(id as any);
+        }}
+        tabs={[
+          { id: 'menu', label: 'Menú & Carta', icon: <UtensilsCrossed size={14} />, badge: menu.length > 0 ? menu.length : undefined },
+          { id: 'stock', label: 'Insumos (Stock)', icon: <ClipboardList size={14} />, badge: ingredients.length > 0 ? ingredients.length : undefined },
+          { id: 'recipes', label: 'Costos & Recetas', icon: <TrendingUp size={14} />, badge: menu.length > 0 ? menu.length : undefined },
+          { id: 'purchases', label: 'Registrar Compra', icon: <ShoppingBag size={14} /> },
+          { id: 'waste', label: 'Mermas y Bajas', icon: <Trash2 size={14} />, badge: wastes.length > 0 ? wastes.length : undefined }
+        ]}
+      />
 
       {/* --- TAB 1: MENÚ & CARTA (PLATOS & COMBOS) --- */}
       {activeTab === 'menu' && (
-        <div className="space-y-6">
+        <div className="space-y-5">
           {/* Controls: Search & Category Filter */}
-          <div className="bg-white rounded-3xl border border-slate-100 shadow-sm p-4 sm:p-5 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4">
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-4 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4">
             <div className="relative flex-1">
               <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
               <input 

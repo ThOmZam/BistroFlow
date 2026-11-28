@@ -214,36 +214,41 @@ export default function Sidebar({
 
   const waiterRoles = ['admin', 'waiter', ...(allowCashierPos ? ['finance'] : [])];
 
-  // Structured menu divided by sections matching the user's design reference
+  // Structured 4-group ERP menu matching sister POS ERP suite
   const menuSections = [
     {
-      category: 'OPERACIÓN & VENTAS',
+      category: 'OPERACIÓN COMERCIAL',
       items: [
         { id: 'dashboard', label: 'Panel General', icon: LayoutDashboard, roles: ['admin', 'waiter', 'cook', 'finance'], badge: 0 },
-        { id: 'waiter', label: 'Terminal POS', icon: Store, roles: waiterRoles, badge: tableWaitingBillCount },
+        { id: 'waiter', label: 'Punto de Venta (POS)', icon: Store, roles: waiterRoles, badge: tableWaitingBillCount },
         { id: 'delivery_dispatch', label: 'Despacho & Deliverys', icon: Truck, roles: ['admin', 'finance'], badge: pendingDeliveriesCount },
         { id: 'delivery_driver', label: 'Mis Entregas (Ruta)', icon: Truck, roles: ['delivery'], badge: pendingDeliveriesCount },
         { id: 'kitchen', label: 'Cocina (KDS)', icon: ChefHat, roles: ['admin', 'cook'], badge: kitchenActiveCount },
-        { id: 'inventory', label: 'Menú, Inventario & Costos', icon: Package, roles: ['admin'], badge: 0 },
-        { id: 'crm', label: 'Clientes & Fiado', icon: Users, roles: ['admin'], badge: 0 },
+        { id: 'crm', label: 'Clientes y CRM', icon: Users, roles: ['admin'], badge: 0 },
         { id: 'chat', label: 'Chat Interno', icon: MessageSquare, roles: ['admin', 'waiter', 'cook', 'finance', 'delivery'], badge: chatMessagesCount > 0 ? '•' : 0 }
       ]
     },
     {
-      category: 'CAJA & CONTROL',
+      category: 'CATÁLOGO E INVENTARIO',
       items: [
-        { id: 'caja', label: 'Caja & Finanzas', icon: Wallet, roles: ['admin', 'finance'], badge: cajaPendingCount },
-        { id: 'finance', label: 'Balances & Reportes', icon: DollarSign, roles: ['admin'], badge: 0 },
-        { id: 'personal', label: 'Personal & Turnos', icon: UserCheck, roles: ['admin'], badge: 0 },
-        { id: 'kernel', label: 'Bitácora de Auditoría', icon: ShieldCheck, roles: ['admin'], badge: 0 },
-        { id: 'my_shift', label: 'Mi Turno & Perfil', icon: User, roles: ['admin', 'waiter', 'cook', 'finance', 'delivery'], badge: 0 }
+        { id: 'inventory', label: 'Menú, Inventario & Costos', icon: Package, roles: ['admin'], badge: lowStockCount }
       ]
     },
     {
-      category: 'ESTRATEGIA & AJUSTES',
+      category: 'FINANZAS Y CRECIMIENTO',
       items: [
-        { id: 'analytics', label: 'Estadísticas & IA', icon: TrendingUp, roles: ['admin'], badge: 0 },
-        { id: 'marketing', label: 'Marketing & Cupones', icon: Sparkles, roles: ['admin'], badge: 0 },
+        { id: 'caja', label: 'Caja y Tesorería', icon: Wallet, roles: ['admin', 'finance'], badge: cajaPendingCount },
+        { id: 'finance', label: 'Balances y Finanzas', icon: DollarSign, roles: ['admin'], badge: 0 },
+        { id: 'analytics', label: 'Analítica y Reportes', icon: TrendingUp, roles: ['admin'], badge: 0 },
+        { id: 'marketing', label: 'Marketing y Cupones', icon: Sparkles, roles: ['admin'], badge: 0 }
+      ]
+    },
+    {
+      category: 'CONTROL Y SISTEMA',
+      items: [
+        { id: 'personal', label: 'Personal y Turnos', icon: UserCheck, roles: ['admin'], badge: 0 },
+        { id: 'kernel', label: 'Auditoría y Seguridad', icon: ShieldCheck, roles: ['admin'], badge: 0 },
+        { id: 'my_shift', label: 'Mi Turno y Perfil', icon: User, roles: ['admin', 'waiter', 'cook', 'finance', 'delivery'], badge: 0 },
         { id: 'menu_settings', label: 'Configuración', icon: Settings, roles: ['admin'], badge: 0 }
       ]
     }
@@ -456,118 +461,111 @@ export default function Sidebar({
       {/* Desktop Sidebar */}
       <motion.aside
         initial={false}
-        animate={{ width: isCollapsed ? 80 : 272 }}
-        transition={{ duration: 0.25, ease: 'easeInOut' }}
+        animate={{ width: isCollapsed ? 76 : 248 }}
+        transition={{ duration: 0.22, ease: 'easeInOut' }}
         style={isBrandSidebar ? { backgroundColor: brandColor } : undefined}
         className={`hidden md:flex h-screen flex-col relative z-50 select-none shrink-0 transition-colors ${
           isDarkSidebar 
-            ? 'bg-[#0B0F17] text-white border-r border-slate-800/80 shadow-2xl' 
+            ? 'bg-[#0B0F17] text-white border-r border-slate-800/80' 
             : isBrandSidebar 
-              ? 'text-white border-r border-white/10 shadow-2xl' 
-              : 'bg-white text-slate-900 border-r border-slate-100 shadow-xs'
+              ? 'text-white border-r border-white/15' 
+              : 'bg-white text-slate-900 border-r border-slate-200/80'
         }`}
       >
         {/* Top Header: Business Logo, Name, Slogan & Collapse Toggle */}
-        <div className={`pt-5 pb-3 transition-all ${
+        <div className={`h-14 transition-all shrink-0 ${
           isDarkSidebar 
             ? 'border-b border-slate-800/70' 
             : isBrandSidebar 
               ? 'border-b border-white/15' 
-              : 'border-b border-slate-100/70'
-        } ${isCollapsed ? 'px-3 flex flex-col items-center justify-center' : 'px-4 flex items-center justify-between gap-2.5'}`}>
+              : 'border-b border-slate-200/70'
+        } ${isCollapsed ? 'px-3 flex items-center justify-center' : 'px-4 flex items-center justify-between gap-2'}`}>
           {isCollapsed ? (
-            <div className="flex flex-col items-center gap-2">
-              <button 
-                onClick={toggleCollapse}
-                title="Expandir menú"
-                className={`w-11 h-11 rounded-full border overflow-hidden flex items-center justify-center shadow-xs transition-all cursor-pointer group ${
-                  isDarkSidebar 
-                    ? 'border-slate-800 bg-slate-900 text-white' 
-                    : isBrandSidebar 
-                      ? 'border-white/20 bg-white/10 text-white' 
-                      : 'border-slate-100 bg-[#EEF4FF] text-blue-600'
-                }`}
-              >
-                {logoUrl ? (
-                  <img src={logoUrl} alt={restaurantName} className="w-full h-full object-cover" />
-                ) : (
-                  <span className="font-black text-sm group-hover:scale-110 transition-transform">
-                    {restaurantName.charAt(0).toUpperCase()}
-                  </span>
-                )}
-              </button>
-            </div>
+            <button 
+              onClick={toggleCollapse}
+              title="Expandir menú"
+              className={`w-9 h-9 rounded-xl border overflow-hidden flex items-center justify-center transition-all cursor-pointer group ${
+                isDarkSidebar 
+                  ? 'border-slate-800 bg-slate-900 text-white' 
+                  : isBrandSidebar 
+                    ? 'border-white/20 bg-white/10 text-white' 
+                    : 'border-brand-soft bg-brand-soft text-brand'
+              }`}
+            >
+              {logoUrl ? (
+                <img src={logoUrl} alt={restaurantName} className="w-full h-full object-cover" />
+              ) : (
+                <span className="font-extrabold text-sm">
+                  {restaurantName.charAt(0).toUpperCase()}
+                </span>
+              )}
+            </button>
           ) : (
             <>
-              <div className="flex items-center gap-3 min-w-0 flex-1">
-                {/* Circular Brand Avatar */}
-                <div className={`w-11 h-11 rounded-full border overflow-hidden flex items-center justify-center shadow-xs shrink-0 ${
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                <div className={`w-9 h-9 rounded-xl border overflow-hidden flex items-center justify-center shrink-0 ${
                   isDarkSidebar 
                     ? 'border-slate-800 bg-slate-900 text-white' 
                     : isBrandSidebar 
                       ? 'border-white/20 bg-white/10 text-white' 
-                      : 'border-slate-100 bg-[#EEF4FF] text-blue-600'
+                      : 'border-brand-soft bg-brand-soft text-brand'
                 }`}>
                   {logoUrl ? (
                     <img src={logoUrl} alt={restaurantName} className="w-full h-full object-cover" />
                   ) : (
-                    <span className="font-black text-base">
+                    <span className="font-extrabold text-sm">
                       {restaurantName.charAt(0).toUpperCase()}
                     </span>
                   )}
                 </div>
 
-                {/* Brand Name & Tagline */}
                 <div className="min-w-0 flex-1">
-                  <h1 className={`font-black text-sm tracking-tight truncate leading-tight ${
+                  <h1 className={`font-bold text-[13px] tracking-tight truncate leading-tight ${
                     isDarkSidebar || isBrandSidebar ? 'text-white' : 'text-slate-900'
                   }`}>
                     {restaurantName}
                   </h1>
-                  <p className={`text-[9.5px] font-bold tracking-wider uppercase truncate mt-0.5 ${
-                    isDarkSidebar ? 'text-slate-400' : isBrandSidebar ? 'text-white/70' : 'text-slate-400'
+                  <p className={`text-[10px] font-semibold tracking-wider uppercase truncate mt-0.5 ${
+                    isDarkSidebar ? 'text-slate-400' : isBrandSidebar ? 'text-white/75' : 'text-slate-400'
                   }`}>
                     {slogan}
                   </p>
                 </div>
               </div>
 
-              {/* Collapse Round Button */}
               <button 
                 onClick={toggleCollapse}
-                className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors shrink-0 ${
+                className={`w-6 h-6 rounded-lg flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
                   isDarkSidebar 
                     ? 'bg-slate-800 hover:bg-slate-700 text-slate-300' 
                     : isBrandSidebar 
                       ? 'bg-white/20 hover:bg-white/30 text-white' 
-                      : 'bg-slate-100 hover:bg-slate-200 text-slate-500'
+                      : 'hover:bg-slate-100 text-slate-400 hover:text-slate-700'
                 }`}
                 title="Contraer menú"
               >
-                <ChevronLeft size={15} strokeWidth={2.5} />
+                <ChevronLeft size={14} strokeWidth={2.2} />
               </button>
             </>
           )}
         </div>
 
         {/* Scrollable Navigation Sections */}
-        <nav className="flex-1 overflow-y-auto px-3 py-2 scrollbar-none space-y-3">
+        <nav className="flex-1 overflow-y-auto px-2.5 py-3 scrollbar-none space-y-4">
           {visibleSections.map((section, sectionIdx) => (
             <div key={section.category} className="space-y-0.5">
-              {/* Section Header or Divider */}
               {!isCollapsed ? (
-                <div className={`text-[10px] font-bold tracking-wider px-3.5 uppercase ${
+                <div className={`text-[10px] font-bold tracking-wider px-3 uppercase pb-1 ${
                   isDarkSidebar ? 'text-slate-500' : isBrandSidebar ? 'text-white/60' : 'text-slate-400'
-                } ${sectionIdx === 0 ? 'pt-1.5 pb-1.5' : 'pt-3 pb-1.5'}`}>
+                }`}>
                   {section.category}
                 </div>
               ) : (
-                sectionIdx > 0 && <div className={`w-8 mx-auto my-2 border-t ${
-                  isDarkSidebar ? 'border-slate-800' : isBrandSidebar ? 'border-white/20' : 'border-slate-200/60'
+                sectionIdx > 0 && <div className={`w-7 mx-auto my-2 border-t ${
+                  isDarkSidebar ? 'border-slate-800' : isBrandSidebar ? 'border-white/20' : 'border-slate-200/70'
                 }`} />
               )}
 
-              {/* Section Items */}
               {section.items.map((item) => {
                 const isSelected = activeView === item.id;
                 const hasBadge = !!item.badge;
@@ -576,69 +574,78 @@ export default function Sidebar({
 
                 const buttonClass = isSelected
                   ? isBrandSidebar
-                    ? 'bg-white text-slate-900 font-black shadow-md'
+                    ? 'bg-white text-slate-900 font-bold shadow-2xs'
                     : isDarkSidebar
-                      ? 'bg-blue-600 text-white font-bold shadow-lg shadow-blue-600/30'
-                      : 'bg-blue-600 text-white font-bold shadow-md shadow-blue-500/20'
+                      ? 'bg-blue-600/20 text-blue-400 font-semibold border border-blue-500/20'
+                      : 'font-semibold border'
                   : isBrandSidebar
-                    ? 'text-white/80 hover:bg-white/15 hover:text-white font-medium'
+                    ? 'text-white/80 hover:bg-white/15 hover:text-white font-medium border border-transparent'
                     : isDarkSidebar
-                      ? 'text-slate-400 hover:bg-slate-800/60 hover:text-white font-medium'
-                      : 'text-slate-600 font-medium hover:bg-slate-100/80 hover:text-slate-900';
+                      ? 'text-slate-400 hover:bg-slate-800/60 hover:text-white font-medium border border-transparent'
+                      : 'text-slate-600 font-medium hover:bg-slate-50 hover:text-slate-900 border border-transparent';
+
+                const lightSelectedStyle = isSelected && !isBrandSidebar && !isDarkSidebar
+                  ? {
+                      backgroundColor: `${safeBrandColor}12`,
+                      borderColor: `${safeBrandColor}25`,
+                      color: safeBrandColor
+                    }
+                  : undefined;
 
                 return (
                   <button
                     key={item.id}
                     onClick={() => onViewChange(item.id)}
                     title={isCollapsed ? item.label : undefined}
-                    style={isSelected && !isBrandSidebar && brandColor ? { backgroundColor: brandColor } : undefined}
-                    className={`w-full flex items-center transition-all relative ${
+                    style={lightSelectedStyle}
+                    className={`w-full flex items-center transition-colors relative cursor-pointer ${
                       isCollapsed 
-                        ? 'justify-center p-2.5 rounded-full my-0.5' 
-                        : 'gap-3.5 px-4 py-2.5 rounded-full my-0.5 text-left'
+                        ? 'justify-center p-2.5 rounded-xl' 
+                        : 'gap-2.5 px-3 py-2 rounded-xl text-left'
                     } ${buttonClass}`}
                   >
-                    {/* Active Curved Left Indicator Accent */}
-                    {isSelected && (
-                      <span className="absolute left-0 bg-white/80 rounded-r-full top-2 bottom-2 w-1" />
-                    )}
-
-                    {/* Icon with notification badge */}
                     <div className="relative shrink-0 flex items-center justify-center">
                       <IconComponent 
-                        size={19} 
+                        size={17} 
+                        style={isSelected && !isBrandSidebar && !isDarkSidebar ? { color: safeBrandColor } : undefined}
                         className={`transition-colors ${
                           isSelected 
-                            ? isBrandSidebar ? 'text-slate-900 stroke-[2.5]' : 'text-white stroke-[2.25]' 
-                            : isDarkSidebar ? 'text-slate-400 stroke-[1.85]' : isBrandSidebar ? 'text-white/80 stroke-[1.85]' : 'text-slate-500 stroke-[1.85]'
+                            ? isBrandSidebar ? 'text-slate-900 stroke-[2.25]' : isDarkSidebar ? 'text-blue-400 stroke-[2.25]' : 'stroke-[2.2]' 
+                            : isDarkSidebar ? 'text-slate-400 stroke-[1.85]' : isBrandSidebar ? 'text-white/80 stroke-[1.85]' : 'text-slate-400 stroke-[1.85]'
                         }`} 
                       />
-                      {hasBadge && (
-                        <span className={`absolute -top-1.5 -right-1.5 rounded-full flex items-center justify-center font-black leading-none ${
+                      {hasBadge && isCollapsed && (
+                        <span className={`absolute -top-1 -right-1 rounded-full flex items-center justify-center font-bold leading-none ${
                           isDot 
-                            ? 'w-2 h-2 bg-emerald-400 ring-2 ring-blue-600' 
-                            : 'text-[8.5px] min-w-4 h-4 px-1 bg-rose-500 text-white ring-2 ring-white shadow-xs'
+                            ? 'w-2 h-2 bg-emerald-500 ring-2 ring-white' 
+                            : 'text-[8.5px] min-w-4 h-4 px-1 bg-rose-500 text-white ring-2 ring-white'
                         }`}>
                           {!isDot && item.badge}
                         </span>
                       )}
                     </div>
 
-                    {/* Label */}
                     {!isCollapsed && (
-                      <span className={`text-xs truncate tracking-tight ${
-                        isSelected 
-                          ? isBrandSidebar ? 'font-black text-slate-900' : 'font-bold text-white' 
-                          : 'font-medium'
-                      }`}>
+                      <span className="text-[13px] truncate tracking-tight flex-1">
                         {item.label}
                       </span>
                     )}
 
-                    {/* Clock-in badge indicator for "Mi Turno" */}
+                    {!isCollapsed && hasBadge && (
+                      <span className={`ml-auto text-[10px] font-bold px-1.5 py-0.5 rounded-md tabular-nums shrink-0 ${
+                        isDot
+                          ? 'w-2 h-2 p-0 rounded-full bg-emerald-500'
+                          : isSelected
+                            ? 'bg-rose-500 text-white'
+                            : 'bg-rose-50 text-rose-600 border border-rose-200/70'
+                      }`}>
+                        {!isDot && item.badge}
+                      </span>
+                    )}
+
                     {!isCollapsed && item.id === 'my_shift' && role !== 'admin' && (
-                      <span className={`ml-auto text-[9px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
-                        hasActiveClockIn ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800 animate-pulse'
+                      <span className={`ml-auto text-[10px] font-bold px-2 py-0.5 rounded-md shrink-0 ${
+                        hasActiveClockIn ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
                       }`}>
                         {hasActiveClockIn ? 'En Turno' : 'Fichar'}
                       </span>
@@ -650,51 +657,50 @@ export default function Sidebar({
           ))}
         </nav>
 
-        {/* Bottom Section: Divider, Sound Toggle, Logout & Footer Branding */}
-        <div className="px-3 pt-1 pb-3 shrink-0 space-y-1">
-          {/* Subtle Divider */}
-          <div className="border-t border-slate-100/90 my-1.5 mx-1" />
-
-          {/* Sound Toggle (Exact match: Green speaker) */}
+        {/* Bottom Section: Divider, Sound Toggle, Logout */}
+        <div className={`px-2.5 pt-2 pb-3 shrink-0 space-y-0.5 border-t ${
+          isDarkSidebar ? 'border-slate-800/70' : isBrandSidebar ? 'border-white/15' : 'border-slate-200/70'
+        }`}>
           <button
             onClick={toggleSound}
             title={soundEnabled ? 'Silenciar sonidos del sistema' : 'Activar sonidos del sistema'}
-            className={`w-full flex items-center transition-colors rounded-2xl ${
+            className={`w-full flex items-center transition-colors rounded-xl cursor-pointer ${
               isCollapsed 
                 ? 'justify-center p-2.5 hover:bg-slate-50' 
-                : 'gap-3 px-3.5 py-2.5 hover:bg-slate-50 text-left'
+                : 'gap-2.5 px-3 py-2 hover:bg-slate-50 text-left'
             }`}
           >
             <div className="shrink-0 flex items-center justify-center">
               {soundEnabled ? (
-                <Volume2 size={20} className="text-emerald-500 stroke-[2.25]" />
+                <Volume2 size={17} className="text-emerald-600 stroke-[2]" />
               ) : (
-                <VolumeX size={20} className="text-slate-400 stroke-[2.25]" />
+                <VolumeX size={17} className="text-slate-400 stroke-[2]" />
               )}
             </div>
             {!isCollapsed && (
-              <span className="text-xs font-semibold text-slate-700 truncate">
-                {soundEnabled ? 'Sonido Activado' : 'Sonido Silenciado'}
+              <span className={`text-xs font-semibold truncate ${
+                isDarkSidebar || isBrandSidebar ? 'text-slate-200' : 'text-emerald-700'
+              }`}>
+                {soundEnabled ? 'Sonido & Alertas' : 'Sonido Silenciado'}
               </span>
             )}
           </button>
 
-          {/* Cerrar Sesión (Exact match: Red logout button) */}
           <button
             id="desktop-logout-btn"
             onClick={onLogout}
             title="Cerrar Sesión"
-            className={`w-full flex items-center transition-colors rounded-2xl ${
+            className={`w-full flex items-center transition-colors rounded-xl cursor-pointer ${
               isCollapsed 
                 ? 'justify-center p-2.5 hover:bg-rose-50 text-rose-600' 
-                : 'gap-3 px-3.5 py-2.5 hover:bg-rose-50 text-left text-rose-600 font-bold'
+                : 'gap-2.5 px-3 py-2 hover:bg-rose-50 text-left text-rose-600'
             }`}
           >
             <div className="shrink-0 flex items-center justify-center">
-              <LogOut size={20} className="text-rose-500 stroke-[2.25]" />
+              <LogOut size={17} className="text-rose-500 stroke-[2]" />
             </div>
             {!isCollapsed && (
-              <span className="text-xs font-bold text-rose-600 truncate">
+              <span className="text-xs font-semibold text-rose-600 truncate">
                 Cerrar Sesión
               </span>
             )}
@@ -798,7 +804,7 @@ export default function Sidebar({
                   {/* Sheet Header matching Screenshot 2 */}
                   <div className="flex items-center justify-between pb-3.5 border-b border-slate-100 mb-3.5 shrink-0">
                     <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+                      <div className="w-10 h-10 rounded-2xl bg-brand-soft text-brand flex items-center justify-center shrink-0">
                         <Sparkles size={20} className="stroke-[2.2]" />
                       </div>
                       <div>
@@ -822,11 +828,11 @@ export default function Sidebar({
                         key={tool.id}
                         onClick={tool.action}
                         className={`w-full bg-slate-50/70 hover:bg-slate-100/90 border rounded-2xl p-3.5 flex items-center gap-3.5 transition-all text-left cursor-pointer group ${
-                          activeView === tool.id ? 'border-blue-400 bg-blue-50/50 shadow-2xs' : 'border-slate-100/90'
+                          activeView === tool.id ? 'border-brand bg-brand-soft shadow-2xs' : 'border-slate-100/90'
                         }`}
                       >
                         <div className="w-11 h-11 rounded-xl bg-white shadow-2xs border border-slate-100/90 flex items-center justify-center text-slate-700 shrink-0 group-hover:scale-105 transition-transform">
-                          <tool.icon size={22} className={activeView === tool.id ? 'text-blue-600' : 'text-slate-700 stroke-[1.8]'} />
+                          <tool.icon size={22} className={activeView === tool.id ? 'text-brand' : 'text-slate-700 stroke-[1.8]'} />
                         </div>
                         <div className="flex-1 overflow-hidden">
                           <h4 className="text-sm font-bold text-slate-900 leading-snug truncate">{tool.title}</h4>

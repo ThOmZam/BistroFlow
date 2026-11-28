@@ -54,7 +54,7 @@ const DEFAULT_PROMOTIONS: Promotion[] = [
 export default function PromotionsBanner({ onPromoClick, categories, promotions = [] }: PromotionsBannerProps) {
   const [currentIndex, setCurrentIndex] = useState(0);
 
-  const displayPromotions = promotions && promotions.length > 0 ? promotions : DEFAULT_PROMOTIONS;
+  const displayPromotions = promotions || [];
 
   // Auto-slide loop
   useEffect(() => {

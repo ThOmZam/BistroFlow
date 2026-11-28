@@ -27,6 +27,7 @@ import {
 import { useRestaurantData } from '../hooks/useRestaurantData';
 import { useCurrency } from '../context/CurrencyContext';
 import { motion, AnimatePresence } from 'motion/react';
+import ERPPageHeader from '../components/ERPPageHeader';
 
 interface MyShiftViewProps {
   currentUser: User & { employeeId: string };
@@ -416,15 +417,16 @@ export default function MyShiftView({ currentUser }: MyShiftViewProps) {
 
 
   return (
-    <div className="w-full flex-1 flex flex-col space-y-6 pb-16 min-h-full">
-      <header className="mb-8">
-        <h2 className="text-2xl font-black tracking-tight text-slate-900">Mi Control de Asistencia</h2>
-        <p className="text-slate-400 text-sm mt-1">Registra tu jornada de trabajo y revisa tus horarios.</p>
-      </header>
+    <div className="w-full flex-1 flex flex-col space-y-5 pb-16 min-h-full">
+      <ERPPageHeader
+        icon={<Clock size={20} />}
+        title="Mi Turno y Perfil"
+        subtitle="Control de asistencia, fichaje con PIN y resumen de jornada"
+      />
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* LEFT COLUMN: RELOJ MARCADOR TERMINAL (CÁMERA + PINPAD) */}
-        <div className="lg:col-span-6 bg-white p-6 rounded-[32px] border border-slate-100 shadow-sm flex flex-col gap-6">
+        <div className="lg:col-span-6 bg-white p-6 rounded-2xl border border-slate-200/80 shadow-2xs flex flex-col gap-6">
           <div className="flex flex-col gap-4 border-b border-slate-100 pb-4">
             <div className="flex items-center justify-between bg-slate-50 p-4 rounded-2xl border border-slate-100">
               <div className="flex items-center gap-3">

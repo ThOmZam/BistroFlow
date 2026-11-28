@@ -1,10 +1,64 @@
 @import "tailwindcss";
 
+:root {
+  --brand: #2563eb;
+}
+
+@layer base {
+  body {
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: #F8FAFC;
+    color: #0F172A;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Dynamic brand color utilities synced from Ajustes (settings.brandColor) */
+.bg-brand {
+  background-color: var(--brand);
+}
+.bg-brand-soft {
+  background-color: color-mix(in srgb, var(--brand) 10%, transparent);
+}
+.text-brand {
+  color: var(--brand);
+}
+.border-brand {
+  border-color: var(--brand);
+}
+.border-brand-soft {
+  border-color: color-mix(in srgb, var(--brand) 22%, transparent);
+}
+.btn-brand {
+  background-color: var(--brand);
+  color: #ffffff;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--brand) 28%, transparent);
+  transition: background-color 150ms ease, transform 150ms ease, opacity 150ms ease;
+}
+.btn-brand:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--brand) 88%, #000000);
+}
+.tab-brand-active {
+  background-color: var(--brand);
+  color: #ffffff;
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--brand) 28%, transparent);
+}
+.accent-brand {
+  accent-color: var(--brand);
+}
+
 /* Utility to hide scrollbars on scrollable containers */
-.scrollbar-none::-webkit-scrollbar {
+.scrollbar-none::-webkit-scrollbar,
+.no-scrollbar::-webkit-scrollbar {
   display: none;
 }
-.scrollbar-none {
+.scrollbar-none,
+.no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
@@ -19,6 +73,7 @@ html.dark, body.dark {
 }
 
 /* Main background fields in dark mode */
+html.dark .bg-\[\#F8FAFC\],
 html.dark .bg-\[\#F8F9FA\],
 html.dark .bg-\[\#faf7f2\],
 html.dark .bg-\[\#FAF7F2\] {

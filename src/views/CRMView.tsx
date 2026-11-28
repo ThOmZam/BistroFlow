@@ -39,6 +39,7 @@ import { db } from '../lib/firebase';
 import { motion, AnimatePresence } from 'motion/react';
 import { useBookmarks } from '../lib/bookmarks';
 import { useCurrency } from '../context/CurrencyContext';
+import ERPPageHeader from '../components/ERPPageHeader';
 
 export default function CRMView() {
   const { isBookmarked, toggleBookmark } = useBookmarks();
@@ -514,70 +515,62 @@ export default function CRMView() {
   };
 
   return (
-    <div className="w-full space-y-6 pb-16" id="crm-enterprise-view">
-      
-      {/* SECTION HEADER */}
-      <div className="border-b border-slate-200/60 pb-5 shrink-0 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 sm:pr-40">
-        <div>
-          <span className="text-[10px] uppercase font-black tracking-widest text-indigo-600 bg-indigo-50 px-3 py-1 rounded-full border border-indigo-100 inline-block mb-1.5">
-            Módulo Comercial de Alto Rendimiento
-          </span>
-          <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-slate-900">CRM 360 de Clientes</h1>
-          <p className="text-slate-500 text-xs sm:text-sm mt-0.5">Visión integrada de deudas, valor de vida (LTV), historial de compras y comentarios.</p>
-        </div>
-        
-        {/* Register client trigger */}
-        <div className="flex items-center gap-2.5 shrink-0">
-          <button 
+    <div className="w-full space-y-5 pb-16" id="crm-enterprise-view">
+      <ERPPageHeader
+        icon={<Users size={20} />}
+        title="Clientes y CRM"
+        subtitle="Directorio de clientes, créditos, valor de vida (LTV) e historial"
+        actions={
+          <button
             onClick={() => setIsAddingClient(true)}
-            className="bg-black hover:bg-slate-800 text-white font-bold text-xs px-5 py-2.5 rounded-xl flex items-center gap-2 shadow-md transition-all cursor-pointer"
+            className="btn-brand font-bold text-xs px-4 py-2 rounded-xl flex items-center gap-2 transition-all cursor-pointer"
           >
-            <UserPlus size={16} />
+            <UserPlus size={15} />
             <span>Registrar Cliente</span>
           </button>
-        </div>
-      </div>
+        }
+      />
 
       {/* GLOBAL METRICS / CLIENT METRICS BENTO GRID */}
       {!selectedClient ? (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 shrink-0">
-          <div className="bg-white p-5 rounded-3xl border border-slate-100 shadow-sm flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
-              <Users size={22} />
+          <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3.5">
+            <div className="w-11 h-11 rounded-xl bg-brand-soft text-brand border border-brand-soft flex items-center justify-center shrink-0">
+              <Users size={20} />
             </div>
             <div className="min-w-0">
-              <span className="text-[9px] uppercase font-bold text-slate-400 block tracking-wider truncate">Clientes Totales</span>
-              <span className="text-xl font-black text-slate-900 tracking-tight mt-0.5">{globalMetrics.totalCount}</span>
+              <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider truncate">Clientes Totales</span>
+              <span className="text-xl font-extrabold text-slate-900 tracking-tight mt-0.5 block tabular-nums">{globalMetrics.totalCount}</span>
             </div>
           </div>
 
-          <div className="bg-white p-5 rounded-3xl border border-slate-100 shadow-sm flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
-              <Smile size={22} />
+          <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3.5">
+            <div className="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100/80 flex items-center justify-center shrink-0">
+              <Smile size={20} />
             </div>
             <div className="min-w-0">
-              <span className="text-[9px] uppercase font-bold text-slate-400 block tracking-wider truncate">Índice Satisfacción</span>
-              <span className="text-xl font-black text-emerald-600 tracking-tight mt-0.5">{globalMetrics.happyPercent}%</span>
+              <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider truncate">Índice Satisfacción</span>
+              <span className="text-xl font-extrabold text-emerald-600 tracking-tight mt-0.5 block tabular-nums">{globalMetrics.happyPercent}%</span>
             </div>
           </div>
 
-          <div className="bg-white p-5 rounded-3xl border border-slate-100 shadow-sm flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
-              <Coins size={22} />
+          <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3.5">
+            <div className="w-11 h-11 rounded-xl bg-rose-50 text-rose-600 border border-rose-100/80 flex items-center justify-center shrink-0">
+              <Coins size={20} />
             </div>
             <div className="min-w-0">
-              <span className="text-[9px] uppercase font-bold text-slate-400 block tracking-wider truncate">Cuentas por Cobrar</span>
-              <span className="text-xl font-black text-rose-600 tracking-tight mt-0.5">{formatPrice(globalMetrics.totalDebtAmount)}</span>
+              <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider truncate">Cuentas por Cobrar</span>
+              <span className="text-xl font-extrabold text-rose-600 tracking-tight mt-0.5 block tabular-nums">{formatPrice(globalMetrics.totalDebtAmount)}</span>
             </div>
           </div>
 
-          <div className="bg-white p-5 rounded-3xl border border-slate-100 shadow-sm flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-sky-50 text-sky-600 flex items-center justify-center shrink-0">
-              <TrendingUp size={22} />
+          <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3.5">
+            <div className="w-11 h-11 rounded-xl bg-sky-50 text-sky-600 border border-sky-100/80 flex items-center justify-center shrink-0">
+              <TrendingUp size={20} />
             </div>
             <div className="min-w-0">
-              <span className="text-[9px] uppercase font-bold text-slate-400 block tracking-wider truncate">LTV Promedio</span>
-              <span className="text-xl font-black text-slate-900 tracking-tight mt-0.5">{formatPrice(globalMetrics.averageLTV)}</span>
+              <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider truncate">LTV Promedio</span>
+              <span className="text-xl font-extrabold text-slate-900 tracking-tight mt-0.5 block tabular-nums">{formatPrice(globalMetrics.averageLTV)}</span>
             </div>
           </div>
         </div>
@@ -588,8 +581,8 @@ export default function CRMView() {
         {!selectedClient ? (
           <>
             {/* SEARCH, SORTING & FILTERS CONTAINER */}
-            <div className="bg-white p-5 rounded-3xl border border-slate-100 shadow-sm space-y-4 mb-6 shrink-0">
-              <div className="flex flex-col md:flex-row gap-4 items-center justify-between">
+            <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/80 shadow-2xs space-y-4 mb-5 shrink-0">
+              <div className="flex flex-col md:flex-row gap-3 items-center justify-between">
                 
                 {/* Search Input */}
                 <div className="relative w-full md:max-w-md">
@@ -599,12 +592,12 @@ export default function CRMView() {
                     placeholder="Buscar por nombre, teléfono, dirección..."
                     value={searchQuery}
                     onChange={e => setSearchQuery(e.target.value)}
-                    className="w-full pl-10 pr-10 py-2.5 bg-slate-50 border border-slate-200/60 focus:border-black outline-none rounded-xl text-xs font-semibold placeholder:text-slate-400 transition-colors"
+                    className="w-full pl-10 pr-9 py-2.5 bg-slate-50/80 border border-slate-200/80 focus:bg-white focus:border-blue-500 outline-none rounded-xl text-xs sm:text-sm font-medium placeholder:text-slate-400 transition-colors"
                   />
                   {searchQuery && (
                     <button 
                       onClick={() => setSearchQuery('')}
-                      className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-black font-extrabold text-xs"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 font-extrabold text-xs"
                     >
                       ✕
                     </button>
@@ -612,13 +605,13 @@ export default function CRMView() {
                 </div>
 
                 {/* Order selector */}
-                <div className="flex items-center gap-1.5 self-end md:self-auto text-xs font-bold text-slate-500">
-                  <ArrowUpDown size={13} className="text-slate-400" />
-                  <span className="text-slate-400">Ordenar por:</span>
+                <div className="flex items-center gap-2 self-end md:self-auto text-xs font-semibold text-slate-500">
+                  <ArrowUpDown size={14} className="text-slate-400" />
+                  <span className="text-slate-500">Ordenar por:</span>
                   <select
                     value={orderByField}
                     onChange={e => setOrderByField(e.target.value as any)}
-                    className="bg-slate-50 px-3 py-1.5 border border-slate-200/60 rounded-xl text-slate-700 outline-none cursor-pointer hover:text-black font-extrabold text-xs"
+                    className="bg-slate-50 px-3 py-2 border border-slate-200/80 rounded-xl text-slate-800 outline-none cursor-pointer hover:border-slate-300 font-bold text-xs"
                   >
                     <option value="name">Nombre A-Z</option>
                     <option value="spend">Mayor Consumo ({currencySymbol})</option>
@@ -630,23 +623,23 @@ export default function CRMView() {
 
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-slate-100/60">
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
                 {/* Quick Filters Horizontal list */}
-                <div className="flex gap-1.5 overflow-x-auto pb-1 scrollbar-hide text-xs">
+                <div className="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar text-xs">
                   {[
                     { id: 'all', label: 'Todos los Clientes' },
-                    { id: 'vip', label: '⭐ VIP' },
-                    { id: 'debtors', label: '⚠️ Con Deuda' },
-                    { id: 'frequent', label: '🔄 Frecuentes' },
-                    { id: 'new', label: '📅 Nuevos' }
+                    { id: 'vip', label: 'VIP' },
+                    { id: 'debtors', label: 'Con Deuda' },
+                    { id: 'frequent', label: 'Frecuentes' },
+                    { id: 'new', label: 'Nuevos' }
                   ].map(tab => (
                     <button
                       key={tab.id}
                       onClick={() => setActiveFilter(tab.id as any)}
-                      className={`px-4 py-2 rounded-full font-black border uppercase tracking-wider whitespace-nowrap transition-all text-[10px] ${
+                      className={`px-3 py-1.5 rounded-lg font-bold border whitespace-nowrap transition-all text-xs cursor-pointer ${
                         activeFilter === tab.id
-                          ? 'bg-black text-white border-black shadow-sm'
-                          : 'bg-slate-50 text-slate-500 border-slate-200/50 hover:bg-slate-100 hover:text-slate-700'
+                          ? 'tab-brand-active border-brand'
+                          : 'bg-slate-50 text-slate-600 border-slate-200/80 hover:bg-slate-100 hover:text-slate-900'
                       }`}
                     >
                       {tab.label}

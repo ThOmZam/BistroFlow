@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { collection, addDoc, updateDoc, deleteDoc, doc, setDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
-import { useRestaurantData, DEFAULT_COUPONS, DEFAULT_FLASH_DEALS } from '../hooks/useRestaurantData';
+import { useRestaurantData } from '../hooks/useRestaurantData';
 import { Coupon, FlashDeal, MenuItem } from '../types';
 import { useCurrency } from '../context/CurrencyContext';
 import { logAction } from '../lib/logger';
@@ -33,6 +33,8 @@ import {
   Filter
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+import ERPPageHeader from '../components/ERPPageHeader';
+import ERPSubMenuTabs from '../components/ERPSubMenuTabs';
 
 export default function MarketingView({ currentUser }: { currentUser?: any }) {
   const { coupons, flashDeals, menu, settings } = useRestaurantData();
@@ -359,164 +361,118 @@ export default function MarketingView({ currentUser }: { currentUser?: any }) {
   const activeCouponsCount = coupons.filter(c => c.status === 'active' && (!c.expiresAt || new Date(c.expiresAt).getTime() > currentTime)).length;
 
   return (
-    <div className="w-full flex-1 flex flex-col space-y-6 pb-12 min-h-full">
-      {/* Top Header */}
-      <header className="border-b border-slate-200/60 pb-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shrink-0">
-        <div>
-          <span className="text-[10px] uppercase tracking-widest font-black text-rose-600 bg-rose-50 px-3 py-1 rounded-full border border-rose-100 inline-block mb-1.5">
-            Módulo de Crecimiento y Fidelización
-          </span>
-          <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-slate-900 flex items-center gap-2.5">
-            <Flame className="text-rose-500 fill-rose-500" size={28} />
-            <span>Marketing, Descuentos & Cupones</span>
-          </h2>
-          <p className="text-slate-500 text-xs sm:text-sm mt-0.5">
-            Crea ofertas especiales por tiempo limitado con temporizador en vivo y cupones de descuento automáticos.
-          </p>
-        </div>
-
-        {/* Global Quick Action */}
-        <div className="flex items-center gap-2 self-end sm:self-auto">
-          {activeTab === 'flash_deals' ? (
+    <div className="w-full flex-1 flex flex-col space-y-5 pb-12 min-h-full">
+      <ERPPageHeader
+        icon={<Sparkles size={20} />}
+        title="Cupones & Promociones"
+        subtitle="Ofertas flash en tiempo real y cupones de descuento automáticos"
+        actions={
+          activeTab === 'flash_deals' ? (
             <button
               onClick={handleOpenCreateFlash}
-              className="flex items-center gap-2 px-5 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-2xl font-black text-xs shadow-md shadow-rose-600/20 hover:scale-105 transition-all cursor-pointer"
+              className="flex items-center gap-2 px-4 py-2 btn-brand rounded-xl font-bold text-xs cursor-pointer"
             >
-              <Zap size={16} />
-              + Crear Descuento Flash
+              <Zap size={15} />
+              <span>Crear Descuento Flash</span>
             </button>
           ) : (
             <button
               onClick={handleOpenCreateCoupon}
-              className="flex items-center gap-2 px-5 py-2.5 bg-black hover:bg-slate-800 text-white rounded-2xl font-black text-xs shadow-md shadow-black/10 hover:scale-105 transition-all cursor-pointer"
+              className="flex items-center gap-2 px-4 py-2 btn-brand rounded-xl font-bold text-xs cursor-pointer"
             >
-              <Plus size={16} />
-              + Crear Nuevo Cupón
+              <Plus size={15} />
+              <span>Crear Nuevo Cupón</span>
             </button>
-          )}
-        </div>
-      </header>
+          )
+        }
+      />
 
       {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white p-5 rounded-3xl border border-slate-100 shadow-xs flex items-center gap-4">
-          <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center font-bold">
-            <Zap size={24} />
+        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3.5">
+          <div className="w-11 h-11 rounded-xl bg-rose-50 text-rose-600 border border-rose-100/80 flex items-center justify-center shrink-0">
+            <Zap size={20} />
           </div>
-          <div>
+          <div className="min-w-0">
             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Ofertas Flash Vivas</span>
-            <span className="text-2xl font-black text-slate-900">{activeFlashCount}</span>
-            <span className="text-[10px] text-emerald-600 font-bold block mt-0.5">Con cuenta regresiva activa</span>
+            <span className="text-xl font-extrabold text-slate-900 tabular-nums block">{activeFlashCount}</span>
+            <span className="text-[10px] text-emerald-600 font-semibold block mt-0.5">Cuenta regresiva activa</span>
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-3xl border border-slate-100 shadow-xs flex items-center gap-4">
-          <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center font-bold">
-            <Ticket size={24} />
+        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3.5">
+          <div className="w-11 h-11 rounded-xl bg-brand-soft text-brand border border-brand-soft flex items-center justify-center shrink-0">
+            <Ticket size={20} />
           </div>
-          <div>
+          <div className="min-w-0">
             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Cupones Activos</span>
-            <span className="text-2xl font-black text-slate-900">{activeCouponsCount}</span>
-            <span className="text-[10px] text-indigo-600 font-bold block mt-0.5">Disponibles para canje</span>
+            <span className="text-xl font-extrabold text-slate-900 tabular-nums block">{activeCouponsCount}</span>
+            <span className="text-[10px] text-brand font-semibold block mt-0.5">Disponibles para canje</span>
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-3xl border border-slate-100 shadow-xs flex items-center gap-4">
-          <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center font-bold">
-            <Users size={24} />
+        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3.5">
+          <div className="w-11 h-11 rounded-xl bg-amber-50 text-amber-600 border border-amber-100/80 flex items-center justify-center shrink-0">
+            <Users size={20} />
           </div>
-          <div>
+          <div className="min-w-0">
             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Canjes Totales</span>
-            <span className="text-2xl font-black text-slate-900">{totalCouponsUsed}</span>
+            <span className="text-xl font-extrabold text-slate-900 tabular-nums block">{totalCouponsUsed}</span>
             <span className="text-[10px] text-slate-500 font-medium block mt-0.5">Clientes beneficiados</span>
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-3xl border border-slate-100 shadow-xs flex items-center gap-4">
-          <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold">
-            <Percent size={24} />
+        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3.5">
+          <div className="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100/80 flex items-center justify-center shrink-0">
+            <Percent size={20} />
           </div>
-          <div>
+          <div className="min-w-0">
             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Canal Delivery & Salón</span>
-            <span className="text-xl font-black text-slate-900">100% Sincronizado</span>
-            <span className="text-[10px] text-emerald-600 font-bold block mt-0.5">Validación server-side</span>
+            <span className="text-lg font-extrabold text-slate-900 block">100% Sincronizado</span>
+            <span className="text-[10px] text-emerald-600 font-semibold block mt-0.5">Validación automática</span>
           </div>
         </div>
       </div>
 
-      {/* Tabs Switcher */}
-      <div className="flex border-b border-slate-200/80 gap-2 sm:gap-6 overflow-x-auto shrink-0">
-        <button
-          onClick={() => setActiveTab('flash_deals')}
-          className={`pb-3 px-3 sm:px-4 text-xs sm:text-sm font-black whitespace-nowrap transition-colors flex items-center gap-2 cursor-pointer ${
-            activeTab === 'flash_deals'
-              ? 'border-b-2 border-rose-600 text-rose-600'
-              : 'text-slate-400 hover:text-slate-800'
-          }`}
-        >
-          <Zap size={16} />
-          <span>Ofertas por Tiempo Limitado (Flash Deals)</span>
-          <span className="text-[10px] px-2 py-0.5 bg-rose-50 text-rose-600 rounded-full font-bold">
-            {flashDeals.length}
-          </span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('coupons')}
-          className={`pb-3 px-3 sm:px-4 text-xs sm:text-sm font-black whitespace-nowrap transition-colors flex items-center gap-2 cursor-pointer ${
-            activeTab === 'coupons'
-              ? 'border-b-2 border-indigo-600 text-indigo-600'
-              : 'text-slate-400 hover:text-slate-800'
-          }`}
-        >
-          <Ticket size={16} />
-          <span>Cupones de Descuento Promocionales</span>
-          <span className="text-[10px] px-2 py-0.5 bg-indigo-50 text-indigo-600 rounded-full font-bold">
-            {coupons.length}
-          </span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('analytics')}
-          className={`pb-3 px-3 sm:px-4 text-xs sm:text-sm font-black whitespace-nowrap transition-colors flex items-center gap-2 cursor-pointer ${
-            activeTab === 'analytics'
-              ? 'border-b-2 border-black text-black'
-              : 'text-slate-400 hover:text-slate-800'
-          }`}
-        >
-          <TrendingUp size={16} />
-          <span>Métricas & Retorno</span>
-        </button>
-      </div>
+      {/* Tabs Switcher (White Rounded-2xl Bar) */}
+      <ERPSubMenuTabs
+        activeId={activeTab}
+        onChange={(id) => setActiveTab(id as any)}
+        tabs={[
+          { id: 'flash_deals', label: 'Ofertas Flash', icon: <Zap size={14} />, badge: flashDeals.length },
+          { id: 'coupons', label: 'Cupones de Descuento', icon: <Ticket size={14} />, badge: coupons.length },
+          { id: 'analytics', label: 'Métricas & Retorno', icon: <TrendingUp size={14} /> }
+        ]}
+      />
 
       {/* TAB 1: FLASH DEALS (DESCUENTOS POR TIEMPO LIMITADO) */}
       {activeTab === 'flash_deals' && (
-        <div className="space-y-6 flex-1 flex flex-col">
-          <div className="bg-rose-50/60 border border-rose-100 rounded-3xl p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shrink-0">
+        <div className="space-y-5 flex-1 flex flex-col">
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 shadow-2xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shrink-0">
             <div className="flex items-center gap-3.5">
-              <div className="w-10 h-10 rounded-2xl bg-rose-600 text-white flex items-center justify-center font-black shrink-0">
-                ⚡
+              <div className="w-10 h-10 rounded-xl bg-brand-soft text-brand border border-brand-soft flex items-center justify-center shrink-0">
+                <Zap size={18} />
               </div>
               <div>
                 <h4 className="font-extrabold text-slate-900 text-sm">
-                  ¿Cómo funcionan las Ofertas Flash por Tiempo Limitado?
+                  Ofertas Flash por Tiempo Limitado
                 </h4>
-                <p className="text-xs text-slate-600 leading-relaxed mt-0.5">
-                  Aparecen en la parte superior del menú con un <strong>reloj de cuenta regresiva en vivo</strong>. Al cumplirse el plazo programado, la oferta expira automáticamente sin intervención manual.
+                <p className="text-xs text-slate-500 leading-relaxed mt-0.5">
+                  Aparecen en la parte superior del menú con <strong>reloj de cuenta regresiva en vivo</strong> y expiran automáticamente al finalizar el plazo.
                 </p>
               </div>
             </div>
 
             <button
               onClick={handleOpenCreateFlash}
-              className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-black text-xs shrink-0 cursor-pointer"
+              className="px-4 py-2 btn-brand rounded-xl font-bold text-xs shrink-0 cursor-pointer"
             >
               + Nueva Oferta Flash
             </button>
           </div>
 
           {flashDeals.length === 0 ? (
-            <div className="text-center py-16 bg-white rounded-3xl border border-slate-100 p-8 space-y-4 flex-1 flex flex-col items-center justify-center">
+            <div className="text-center py-16 bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-8 space-y-4 flex-1 flex flex-col items-center justify-center">
               <div className="w-16 h-16 bg-rose-50 text-rose-500 rounded-full flex items-center justify-center mx-auto">
                 <Zap size={32} />
               </div>

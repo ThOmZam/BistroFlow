@@ -84,6 +84,7 @@ import { db } from '../lib/firebase';
 import { useRestaurantData } from '../hooks/useRestaurantData';
 import { useCurrency } from '../context/CurrencyContext';
 import CurrencySelector from '../components/CurrencySelector';
+import ERPPageHeader from '../components/ERPPageHeader';
 
 type AdminTab = 'intel' | 'payroll' | 'crm' | 'config' | 'payments';
 
@@ -476,105 +477,96 @@ export default function AdminView({ currentUser }: { currentUser?: any }) {
 
   return (
     <div className="w-full flex-1 flex flex-col space-y-6 pb-16 min-h-full">
-      {/* Tab Navigation header */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center border-b border-slate-200/60 pb-5 mb-8 gap-4">
-        <div>
-          <span className="text-[10px] uppercase font-black tracking-widest text-indigo-600 bg-indigo-50 px-3 py-1 rounded-full border border-indigo-100 inline-block mb-1.5">Módulo Analítico • Administración</span>
-          <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-slate-900 flex items-center gap-2">
-            Inteligencia de Negocio
-          </h2>
-          <p className="text-slate-500 text-xs sm:text-sm mt-0.5">Métricas de rendimiento, tiempos de ciclo de servicio y matriz de ingeniería de menú.</p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <CurrencySelector variant="compact" />
-        </div>
-      </div>
+      <ERPPageHeader
+        icon={<TrendingUp size={20} />}
+        title="Estadísticas & Inteligencia ERP"
+        subtitle="Métricas de rendimiento, tiempos de ciclo e ingeniería de menú"
+        actions={<CurrencySelector variant="compact" />}
+      />
 
       {/* TAB CONTENT: INTEL (METRICS & MENU) */}
-      <div className="space-y-10">
-        <div className="space-y-10">
+      <div className="space-y-6">
+        <div className="space-y-6">
           {/* KPI Cards */}
           <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEndAdmin}>
             <SortableContext items={adminWidgetOrder} strategy={rectSortingStrategy}>
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
                 {adminWidgetOrder.map(widgetId => (
                   <SortableItem key={widgetId} id={widgetId} className="h-full cursor-grab active:cursor-grabbing">
                     {widgetId === 'ticket' && <KPICard title="Ticket Promedio" value={formatPrice(metrics.ticketPromedio)} sub="Frecuencia real" icon={Hash} />}
                     {widgetId === 'orders' && <KPICard title="Órdenes Totales" value={metrics.deliveryCount + metrics.pickupCount + metrics.salonCount} sub="Pedidos cerrados" icon={Users} />}
-                    {widgetId === 'items' && <KPICard title="Artículos / Ticket" value={metrics.articulosPorTicket.toFixed(1)} sub="Variedad" icon={Zap} />}
-                    {widgetId === 'revenue' && <KPICard title="Venta Facturada" value={formatPrice(metrics.totalRevenue)} sub="Total hoy" icon={TrendingUp} />}
+                    {widgetId === 'items' && <KPICard title="Artículos / Ticket" value={metrics.articulosPorTicket.toFixed(1)} sub="Variedad promedio" icon={Zap} />}
+                    {widgetId === 'revenue' && <KPICard title="Venta Facturada" value={formatPrice(metrics.totalRevenue)} sub="Total acumulado" icon={TrendingUp} />}
                   </SortableItem>
                 ))}
               </div>
             </SortableContext>
           </DndContext>
 
-          {/* TIEMPO PROMEDIO DE PEDIDO KPI Board */}
-          <div className="bg-slate-900 text-white p-8 rounded-[36px] shadow-xl border border-slate-800">
-            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6">
+          {/* TIEMPO PROMEDIO DE PEDIDO KPI Board (Light Enterprise Style) */}
+          <div className="bg-white p-6 rounded-2xl shadow-2xs border border-slate-200/80">
+            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 mb-5">
               <div>
-                <span className="text-[10px] uppercase font-black tracking-widest text-indigo-300 block mb-1">Rendimiento de Servicio</span>
-                <h3 className="text-xl font-extrabold tracking-tight">Tiempo Promedio de Pedido (Principio a Fin)</h3>
-                <p className="text-slate-400 text-xs mt-0.5">Medición del ciclo de vida del pedido desde que se abre la cuenta hasta su cobro definitivo.</p>
+                <h3 className="text-base font-extrabold tracking-tight text-slate-900">Tiempo Promedio de Pedido (Principio a Fin)</h3>
+                <p className="text-slate-500 text-xs mt-0.5">Medición del ciclo de vida del pedido desde la apertura hasta su cobro definitivo.</p>
               </div>
-              <div className="flex gap-2 items-center bg-white/10 px-3 py-1.5 rounded-full text-[10px] font-bold font-mono">
-                <Clock size={12} className="text-amber-400" />
-                <span>Tiempos de Ciclo Activos</span>
+              <div className="flex gap-1.5 items-center bg-slate-50 border border-slate-200/80 px-3 py-1.5 rounded-xl text-[11px] font-bold text-slate-600">
+                <Clock size={13} className="text-brand" />
+                <span>Tiempos de Ciclo</span>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               {/* Delivery */}
-              <div className="bg-white/5 border border-white/10 p-6 rounded-3xl flex items-center justify-between hover:bg-white/10 transition-all duration-300">
+              <div className="bg-slate-50/70 border border-slate-200/70 p-5 rounded-2xl flex items-center justify-between hover:border-slate-300 transition-colors">
                 <div>
-                  <span className="text-[10px] text-indigo-300 uppercase font-black block tracking-wider">🛵 Delivery</span>
-                  <div className="text-4xl font-black text-white mt-1.5">{metrics.avgDeliveryTime} <span className="text-base font-medium">min</span></div>
-                  <span className="text-[10px] text-slate-400 block mt-1">Meta: &lt; 40 min</span>
+                  <span className="text-[10px] text-slate-500 uppercase font-bold block tracking-wider">Delivery a Domicilio</span>
+                  <div className="text-3xl font-extrabold text-slate-900 mt-1 tabular-nums">{metrics.avgDeliveryTime} <span className="text-sm font-semibold text-slate-400">min</span></div>
+                  <span className="text-[11px] text-slate-500 block mt-1">Meta: &lt; 40 min</span>
                 </div>
-                <div className={`w-12 h-12 rounded-2xl flex items-center justify-center ${metrics.avgDeliveryTime <= 40 ? 'bg-emerald-500/10 text-emerald-400' : 'bg-rose-500/10 text-rose-400'}`}>
-                  <Clock size={24} />
+                <div className={`w-11 h-11 rounded-xl border flex items-center justify-center ${metrics.avgDeliveryTime <= 40 ? 'bg-emerald-50 text-emerald-600 border-emerald-100' : 'bg-rose-50 text-rose-600 border-rose-100'}`}>
+                  <Clock size={20} />
                 </div>
               </div>
 
               {/* Pickup */}
-              <div className="bg-white/5 border border-white/10 p-6 rounded-3xl flex items-center justify-between hover:bg-white/10 transition-all duration-300">
+              <div className="bg-slate-50/70 border border-slate-200/70 p-5 rounded-2xl flex items-center justify-between hover:border-slate-300 transition-colors">
                 <div>
-                  <span className="text-[10px] text-indigo-300 uppercase font-black block tracking-wider">🛍️ Pickup / Retiro</span>
-                  <div className="text-4xl font-black text-white mt-1.5">{metrics.avgPickupTime} <span className="text-base font-medium">min</span></div>
-                  <span className="text-[10px] text-slate-400 block mt-1">Meta: &lt; 25 min</span>
+                  <span className="text-[10px] text-slate-500 uppercase font-bold block tracking-wider">Pickup / Retiro</span>
+                  <div className="text-3xl font-extrabold text-slate-900 mt-1 tabular-nums">{metrics.avgPickupTime} <span className="text-sm font-semibold text-slate-400">min</span></div>
+                  <span className="text-[11px] text-slate-500 block mt-1">Meta: &lt; 25 min</span>
                 </div>
-                <div className={`w-12 h-12 rounded-2xl flex items-center justify-center ${metrics.avgPickupTime <= 25 ? 'bg-emerald-500/10 text-emerald-400' : 'bg-rose-500/10 text-rose-400'}`}>
-                  <Clock size={24} />
+                <div className={`w-11 h-11 rounded-xl border flex items-center justify-center ${metrics.avgPickupTime <= 25 ? 'bg-emerald-50 text-emerald-600 border-emerald-100' : 'bg-rose-50 text-rose-600 border-rose-100'}`}>
+                  <Clock size={20} />
                 </div>
               </div>
 
               {/* Mesa */}
-              <div className="bg-white/5 border border-white/10 p-6 rounded-3xl flex items-center justify-between hover:bg-white/10 transition-all duration-300">
+              <div className="bg-slate-50/70 border border-slate-200/70 p-5 rounded-2xl flex items-center justify-between hover:border-slate-300 transition-colors">
                 <div>
-                  <span className="text-[10px] text-indigo-300 uppercase font-black block tracking-wider">🍽️ Consumo en Mesa</span>
-                  <div className="text-4xl font-black text-white mt-1.5">{metrics.avgMesaTime} <span className="text-base font-medium">min</span></div>
-                  <span className="text-[10px] text-slate-400 block mt-1">Meta: &lt; 35 min</span>
+                  <span className="text-[10px] text-slate-500 uppercase font-bold block tracking-wider">Consumo en Mesa</span>
+                  <div className="text-3xl font-extrabold text-slate-900 mt-1 tabular-nums">{metrics.avgMesaTime} <span className="text-sm font-semibold text-slate-400">min</span></div>
+                  <span className="text-[11px] text-slate-500 block mt-1">Meta: &lt; 35 min</span>
                 </div>
-                <div className={`w-12 h-12 rounded-2xl flex items-center justify-center ${metrics.avgMesaTime <= 35 ? 'bg-emerald-500/10 text-emerald-400' : 'bg-rose-500/10 text-rose-400'}`}>
-                  <Clock size={24} />
+                <div className={`w-11 h-11 rounded-xl border flex items-center justify-center ${metrics.avgMesaTime <= 35 ? 'bg-emerald-50 text-emerald-600 border-emerald-100' : 'bg-rose-50 text-rose-600 border-rose-100'}`}>
+                  <Clock size={20} />
                 </div>
               </div>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-10">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Menu engineering chart */}
-            <div className="bg-white p-8 rounded-[36px] border border-slate-100 shadow-sm">
-              <div className="flex items-center justify-between mb-8">
+            <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-2xs">
+              <div className="flex items-center justify-between mb-6">
                 <div>
-                  <h3 className="font-extrabold text-sm text-slate-800 uppercase tracking-widest">Ingeniería de Menú</h3>
+                  <h3 className="font-extrabold text-sm text-slate-900">Ingeniería de Menú</h3>
                   <p className="text-slate-400 text-xs">Rentabilidad vs Popularidad del Plato</p>
                 </div>
-                <span className="px-3 py-1 bg-emerald-50 text-emerald-600 rounded-full text-[10px] font-black uppercase">Realtime</span>
+                <span className="px-2.5 py-1 bg-emerald-50 text-emerald-700 border border-emerald-100 rounded-lg text-[10px] font-bold uppercase">Tiempo Real</span>
               </div>
               
-              <div className="h-[300px] w-full">
+              <div className="h-[280px] w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <ScatterChart margin={{ top: 20, right: 20, bottom: 20, left: 20 }}>
                     <XAxis type="number" dataKey="popularity" name="Popularidad" hide />
@@ -596,7 +588,7 @@ export default function AdminView({ currentUser }: { currentUser?: any }) {
                       {metrics.chartData.map((entry, index) => (
                         <Cell 
                           key={`cell-${index}`} 
-                          fill={entry.margin > 70 ? (entry.popularity > 50 ? '#2ED573' : '#ffa502') : (entry.popularity > 50 ? '#1e90ff' : '#FF4757')} 
+                          fill={entry.margin > 70 ? (entry.popularity > 50 ? '#10b981' : '#f59e0b') : (entry.popularity > 50 ? '#2563eb' : '#ef4444')} 
                         />
                       ))}
                     </Scatter>
@@ -604,73 +596,75 @@ export default function AdminView({ currentUser }: { currentUser?: any }) {
                 </ResponsiveContainer>
               </div>
 
-              <div className="grid grid-cols-2 gap-4 mt-6">
-                <div className="p-4 bg-slate-50 rounded-2xl">
-                  <span className="text-[9px] font-bold text-slate-400 uppercase">Top Ventas (Estrella)</span>
-                  <p className="font-bold text-xs mt-1 text-slate-800 truncate">{metrics.topEstrella}</p>
+              <div className="grid grid-cols-2 gap-3 mt-5">
+                <div className="p-3.5 bg-slate-50 border border-slate-100 rounded-xl">
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Top Ventas (Estrella)</span>
+                  <p className="font-bold text-xs mt-1 text-slate-900 truncate">{metrics.topEstrella}</p>
                 </div>
-                <div className="p-4 bg-slate-50 rounded-2xl">
-                  <span className="text-[9px] font-bold text-slate-400 uppercase">Baja Rotación</span>
-                  <p className="font-bold text-xs mt-1 text-slate-800 truncate">{metrics.bajaRotacion}</p>
+                <div className="p-3.5 bg-slate-50 border border-slate-100 rounded-xl">
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Baja Rotación</span>
+                  <p className="font-bold text-xs mt-1 text-slate-900 truncate">{metrics.bajaRotacion}</p>
                 </div>
               </div>
             </div>
 
-            {/* Sales channels ratio */}
-            <div className="bg-slate-900 text-white p-8 rounded-[36px] shadow-sm flex flex-col justify-between">
+            {/* Sales channels ratio (Light Enterprise Style) */}
+            <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-2xs flex flex-col justify-between">
               <div>
-                <h3 className="text-slate-400 text-[10px] uppercase font-bold tracking-widest mb-6">Canales de Facturación</h3>
-                <div className="space-y-6">
-                  <div className="flex items-center justify-between">
+                <div className="mb-5">
+                  <h3 className="font-extrabold text-sm text-slate-900">Canales de Facturación</h3>
+                  <p className="text-xs text-slate-400">Distribución de ingresos por modalidad de atención.</p>
+                </div>
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between p-3.5 bg-slate-50/70 rounded-xl border border-slate-100">
                     <div className="flex items-center gap-3">
-                      <div className="w-9 h-9 bg-slate-800 rounded-xl flex items-center justify-center"><ShoppingBag size={16} /></div>
+                      <div className="w-9 h-9 bg-brand-soft text-brand border border-brand-soft rounded-xl flex items-center justify-center"><ShoppingBag size={16} /></div>
                       <div>
-                        <p className="text-xs font-bold">Delivery a Domicilio</p>
-                        <span className="text-[10px] text-slate-500">{metrics.deliveryCount} pedidos</span>
+                        <p className="text-xs font-bold text-slate-900">Delivery a Domicilio</p>
+                        <span className="text-[11px] text-slate-500 tabular-nums">{metrics.deliveryCount} pedidos</span>
                       </div>
                     </div>
-                    <div className="text-right">
-                      <p className="text-xs font-bold text-emerald-400">${metrics.deliverySales.toFixed(2)}</p>
-                      <span className="text-[10px] text-slate-500 font-bold">{metrics.deliveryPercent}%</span>
+                    <div className="text-right tabular-nums">
+                      <p className="text-sm font-extrabold text-emerald-600">{formatPrice(metrics.deliverySales)}</p>
+                      <span className="text-[11px] text-slate-400 font-bold">{metrics.deliveryPercent}%</span>
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between p-3.5 bg-slate-50/70 rounded-xl border border-slate-100">
                     <div className="flex items-center gap-3">
-                      <div className="w-9 h-9 bg-slate-800 rounded-xl flex items-center justify-center"><ShoppingBag size={16} /></div>
+                      <div className="w-9 h-9 bg-amber-50 text-amber-600 border border-amber-100 rounded-xl flex items-center justify-center"><ShoppingBag size={16} /></div>
                       <div>
-                        <p className="text-xs font-bold">Retiro en Local</p>
-                        <span className="text-[10px] text-slate-500">{metrics.pickupCount} pedidos</span>
+                        <p className="text-xs font-bold text-slate-900">Retiro en Local</p>
+                        <span className="text-[11px] text-slate-500 tabular-nums">{metrics.pickupCount} pedidos</span>
                       </div>
                     </div>
-                    <div className="text-right">
-                      <p className="text-xs font-bold text-emerald-400">${metrics.pickupSales.toFixed(2)}</p>
-                      <span className="text-[10px] text-slate-500 font-bold">{metrics.pickupPercent}%</span>
+                    <div className="text-right tabular-nums">
+                      <p className="text-sm font-extrabold text-emerald-600">{formatPrice(metrics.pickupSales)}</p>
+                      <span className="text-[11px] text-slate-400 font-bold">{metrics.pickupPercent}%</span>
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between p-3.5 bg-slate-50/70 rounded-xl border border-slate-100">
                     <div className="flex items-center gap-3">
-                      <div className="w-9 h-9 bg-slate-800 rounded-xl flex items-center justify-center"><Utensils size={16} /></div>
+                      <div className="w-9 h-9 bg-indigo-50 text-indigo-600 border border-indigo-100 rounded-xl flex items-center justify-center"><Utensils size={16} /></div>
                       <div>
-                        <p className="text-xs font-bold">Consumo en Salón</p>
-                        <span className="text-[10px] text-slate-500">{metrics.salonCount} pedidos</span>
+                        <p className="text-xs font-bold text-slate-900">Consumo en Salón</p>
+                        <span className="text-[11px] text-slate-500 tabular-nums">{metrics.salonCount} pedidos</span>
                       </div>
                     </div>
-                    <div className="text-right">
-                      <p className="text-xs font-bold text-emerald-400">${metrics.salonSales.toFixed(2)}</p>
-                      <span className="text-[10px] text-slate-500 font-bold">{metrics.salonPercent}%</span>
+                    <div className="text-right tabular-nums">
+                      <p className="text-sm font-extrabold text-emerald-600">{formatPrice(metrics.salonSales)}</p>
+                      <span className="text-[11px] text-slate-400 font-bold">{metrics.salonPercent}%</span>
                     </div>
                   </div>
                 </div>
               </div>
 
-              <div className="p-4 bg-slate-800 rounded-2xl border border-slate-700/50 mt-10">
+              <div className="p-4 bg-brand-soft rounded-xl border border-brand-soft mt-6">
                 <div className="flex items-center gap-1.5 mb-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-indigo-400" />
-                  <span className="text-[10px] font-black uppercase text-indigo-300">Resumen Automático</span>
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-brand">Resumen Operativo</span>
                 </div>
-                <p className="text-xs text-slate-400 leading-relaxed">
+                <p className="text-xs text-slate-600 leading-relaxed">
                   {metrics.deliverySales >= metrics.salonSales 
                     ? 'El delivery es tu canal principal actualmente. Asegura que los horarios de atención y despacho estén al día.'
                     : 'La mayor parte de los ingresos proviene del salón físico. Apoya a los meseros en horas pico.'}
@@ -689,16 +683,18 @@ export default function AdminView({ currentUser }: { currentUser?: any }) {
 
 function KPICard({ title, value, sub, icon: Icon }: any) {
   return (
-    <div className="bg-white p-6 rounded-[32px] border border-slate-100 shadow-sm flex flex-col justify-between">
-      <div>
-        <div className="w-10 h-10 bg-slate-50 rounded-2xl flex items-center justify-center mb-4">
-          <Icon size={18} className="text-slate-400" />
+    <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex flex-col justify-between h-full">
+      <div className="flex items-start justify-between gap-2 mb-3">
+        <span className="text-[10px] uppercase tracking-wider text-slate-400 font-bold">{title}</span>
+        <div className="w-9 h-9 bg-brand-soft text-brand border border-brand-soft rounded-xl flex items-center justify-center shrink-0">
+          <Icon size={16} />
         </div>
-        <span className="text-[10px] uppercase tracking-wider text-slate-400 font-bold block">{title}</span>
-        <div className="text-2xl font-black mt-1 text-slate-900">{value}</div>
       </div>
-      <div className="text-[9px] font-bold text-emerald-500 mt-2 flex items-center bg-emerald-50/50 w-fit px-2 py-0.5 rounded-md">
-        <TrendingUp size={10} className="mr-0.5" /> {sub}
+      <div>
+        <div className="text-2xl font-extrabold text-slate-900 tabular-nums">{value}</div>
+        <div className="text-[11px] font-semibold text-emerald-600 mt-1.5 flex items-center gap-1">
+          <TrendingUp size={11} /> <span>{sub}</span>
+        </div>
       </div>
     </div>
   );
@@ -721,28 +717,25 @@ function FeedbackAdminSection() {
     : '5.0';
 
   return (
-    <div className="bg-white rounded-[32px] p-8 border border-slate-100 shadow-sm space-y-6">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-slate-100 pb-5">
+    <div className="bg-white rounded-2xl p-6 border border-slate-200/80 shadow-2xs space-y-5">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-slate-100 pb-4">
         <div>
-          <span className="text-[10px] uppercase font-black tracking-widest text-amber-600 bg-amber-50 px-3 py-1 rounded-full border border-amber-100 inline-block mb-1.5">
-            Encuestas Express (Calificaciones)
-          </span>
-          <h3 className="text-xl font-extrabold text-slate-900 flex items-center gap-2">
-            <span>⭐ Satisfacción y Calificaciones</span>
+          <h3 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
+            <span>Satisfacción y Calificaciones</span>
           </h3>
           <p className="text-slate-500 text-xs mt-0.5">Respuestas en tiempo real recopiladas al cerrar comanda o pago.</p>
         </div>
 
-        <div className="flex items-center gap-4 bg-slate-50 px-5 py-3 rounded-2xl border border-slate-100">
-          <div className="flex items-center gap-1">
-            <Star className="text-amber-400 fill-amber-400" size={24} />
-            <span className="text-2xl font-black text-slate-900">{avgRating}</span>
+        <div className="flex items-center gap-4 bg-slate-50 px-4 py-2.5 rounded-xl border border-slate-200/70 tabular-nums">
+          <div className="flex items-center gap-1.5">
+            <Star className="text-amber-400 fill-amber-400" size={20} />
+            <span className="text-xl font-extrabold text-slate-900">{avgRating}</span>
             <span className="text-xs text-slate-400 font-bold">/ 5.0</span>
           </div>
-          <div className="h-8 w-px bg-slate-200" />
+          <div className="h-7 w-px bg-slate-200" />
           <div>
-            <span className="text-xs font-black text-slate-800 block">{totalReviews}</span>
-            <span className="text-[10px] font-bold text-slate-400">Encuestas Totales</span>
+            <span className="text-xs font-extrabold text-slate-800 block">{totalReviews}</span>
+            <span className="text-[10px] font-semibold text-slate-400">Encuestas</span>
           </div>
         </div>
       </div>

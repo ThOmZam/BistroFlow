@@ -200,8 +200,26 @@ export default function App() {
 
   const bgTheme = (settings as any)?.bgTheme || 'kinetic';
   const sidebarTheme = (settings as any)?.sidebarTheme || 'minimalist';
+  const rawBrandColor = (settings as any)?.brandColor || localStorage.getItem('restaurant_brand_color') || '#2563eb';
   
   const isDarkApp = bgTheme === 'dark_luxury' || sidebarTheme === 'dark';
+
+  useEffect(() => {
+    const applyBrandVar = () => {
+      const current = localStorage.getItem('restaurant_brand_color') || (settings as any)?.brandColor || '#2563eb';
+      const normalized = (!current || current.toLowerCase() === '#ffffff' || current.toLowerCase() === '#fff' || current.toLowerCase() === 'white')
+        ? '#2563eb'
+        : current;
+      document.documentElement.style.setProperty('--brand', normalized);
+    };
+    applyBrandVar();
+    window.addEventListener('settings_updated', applyBrandVar);
+    window.addEventListener('storage', applyBrandVar);
+    return () => {
+      window.removeEventListener('settings_updated', applyBrandVar);
+      window.removeEventListener('storage', applyBrandVar);
+    };
+  }, [rawBrandColor]);
 
   useEffect(() => {
     if (isDarkApp) {
@@ -240,7 +258,7 @@ export default function App() {
       ? 'bg-[#FAF7F2] text-slate-900' 
       : bgTheme === 'pure_white' 
         ? 'bg-[#FFFFFF] text-slate-900' 
-        : 'bg-[#F8F9FA] text-slate-900';
+        : 'bg-[#F8FAFC] text-slate-900';
 
   return (
     <div className={`flex flex-col md:flex-row h-screen h-[100dvh] overflow-hidden font-sans transition-colors ${appBgClass}`}>
@@ -249,9 +267,9 @@ export default function App() {
         onLogout={handleLogout} 
         activeView={activeView}
         onViewChange={setActiveView}
-        restaurantName={settings?.restaurantName || 'BistroFlow'}
+        restaurantName={settings?.restaurantName || 'Mi Restaurante'}
         logoUrl={(settings as any)?.logoUrl || ''}
-        slogan={(settings as any)?.slogan || (settings as any)?.tagline || 'SISTEMA GASTRONÓMICO & POS'}
+        slogan={(settings as any)?.slogan || (settings as any)?.tagline || 'ADMIN ERP · POS'}
         hasActiveClockIn={hasActiveClockIn}
       />
       
@@ -264,7 +282,7 @@ export default function App() {
           currentUser={currentUser}
           activeView={activeView}
           onViewChange={setActiveView}
-          restaurantName={settings?.restaurantName || 'Q\' Sandwich'}
+          restaurantName={settings?.restaurantName || 'Mi Restaurante'}
           logoUrl={(settings as any)?.logoUrl || ''}
         />
 
@@ -274,8 +292,8 @@ export default function App() {
           isInsideTable 
             ? 'p-0 overflow-hidden' 
             : activeView === 'kds'
-              ? 'overflow-auto p-2 sm:p-4 md:p-6 pb-20 md:pb-6'
-              : 'overflow-auto p-4 sm:p-6 md:p-8 pb-28 md:pb-8'
+              ? 'overflow-auto p-2 sm:p-4 md:p-5 pb-20 md:pb-6'
+              : 'overflow-auto p-4 sm:p-6 md:p-7 pb-28 md:pb-8'
         }`}>
 
         {isBlockedByClockIn ? (

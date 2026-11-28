@@ -175,7 +175,7 @@ export function useRestaurantData() {
     zelleEmail: 'pagos@bistroflow.com',
     zelleName: 'BistroFlow SL',
     whatsappPhone: '+584121234567',
-    restaurantName: localStorage.getItem('restaurant_name') || "Q' Sandwich",
+    restaurantName: localStorage.getItem('restaurant_name') || 'Mi Restaurante',
     logoUrl: localStorage.getItem('restaurant_logo') || '',
     slogan: localStorage.getItem('restaurant_slogan') || 'SISTEMA GASTRONÓMICO & POS',
     rif: localStorage.getItem('restaurant_rif') || '',
@@ -184,8 +184,8 @@ export function useRestaurantData() {
     whatsappUrl: localStorage.getItem('restaurant_whatsapp_link') || '',
     facebookUrl: localStorage.getItem('restaurant_facebook') || '',
     websiteUrl: localStorage.getItem('restaurant_website') || '',
-    restaurantPhone: '+584121234567',
-    restaurantAddress: 'Caracas, Venezuela',
+    restaurantPhone: localStorage.getItem('restaurant_phone') || '',
+    restaurantAddress: localStorage.getItem('restaurant_address') || '',
     brandColor: localStorage.getItem('restaurant_brand_color') || '#2563eb',
     sidebarTheme: (localStorage.getItem('restaurant_sidebar_theme') as any) || 'minimalist',
     bgTheme: (localStorage.getItem('restaurant_bg_theme') as any) || 'kinetic',
@@ -253,19 +253,11 @@ export function useRestaurantData() {
     });
 
     const unsubCoupons = onSnapshot(collection(db, 'coupons'), (snap) => {
-      if (snap.empty) {
-        setCoupons(DEFAULT_COUPONS);
-      } else {
-        setCoupons(snap.docs.map(d => ({ ...d.data(), id: d.id } as Coupon)));
-      }
+      setCoupons(snap.docs.map(d => ({ ...d.data(), id: d.id } as Coupon)));
     });
 
     const unsubFlashDeals = onSnapshot(collection(db, 'flash_deals'), (snap) => {
-      if (snap.empty) {
-        setFlashDeals(DEFAULT_FLASH_DEALS);
-      } else {
-        setFlashDeals(snap.docs.map(d => ({ ...d.data(), id: d.id } as FlashDeal)));
-      }
+      setFlashDeals(snap.docs.map(d => ({ ...d.data(), id: d.id } as FlashDeal)));
     });
 
     const unsubSessions = onSnapshot(
@@ -294,17 +286,17 @@ export function useRestaurantData() {
           zelleEmail: data.zelleEmail || 'pagos@bistroflow.com',
           zelleName: data.zelleName || 'BistroFlow SL',
           whatsappPhone: data.whatsappPhone || '+584121234567',
-          restaurantName: data.restaurantName || localStorage.getItem('restaurant_name') || "Q' Sandwich",
-          logoUrl: data.logoUrl || localStorage.getItem('restaurant_logo') || '',
-          slogan: data.slogan || data.tagline || localStorage.getItem('restaurant_slogan') || 'SISTEMA GASTRONÓMICO & POS',
-          rif: data.rif || localStorage.getItem('restaurant_rif') || '',
-          instagramUrl: data.instagramUrl || localStorage.getItem('restaurant_instagram') || '',
-          tiktokUrl: data.tiktokUrl || localStorage.getItem('restaurant_tiktok') || '',
-          whatsappUrl: data.whatsappUrl || localStorage.getItem('restaurant_whatsapp_link') || '',
-          facebookUrl: data.facebookUrl || localStorage.getItem('restaurant_facebook') || '',
-          websiteUrl: data.websiteUrl || localStorage.getItem('restaurant_website') || '',
-          restaurantPhone: data.restaurantPhone || '+584121234567',
-          restaurantAddress: data.restaurantAddress || 'Caracas, Venezuela',
+          restaurantName: data.restaurantName !== undefined ? data.restaurantName : (localStorage.getItem('restaurant_name') || 'Mi Restaurante'),
+          logoUrl: data.logoUrl !== undefined ? data.logoUrl : (localStorage.getItem('restaurant_logo') || ''),
+          slogan: data.slogan !== undefined ? data.slogan : (data.tagline !== undefined ? data.tagline : (localStorage.getItem('restaurant_slogan') || 'SISTEMA GASTRONÓMICO & POS')),
+          rif: data.rif !== undefined ? data.rif : (localStorage.getItem('restaurant_rif') || ''),
+          instagramUrl: data.instagramUrl !== undefined ? data.instagramUrl : (localStorage.getItem('restaurant_instagram') || ''),
+          tiktokUrl: data.tiktokUrl !== undefined ? data.tiktokUrl : (localStorage.getItem('restaurant_tiktok') || ''),
+          whatsappUrl: data.whatsappUrl !== undefined ? data.whatsappUrl : (localStorage.getItem('restaurant_whatsapp_link') || ''),
+          facebookUrl: data.facebookUrl !== undefined ? data.facebookUrl : (localStorage.getItem('restaurant_facebook') || ''),
+          websiteUrl: data.websiteUrl !== undefined ? data.websiteUrl : (localStorage.getItem('restaurant_website') || ''),
+          restaurantPhone: data.restaurantPhone !== undefined ? data.restaurantPhone : (localStorage.getItem('restaurant_phone') || ''),
+          restaurantAddress: data.restaurantAddress !== undefined ? data.restaurantAddress : (localStorage.getItem('restaurant_address') || ''),
           brandColor: data.brandColor || localStorage.getItem('restaurant_brand_color') || '#2563eb',
           sidebarTheme: data.sidebarTheme || localStorage.getItem('restaurant_sidebar_theme') || 'minimalist',
           bgTheme: data.bgTheme || localStorage.getItem('restaurant_bg_theme') || 'kinetic',
@@ -357,15 +349,17 @@ export function useRestaurantData() {
         } as any);
 
         // Persist local copy for instant offline and reload restoration
-        if (data.restaurantName) localStorage.setItem('restaurant_name', data.restaurantName);
-        if (data.logoUrl) localStorage.setItem('restaurant_logo', data.logoUrl);
-        if (data.slogan || data.tagline) localStorage.setItem('restaurant_slogan', data.slogan || data.tagline);
-        if (data.rif) localStorage.setItem('restaurant_rif', data.rif);
-        if (data.instagramUrl) localStorage.setItem('restaurant_instagram', data.instagramUrl);
-        if (data.tiktokUrl) localStorage.setItem('restaurant_tiktok', data.tiktokUrl);
-        if (data.whatsappUrl) localStorage.setItem('restaurant_whatsapp_link', data.whatsappUrl);
-        if (data.facebookUrl) localStorage.setItem('restaurant_facebook', data.facebookUrl);
-        if (data.websiteUrl) localStorage.setItem('restaurant_website', data.websiteUrl);
+        if (data.restaurantName !== undefined) localStorage.setItem('restaurant_name', data.restaurantName);
+        if (data.logoUrl !== undefined) localStorage.setItem('restaurant_logo', data.logoUrl);
+        if (data.slogan !== undefined || data.tagline !== undefined) localStorage.setItem('restaurant_slogan', data.slogan ?? data.tagline ?? '');
+        if (data.rif !== undefined) localStorage.setItem('restaurant_rif', data.rif);
+        if (data.instagramUrl !== undefined) localStorage.setItem('restaurant_instagram', data.instagramUrl);
+        if (data.tiktokUrl !== undefined) localStorage.setItem('restaurant_tiktok', data.tiktokUrl);
+        if (data.whatsappUrl !== undefined) localStorage.setItem('restaurant_whatsapp_link', data.whatsappUrl);
+        if (data.facebookUrl !== undefined) localStorage.setItem('restaurant_facebook', data.facebookUrl);
+        if (data.websiteUrl !== undefined) localStorage.setItem('restaurant_website', data.websiteUrl);
+        if (data.restaurantPhone !== undefined) localStorage.setItem('restaurant_phone', data.restaurantPhone);
+        if (data.restaurantAddress !== undefined) localStorage.setItem('restaurant_address', data.restaurantAddress);
         if (data.brandColor) localStorage.setItem('restaurant_brand_color', data.brandColor);
         if (data.sidebarTheme) localStorage.setItem('restaurant_sidebar_theme', data.sidebarTheme);
         if (data.bgTheme) localStorage.setItem('restaurant_bg_theme', data.bgTheme);
@@ -375,15 +369,17 @@ export function useRestaurantData() {
     const handleSettingsEvent = () => {
       setSettings(prev => ({
         ...prev,
-        restaurantName: localStorage.getItem('restaurant_name') || prev.restaurantName,
-        logoUrl: localStorage.getItem('restaurant_logo') || prev.logoUrl,
-        slogan: localStorage.getItem('restaurant_slogan') || prev.slogan,
-        rif: localStorage.getItem('restaurant_rif') || prev.rif,
-        instagramUrl: localStorage.getItem('restaurant_instagram') || prev.instagramUrl,
-        tiktokUrl: localStorage.getItem('restaurant_tiktok') || prev.tiktokUrl,
-        whatsappUrl: localStorage.getItem('restaurant_whatsapp_link') || prev.whatsappUrl,
-        facebookUrl: localStorage.getItem('restaurant_facebook') || prev.facebookUrl,
-        websiteUrl: localStorage.getItem('restaurant_website') || prev.websiteUrl,
+        restaurantName: localStorage.getItem('restaurant_name') ?? prev.restaurantName,
+        logoUrl: localStorage.getItem('restaurant_logo') ?? prev.logoUrl,
+        slogan: localStorage.getItem('restaurant_slogan') ?? prev.slogan,
+        rif: localStorage.getItem('restaurant_rif') ?? prev.rif,
+        instagramUrl: localStorage.getItem('restaurant_instagram') ?? prev.instagramUrl,
+        tiktokUrl: localStorage.getItem('restaurant_tiktok') ?? prev.tiktokUrl,
+        whatsappUrl: localStorage.getItem('restaurant_whatsapp_link') ?? prev.whatsappUrl,
+        facebookUrl: localStorage.getItem('restaurant_facebook') ?? prev.facebookUrl,
+        websiteUrl: localStorage.getItem('restaurant_website') ?? prev.websiteUrl,
+        restaurantPhone: localStorage.getItem('restaurant_phone') ?? prev.restaurantPhone,
+        restaurantAddress: localStorage.getItem('restaurant_address') ?? prev.restaurantAddress,
         brandColor: localStorage.getItem('restaurant_brand_color') || prev.brandColor,
         sidebarTheme: (localStorage.getItem('restaurant_sidebar_theme') as any) || prev.sidebarTheme,
         bgTheme: (localStorage.getItem('restaurant_bg_theme') as any) || prev.bgTheme,

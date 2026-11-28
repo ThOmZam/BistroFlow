@@ -37,6 +37,8 @@ import {
 import { motion, AnimatePresence } from 'motion/react';
 import { playClickSound, playCashSound, playSuccessSound, playErrorSound } from '../lib/audio';
 import { logAction } from '../lib/logger';
+import ERPPageHeader from '../components/ERPPageHeader';
+import ERPSubMenuTabs from '../components/ERPSubMenuTabs';
 
 interface DeliveryDispatchViewProps {
   currentUser?: any;
@@ -271,135 +273,104 @@ Buen viaje y conduce con precaución. Al entregar, confírmalo en tu panel móvi
   };
 
   return (
-    <div className="w-full space-y-6 pb-20">
-      {/* Top Header */}
-      <header className="border-b border-slate-200/80 pb-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div>
-          <span className="text-[10px] uppercase tracking-widest font-black text-amber-700 bg-amber-50 px-3 py-1 rounded-full border border-amber-200 inline-block mb-1.5">
-            Torre de Control & Flota de Envíos
-          </span>
-          <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-slate-900 flex items-center gap-2">
-            <Truck className="text-amber-500" size={28} />
-            <span>Despacho & Control de Deliverys</span>
-          </h2>
-          <p className="text-slate-500 text-xs sm:text-sm mt-0.5">
-            Asignación exprés de repartidores, notificación instantánea vía WhatsApp con ruta Maps y arqueo de efectivo en caja.
-          </p>
-        </div>
-
-        {/* Quick Driver Stats Pill */}
-        <div className="flex items-center gap-2 bg-white px-4 py-2.5 rounded-2xl border border-slate-200/80 shadow-xs shrink-0">
-          <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center font-black text-sm">
-            {drivers.length}
+    <div className="w-full space-y-5 pb-20">
+      <ERPPageHeader
+        icon={<Truck size={20} />}
+        iconBg="bg-amber-50 text-amber-600 border-amber-100/80"
+        title="Despacho & Deliverys"
+        subtitle="Asignación de repartidores, rutas WhatsApp y arqueo de efectivo"
+        actions={
+          <div className="flex items-center gap-2.5 bg-white px-3.5 py-2 rounded-xl border border-slate-200/80 shadow-2xs shrink-0">
+            <div className="w-7 h-7 rounded-lg bg-amber-50 text-amber-600 border border-amber-100 flex items-center justify-center font-extrabold text-xs tabular-nums">
+              {drivers.length}
+            </div>
+            <div>
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block leading-tight">Repartidores</span>
+              <span className="text-xs font-bold text-slate-800">Flota activa</span>
+            </div>
           </div>
-          <div>
-            <span className="text-[9.5px] font-black uppercase tracking-wider text-slate-400 block leading-tight">Repartidores Activos</span>
-            <span className="text-xs font-bold text-slate-800">Flota disponible</span>
-          </div>
-        </div>
-      </header>
+        }
+      />
 
       {/* KPI Cards Strip */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <div 
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
+        <div
           onClick={() => setActiveTab('pending')}
-          className={`p-4 rounded-3xl border transition-all cursor-pointer ${
-            activeTab === 'pending' ? 'bg-amber-50/70 border-amber-300 ring-2 ring-amber-200/60 shadow-sm' : 'bg-white border-slate-200/80 hover:border-amber-200'
+          className={`p-4 rounded-2xl border transition-all cursor-pointer shadow-2xs ${
+            activeTab === 'pending' ? 'bg-amber-50/70 border-amber-300 ring-1 ring-amber-200' : 'bg-white border-slate-200/80 hover:border-amber-200'
           }`}
         >
-          <div className="flex items-center justify-between mb-1">
-            <span className="text-[10px] font-black uppercase text-amber-800 tracking-wider">Por Despachar</span>
-            <Clock size={16} className="text-amber-500" />
+          <div className="flex items-center justify-between mb-1.5">
+            <span className="text-[10px] font-bold uppercase text-amber-800 tracking-wider">Por Despachar</span>
+            <Clock size={15} className="text-amber-500" />
           </div>
-          <div className="text-2xl sm:text-3xl font-black text-slate-900">{pendingDeliveries.length}</div>
-          <span className="text-[10px] text-slate-400 font-bold block mt-1">Esperando repartidor</span>
+          <div className="text-2xl font-extrabold text-slate-900 tabular-nums">{pendingDeliveries.length}</div>
+          <span className="text-[11px] text-slate-400 font-medium block mt-0.5">Esperando repartidor</span>
         </div>
 
-        <div 
+        <div
           onClick={() => setActiveTab('in_transit')}
-          className={`p-4 rounded-3xl border transition-all cursor-pointer ${
-            activeTab === 'in_transit' ? 'bg-indigo-50/70 border-indigo-300 ring-2 ring-indigo-200/60 shadow-sm' : 'bg-white border-slate-200/80 hover:border-indigo-200'
+          className={`p-4 rounded-2xl border transition-all cursor-pointer shadow-2xs ${
+            activeTab === 'in_transit' ? 'bg-blue-50/70 border-blue-300 ring-1 ring-blue-200' : 'bg-white border-slate-200/80 hover:border-blue-200'
           }`}
         >
-          <div className="flex items-center justify-between mb-1">
-            <span className="text-[10px] font-black uppercase text-indigo-800 tracking-wider">En Ruta (En Camino)</span>
-            <Truck size={16} className="text-indigo-600" />
+          <div className="flex items-center justify-between mb-1.5">
+            <span className="text-[10px] font-bold uppercase text-blue-800 tracking-wider">En Ruta</span>
+            <Truck size={15} className="text-blue-600" />
           </div>
-          <div className="text-2xl sm:text-3xl font-black text-indigo-700">{inTransitDeliveries.length}</div>
-          <span className="text-[10px] text-slate-400 font-bold block mt-1">Repartidores en calle</span>
+          <div className="text-2xl font-extrabold text-blue-700 tabular-nums">{inTransitDeliveries.length}</div>
+          <span className="text-[11px] text-slate-400 font-medium block mt-0.5">Repartidores en calle</span>
         </div>
 
-        <div 
+        <div
           onClick={() => setActiveTab('delivered')}
-          className={`p-4 rounded-3xl border transition-all cursor-pointer ${
-            activeTab === 'delivered' ? 'bg-emerald-50/70 border-emerald-300 ring-2 ring-emerald-200/60 shadow-sm' : 'bg-white border-slate-200/80 hover:border-emerald-200'
+          className={`p-4 rounded-2xl border transition-all cursor-pointer shadow-2xs ${
+            activeTab === 'delivered' ? 'bg-emerald-50/70 border-emerald-300 ring-1 ring-emerald-200' : 'bg-white border-slate-200/80 hover:border-emerald-200'
           }`}
         >
-          <div className="flex items-center justify-between mb-1">
-            <span className="text-[10px] font-black uppercase text-emerald-800 tracking-wider">Entregados Hoy</span>
-            <CheckCircle2 size={16} className="text-emerald-500" />
+          <div className="flex items-center justify-between mb-1.5">
+            <span className="text-[10px] font-bold uppercase text-emerald-800 tracking-wider">Entregados Hoy</span>
+            <CheckCircle2 size={15} className="text-emerald-500" />
           </div>
-          <div className="text-2xl sm:text-3xl font-black text-emerald-700">{deliveredToday.length}</div>
-          <span className="text-[10px] text-slate-400 font-bold block mt-1">Completados con éxito</span>
+          <div className="text-2xl font-extrabold text-emerald-700 tabular-nums">{deliveredToday.length}</div>
+          <span className="text-[11px] text-slate-400 font-medium block mt-0.5">Completados</span>
         </div>
 
-        <div 
+        <div
           onClick={() => setActiveTab('settlement')}
-          className={`p-4 rounded-3xl border transition-all cursor-pointer ${
-            activeTab === 'settlement' ? 'bg-slate-900 text-white border-slate-950 shadow-md' : 'bg-white border-slate-200/80 hover:border-slate-300'
+          className={`p-4 rounded-2xl border transition-all cursor-pointer shadow-2xs ${
+            activeTab === 'settlement' ? 'bg-brand text-white border-brand' : 'bg-white border-slate-200/80 hover:border-slate-300'
           }`}
         >
-          <div className="flex items-center justify-between mb-1">
-            <span className={`text-[10px] font-black uppercase tracking-wider ${activeTab === 'settlement' ? 'text-amber-400' : 'text-slate-500'}`}>
+          <div className="flex items-center justify-between mb-1.5">
+            <span className={`text-[10px] font-bold uppercase tracking-wider ${activeTab === 'settlement' ? 'text-white/80' : 'text-slate-500'}`}>
               Arqueo en Calle
             </span>
-            <Wallet size={16} className={activeTab === 'settlement' ? 'text-amber-400' : 'text-slate-700'} />
+            <Wallet size={15} className={activeTab === 'settlement' ? 'text-white' : 'text-slate-500'} />
           </div>
-          <div className={`text-xl sm:text-2xl font-black font-mono ${activeTab === 'settlement' ? 'text-white' : 'text-slate-900'}`}>
+          <div className={`text-xl sm:text-2xl font-extrabold font-mono tabular-nums ${activeTab === 'settlement' ? 'text-white' : 'text-slate-900'}`}>
             {formatPrice(driverSettlements.reduce((sum, d) => sum + d.totalUnsettledUSD, 0))}
           </div>
-          <span className={`text-[10px] font-bold block mt-1 ${activeTab === 'settlement' ? 'text-slate-300' : 'text-slate-400'}`}>
+          <span className={`text-[10px] font-bold block mt-1 ${activeTab === 'settlement' ? 'text-white/80' : 'text-slate-400'}`}>
             Por recibir en caja
           </span>
         </div>
       </div>
 
-      {/* Tabs Navigation - Full Height Guaranteed */}
-      <div className="w-full flex items-center gap-2.5 overflow-x-auto scrollbar-none py-2 border-b border-slate-200/80 pb-4 shrink-0 min-h-[60px]">
-        {[
-          { id: 'pending', label: 'Por Despachar', count: pendingDeliveries.length, icon: Clock },
-          { id: 'in_transit', label: 'En Ruta / En Camino', count: inTransitDeliveries.length, icon: Truck },
-          { id: 'delivered', label: 'Entregados Hoy', count: deliveredToday.length, icon: CheckCircle2 },
-          { id: 'settlement', label: 'Arqueo & Billeteras Repartidores', count: driverSettlements.filter(d => d.totalUnsettledUSD > 0).length, icon: Wallet }
-        ].map(tab => {
-          const Icon = tab.icon;
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              onClick={() => {
-                playClickSound();
-                setActiveTab(tab.id as any);
-              }}
-              className={`flex items-center gap-2.5 px-5 h-11 rounded-2xl font-black text-xs uppercase tracking-wider transition-all cursor-pointer shrink-0 whitespace-nowrap ${
-                isActive 
-                  ? 'bg-slate-950 text-white shadow-md' 
-                  : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200/80 shadow-xs'
-              }`}
-            >
-              <Icon size={15} className={isActive ? 'text-amber-400' : 'text-slate-400'} />
-              <span>{tab.label}</span>
-              {tab.count > 0 && (
-                <span className={`text-[10px] px-2 py-0.5 rounded-full font-black ${
-                  isActive ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'
-                }`}>
-                  {tab.count}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
+      {/* Tabs Navigation - Unified White ERPSubMenuTabs Bar */}
+      <ERPSubMenuTabs
+        activeId={activeTab}
+        onChange={(id) => {
+          playClickSound();
+          setActiveTab(id as any);
+        }}
+        tabs={[
+          { id: 'pending', label: 'Por Despachar', icon: <Clock size={14} />, badge: pendingDeliveries.length || undefined },
+          { id: 'in_transit', label: 'En Ruta / En Camino', icon: <Truck size={14} />, badge: inTransitDeliveries.length || undefined },
+          { id: 'delivered', label: 'Entregados Hoy', icon: <CheckCircle2 size={14} />, badge: deliveredToday.length || undefined },
+          { id: 'settlement', label: 'Arqueo & Billeteras Repartidores', icon: <Wallet size={14} />, badge: driverSettlements.filter(d => d.totalUnsettledUSD > 0).length || undefined }
+        ]}
+      />
 
       {/* TAB 1: POR DESPACHAR */}
       {activeTab === 'pending' && (

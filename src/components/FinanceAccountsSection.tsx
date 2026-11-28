@@ -390,75 +390,75 @@ export default function FinanceAccountsSection({
         )}
       </AnimatePresence>
 
-      {/* Treasury Header & Primary Actions */}
-      <div className="bg-slate-900 text-white p-6 sm:p-8 rounded-[32px] border border-slate-800 space-y-6">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-          <div>
-            <div className="text-xs font-semibold text-slate-400 mb-1">
-              Tesorería · Cuentas asociadas a métodos de pago
+      {/* Treasury Header & Primary Actions (Reference Frame 005 light white card) */}
+      <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-2xs space-y-5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <Landmark size={18} className="text-emerald-600 shrink-0" />
+              <h3 className="text-base sm:text-lg font-extrabold tracking-tight text-slate-900">
+                Bancos, Cuentas Receptoras y Trazabilidad de Dinero
+              </h3>
             </div>
-            <h3 className="text-2xl font-black tracking-tight text-white">
-              Cuentas, Bancos y Bóvedas Reales
-            </h3>
-            <p className="text-xs text-slate-300 mt-1 max-w-2xl">
-              Saldo disponible real por cuenta, sincronizado automáticamente con cada método de pago en Caja, Finanzas y transferencias internas.
+            <p className="text-xs text-slate-500 mt-1 max-w-2xl">
+              Controla cuánto dinero tienes en cada banco o bóveda, a qué cuenta cae cada método de pago, transferencias entre cuentas y de dónde sale cada egreso.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <button
-              onClick={openCreateAccountModal}
-              className="flex items-center gap-2 px-4 h-11 bg-white/10 hover:bg-white/15 text-white border border-white/15 rounded-xl font-bold text-xs transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Plus size={15} />
-              <span>Nueva Cuenta</span>
-            </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               onClick={() => openTransferModal()}
               disabled={computedAccounts.length < 2}
-              className="flex items-center gap-2 px-5 h-11 bg-emerald-500 hover:bg-emerald-400 text-slate-950 rounded-xl font-black text-xs transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
+              className="flex items-center gap-2 px-4 py-2.5 btn-brand rounded-xl font-bold text-xs cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
             >
-              <ArrowLeftRight size={15} />
+              <ArrowLeftRight size={14} />
               <span>Transferir entre Cuentas</span>
+            </button>
+            <button
+              onClick={openCreateAccountModal}
+              className="flex items-center gap-2 px-4 py-2.5 btn-brand rounded-xl font-bold text-xs cursor-pointer whitespace-nowrap"
+            >
+              <Plus size={14} />
+              <span>+ Nueva Cuenta / Banco</span>
             </button>
           </div>
         </div>
 
         {/* Consolidated Liquid Balance Bar */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-5 border-t border-white/10">
-          <div>
-            <span className="text-[11px] font-semibold text-slate-400 block">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-4 border-t border-slate-100">
+          <div className="bg-emerald-50/60 border border-emerald-200/70 rounded-xl p-4">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 block">
               Disponibilidad Real Total ({computedAccounts.length} cuentas)
             </span>
-            <div className="text-2xl sm:text-3xl font-black font-mono tabular-nums text-emerald-400 mt-1">
+            <div className="text-xl sm:text-2xl font-extrabold font-mono tabular-nums text-emerald-800 mt-1">
               {formatPrice(totalLiquidBalance)}
             </div>
-            <span className="text-xs font-mono tabular-nums text-slate-300 mt-0.5 block">
+            <span className="text-[11px] font-mono tabular-nums text-emerald-700/80 mt-0.5 block">
               {formatBs(toBolivares(totalLiquidBalance))} · Tasa {activeCurrency}: Bs. {safeRate.toFixed(2)}
             </span>
           </div>
 
-          <div>
-            <span className="text-[11px] font-semibold text-slate-400 block">
+          <div className="bg-slate-50/80 border border-slate-200/70 rounded-xl p-4">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
               Cuentas en Divisas ({activeCurrency})
             </span>
-            <div className="text-xl font-black font-mono tabular-nums text-white mt-1">
+            <div className="text-xl font-extrabold font-mono tabular-nums text-slate-900 mt-1">
               {formatPrice(totalForeignAccountsActive)}
             </div>
-            <span className="text-xs font-mono tabular-nums text-slate-400 mt-0.5 block">
-              Equiv. {formatBs(toBolivares(totalForeignAccountsActive))}
+            <span className="text-[11px] font-mono tabular-nums text-slate-500 mt-0.5 block">
+              ≈ {formatBs(toBolivares(totalForeignAccountsActive))}
             </span>
           </div>
 
-          <div>
-            <span className="text-[11px] font-semibold text-slate-400 block">
+          <div className="bg-slate-50/80 border border-slate-200/70 rounded-xl p-4">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
               Cuentas en Bolívares (VES)
             </span>
-            <div className="text-xl font-black font-mono tabular-nums text-white mt-1">
+            <div className="text-xl font-extrabold font-mono tabular-nums text-slate-900 mt-1">
               {formatBs(toBolivares(totalVesAccountsActive))}
             </div>
-            <span className="text-xs font-mono tabular-nums text-slate-400 mt-0.5 block">
-              Equiv. {formatPrice(totalVesAccountsActive)}
+            <span className="text-[11px] font-mono tabular-nums text-slate-500 mt-0.5 block">
+              ≈ {formatPrice(totalVesAccountsActive)}
             </span>
           </div>
         </div>
@@ -487,64 +487,65 @@ export default function FinanceAccountsSection({
         </div>
       )}
 
-      {/* Accounts Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+      {/* Accounts Grid (4-col light reference tiles matching Frame 005) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         {computedAccounts.map(acc => {
           const meta = ACCOUNT_TYPE_META[acc.type] || ACCOUNT_TYPE_META.cash;
-          const Icon = meta.icon;
           const isVesPrimary = acc.displayCurrency === 'VES';
           const isNegative = acc.realBalance < 0;
 
           return (
             <div
               key={acc.id}
-              className="bg-white rounded-[28px] border border-slate-200/90 p-6 flex flex-col justify-between gap-5 hover:border-slate-300 transition-colors"
+              className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-5 flex flex-col justify-between gap-4 hover:border-slate-300 transition-colors"
             >
-              {/* Top Row: Name + Actions */}
-              <div className="space-y-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className={`w-11 h-11 rounded-2xl ${meta.bg} ${meta.text} flex items-center justify-center shrink-0`}>
-                      <Icon size={20} />
-                    </div>
-                    <div className="min-w-0">
-                      <h4 className="font-black text-sm text-slate-900 truncate">{acc.name}</h4>
-                      <p className="text-[11px] text-slate-500 truncate">
-                        {acc.bankOrDetail || meta.label}
-                      </p>
-                    </div>
-                  </div>
+              {/* Top Row: Currency Label + Edit/Delete */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className={`text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-md ${
+                    isVesPrimary
+                      ? 'bg-sky-50 text-sky-700'
+                      : acc.type === 'wallet'
+                        ? 'bg-emerald-50 text-emerald-700'
+                        : 'bg-emerald-50 text-emerald-700'
+                  }`}>
+                    {isVesPrimary ? 'BOLÍVARES (BS.)' : `DÓLARES (${currencySymbol} ${activeCurrency})`}
+                  </span>
 
                   <div className="flex items-center gap-1 shrink-0">
                     <button
                       onClick={() => openEditAccountModal(acc)}
                       title="Editar cuenta / Saldo inicial"
-                      className="p-2 text-slate-400 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
+                      className="px-2 py-1 text-[11px] font-bold text-slate-600 hover:text-slate-900 bg-slate-50 hover:bg-slate-100 border border-slate-200/70 rounded-lg transition-colors cursor-pointer"
                     >
-                      <Edit3 size={14} />
+                      Editar
                     </button>
                     {computedAccounts.length > 1 && (
                       <button
                         onClick={() => handleDeleteAccount(acc)}
                         title="Eliminar cuenta"
-                        className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors cursor-pointer"
+                        className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
                       >
-                        <Trash2 size={14} />
+                        <Trash2 size={13} />
                       </button>
                     )}
                   </div>
                 </div>
 
+                <div className="min-w-0">
+                  <h4 className="font-extrabold text-sm text-slate-900 truncate">{acc.name}</h4>
+                  <p className="text-[11px] text-slate-400 truncate mt-0.5">
+                    {acc.bankOrDetail || meta.label}
+                  </p>
+                </div>
+
                 {/* Real Balance Display */}
                 <div className="pt-1">
-                  <div className="flex items-center justify-between text-[11px] text-slate-500 mb-1">
-                    <span>Saldo Real Disponible</span>
-                    <span className="font-mono font-semibold">
-                      {isVesPrimary ? 'VES (Bs.)' : `${activeCurrency} (${currencySymbol})`}
-                    </span>
-                  </div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                    Saldo Disponible en Cuenta
+                  </span>
                   <div
-                    className={`text-2xl font-black font-mono tabular-nums tracking-tight ${
+                    className={`text-xl font-extrabold font-mono tabular-nums tracking-tight mt-0.5 ${
                       isNegative ? 'text-rose-600' : 'text-slate-950'
                     }`}
                   >
@@ -552,42 +553,29 @@ export default function FinanceAccountsSection({
                       ? formatBs(toBolivares(acc.realBalance))
                       : formatPrice(acc.realBalance)}
                   </div>
-                  <div className="text-xs font-mono tabular-nums text-slate-500 mt-0.5">
-                    Equiv.{' '}
+                  <div className="text-[11px] font-mono tabular-nums text-emerald-600 font-semibold mt-0.5">
+                    ≈{' '}
                     {isVesPrimary
                       ? formatPrice(acc.realBalance)
                       : formatBs(toBolivares(acc.realBalance))}
                   </div>
                 </div>
 
-                {/* Linked Methods + Compact Breakdown */}
+                {/* Linked Methods + Compact In/Out */}
                 <div className="pt-3 border-t border-slate-100 space-y-2 text-[11px]">
-                  <div className="flex items-center justify-between text-slate-500">
-                    <span>Métodos asociados</span>
-                    <span className="font-semibold text-slate-700 text-right truncate max-w-[190px]">
-                      {acc.linkedMethods && acc.linkedMethods.length > 0
-                        ? acc.linkedMethods.map(getPaymentMethodDisplayName).join(' · ')
-                        : 'Solo transferencias / Bóveda'}
-                    </span>
+                  <div className="text-[10px] font-semibold text-slate-500 truncate">
+                    {acc.linkedMethods && acc.linkedMethods.length > 0
+                      ? acc.linkedMethods.map(getPaymentMethodDisplayName).join(' · ')
+                      : 'Solo transferencias / Bóveda'}
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2 pt-1 text-[11px] font-mono tabular-nums">
-                    <div>
-                      <span className="text-[10px] font-sans text-slate-400 block">Inicial</span>
-                      <span className="font-bold text-slate-700">{formatPrice(acc.initialBalance || 0)}</span>
-                    </div>
-                    <div>
-                      <span className="text-[10px] font-sans text-slate-400 block">Entradas</span>
-                      <span className="font-bold text-emerald-700">
-                        +{formatPrice(acc.totalIncomes + acc.totalTransfersIn)}
-                      </span>
-                    </div>
-                    <div className="text-right">
-                      <span className="text-[10px] font-sans text-slate-400 block">Salidas</span>
-                      <span className="font-bold text-rose-600">
-                        -{formatPrice(acc.totalExpenses + acc.totalTransfersOut)}
-                      </span>
-                    </div>
+                  <div className="flex items-center justify-between gap-2 text-[10px] font-mono tabular-nums">
+                    <span className="font-bold text-emerald-600">
+                      Entradas: +{formatPrice(acc.totalIncomes + acc.totalTransfersIn)}
+                    </span>
+                    <span className="font-bold text-rose-500">
+                      Salidas: -{formatPrice(acc.totalExpenses + acc.totalTransfersOut)}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -597,9 +585,9 @@ export default function FinanceAccountsSection({
                 <button
                   onClick={() => openTransferModal(acc.id)}
                   disabled={computedAccounts.length < 2}
-                  className="py-2.5 px-3 bg-slate-950 hover:bg-slate-800 text-white rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40"
+                  className="py-2 px-2.5 btn-brand rounded-xl font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40"
                 >
-                  <ArrowLeftRight size={13} />
+                  <ArrowLeftRight size={12} />
                   <span>Transferir</span>
                 </button>
                 <button
@@ -607,10 +595,10 @@ export default function FinanceAccountsSection({
                     playClickSound();
                     setInspectingAccountId(acc.id);
                   }}
-                  className="py-2.5 px-3 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  className="py-2 px-2.5 bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-slate-700 rounded-xl font-bold text-[11px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                 >
-                  <History size={13} />
-                  <span>Movimientos ({acc.movementCount})</span>
+                  <History size={12} />
+                  <span>Mov. ({acc.movementCount})</span>
                 </button>
               </div>
             </div>
@@ -666,10 +654,10 @@ export default function FinanceAccountsSection({
       </div>
 
       {/* Transfers History Table */}
-      <div className="bg-white rounded-[28px] border border-slate-200/90 p-6 sm:p-7 space-y-4">
+      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
           <div>
-            <h4 className="font-black text-base text-slate-900">
+            <h4 className="font-extrabold text-base text-slate-900">
               Historial de Transferencias entre Cuentas
             </h4>
             <p className="text-xs text-slate-500 mt-0.5">
@@ -695,7 +683,7 @@ export default function FinanceAccountsSection({
             <button
               onClick={() => openTransferModal()}
               disabled={computedAccounts.length < 2}
-              className="px-4 py-2.5 bg-slate-950 hover:bg-slate-800 text-white rounded-xl font-bold text-xs cursor-pointer disabled:opacity-40"
+              className="px-4 py-2.5 btn-brand rounded-xl font-bold text-xs cursor-pointer disabled:opacity-40"
             >
               Registrar Primera Transferencia
             </button>
@@ -991,7 +979,7 @@ export default function FinanceAccountsSection({
                   <button
                     type="submit"
                     disabled={isSubmittingTransfer}
-                    className="px-5 py-2.5 bg-slate-950 hover:bg-slate-800 text-white rounded-xl text-xs font-black flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                    className="px-5 py-2.5 btn-brand rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer disabled:opacity-50"
                   >
                     <ArrowLeftRight size={14} />
                     <span>{isSubmittingTransfer ? 'Transfiriendo...' : 'Confirmar Transferencia'}</span>

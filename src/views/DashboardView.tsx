@@ -20,9 +20,11 @@ import {
   Sparkles,
   Info,
   ChefHat,
-  Coins
+  Coins,
+  LayoutDashboard
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+import ERPPageHeader from '../components/ERPPageHeader';
 import {
   DndContext,
   closestCenter,
@@ -816,81 +818,60 @@ export default function DashboardView({ currentUser, onViewChange }: { currentUs
 
   // 4. Default: Admin Dashboard
   return (
-    <div className="w-full flex-1 flex flex-col pb-16 min-h-full">
-      {/* Dynamic Header */}
-      <header className="mb-8 border-b border-slate-200/60 pb-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 sm:pr-40">
-        <div>
-          <div className="flex items-center gap-2 mb-1.5">
-            <span className="bg-black text-white text-[10px] font-black tracking-widest px-2.5 py-1 rounded-full uppercase">
-              {currentUser.role === 'admin' ? 'Administrador' : 'Panel General'}
-            </span>
-            <div className="h-2 w-2 bg-emerald-500 rounded-full animate-pulse" />
-            <span className="text-xs text-slate-400 font-mono">Live Sync</span>
-          </div>
-          <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-slate-900 flex items-center gap-2">
-            ¡Hola, {currentUser.name}! <Sparkles className="text-amber-500" size={24} />
-          </h2>
-          <p className="text-slate-500 text-xs sm:text-sm mt-0.5 font-medium">
-            Aquí tienes un resumen completo y en tiempo real del restaurante <strong>{settings?.restaurantName}</strong>.
-          </p>
-        </div>
-        
-        {/* Rapid rate settings & Layout edit */}
-        <div className="flex items-center gap-3 flex-wrap shrink-0">
-          <div className="flex gap-3 bg-white p-2.5 px-3 rounded-2xl border border-slate-200 shadow-sm items-center">
-            <div className="text-xs text-slate-500">
-              Tasa Oficial: <strong className="text-slate-900">1$ = {exchangeRate} Bs.</strong>
-            </div>
-            <button 
+    <div className="w-full flex-1 flex flex-col space-y-5 pb-16 min-h-full">
+      <ERPPageHeader
+        icon={<LayoutDashboard size={20} />}
+        title={`Panel General · ${settings?.restaurantName || 'Mi Restaurante'}`}
+        subtitle={`Resumen ejecutivo en tiempo real · Bienvenido, ${currentUser.name}`}
+        actions={
+          <div className="flex items-center gap-2 flex-wrap relative z-10">
+            <button
               onClick={() => onViewChange('analytics')}
-              className="text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-800 px-3 py-1 rounded-lg transition-colors cursor-pointer"
+              className="text-xs font-bold px-3.5 py-2 rounded-xl bg-white text-slate-700 border border-slate-200/80 hover:bg-slate-50 shadow-2xs transition-colors cursor-pointer"
             >
-              Ajustar
+              Ver Estadísticas
             </button>
-          </div>
-          <div className="relative z-10 flex items-center gap-2">
             <button
               onClick={() => setIsEditingLayout(!isEditingLayout)}
-              className={`text-xs font-bold px-4 py-3 rounded-2xl border transition-all ${isEditingLayout ? 'bg-indigo-600 text-white border-indigo-700 shadow-lg shadow-indigo-200' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}`}
+              className={`text-xs font-bold px-3.5 py-2 rounded-xl border transition-all cursor-pointer ${isEditingLayout ? 'btn-brand border-brand' : 'bg-white text-slate-700 border-slate-200/80 hover:bg-slate-50 shadow-2xs'}`}
             >
               {isEditingLayout ? 'Guardar Diseño' : 'Editar Dashboard'}
             </button>
             {isEditingLayout && (
               <button
                 onClick={() => setShowWidgetSettings(!showWidgetSettings)}
-                className="ml-2 text-xs font-bold px-4 py-3 rounded-2xl border transition-all bg-slate-800 text-white hover:bg-slate-700 shadow-lg"
+                className="text-xs font-bold px-3.5 py-2 rounded-xl border border-brand transition-all btn-brand cursor-pointer"
               >
                 Widgets
               </button>
             )}
             
             {showWidgetSettings && isEditingLayout && (
-              <div className="absolute top-full right-0 mt-2 w-64 bg-white rounded-2xl shadow-2xl border border-slate-100 p-4 z-[100]">
-                <h4 className="font-bold text-slate-900 mb-3 text-sm">Gestionar Widgets</h4>
-                <div className="space-y-2 max-h-[60vh] overflow-y-auto">
+              <div className="absolute top-full right-0 mt-2 w-64 bg-white rounded-2xl shadow-xl border border-slate-200/80 p-4 z-[100]">
+                <h4 className="font-extrabold text-slate-900 mb-3 text-xs uppercase tracking-wider">Gestionar Widgets</h4>
+                <div className="space-y-1.5 max-h-[60vh] overflow-y-auto">
                   {Object.keys(WIDGET_CONFIGS).map(id => (
-                    <label key={id} className="flex items-center gap-3 p-2 hover:bg-slate-50 rounded-lg cursor-pointer">
+                    <label key={id} className="flex items-center gap-3 p-2 hover:bg-slate-50 rounded-xl cursor-pointer">
                       <input 
                         type="checkbox" 
                         checked={dashboardLayout.includes(id)}
                         onChange={() => toggleWidget(id)}
-                        className="w-4 h-4 text-indigo-600 rounded border-slate-300 focus:ring-indigo-500"
+                        className="w-4 h-4 accent-brand rounded border-slate-300"
                       />
-                      <span className="text-sm font-medium text-slate-700">{WIDGET_CONFIGS[id].label}</span>
+                      <span className="text-xs font-semibold text-slate-700">{WIDGET_CONFIGS[id].label}</span>
                     </label>
                   ))}
                 </div>
               </div>
             )}
           </div>
-        </div>
-      </header>
+        }
+      />
 
-      
       {/* Draggable KPI Grid */}
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
         <SortableContext items={dashboardLayout} strategy={rectSortingStrategy}>
-          <div className="grid grid-cols-2 md:grid-cols-12 lg:grid-cols-12 gap-3 sm:gap-4 md:gap-6 mb-8 sm:mb-10">
+          <div className="grid grid-cols-2 md:grid-cols-12 lg:grid-cols-12 gap-4 mb-8">
             {dashboardLayout.map(widgetId => {
               const config = WIDGET_CONFIGS[widgetId] || { span: 'col-span-1 md:col-span-6 lg:col-span-3' };
               
@@ -899,70 +880,60 @@ export default function DashboardView({ currentUser, onViewChange }: { currentUs
                   key={widgetId} 
                   id={widgetId} 
                   isEditingLayout={isEditingLayout} 
-                  className={`h-full relative group transition-all ${config.span} ${isEditingLayout ? 'cursor-grab active:cursor-grabbing ring-4 ring-indigo-500/20 ring-offset-4 rounded-2xl sm:rounded-[40px] z-10' : ''}`}
+                  className={`h-full relative group transition-all ${config.span} ${isEditingLayout ? 'cursor-grab active:cursor-grabbing ring-2 ring-blue-500/30 ring-offset-2 rounded-2xl z-10' : ''}`}
                 >
                   {isEditingLayout && (
-                    <div className="absolute inset-0 bg-indigo-50/20 backdrop-blur-[1px] border-2 border-indigo-400 border-dashed rounded-2xl sm:rounded-[32px] z-10 flex items-center justify-center cursor-grab active:cursor-grabbing pointer-events-none">
-                      <span className="text-indigo-700 font-bold text-xs sm:text-sm uppercase tracking-widest bg-white px-3 py-1.5 sm:px-4 sm:py-2 rounded-full shadow-md pointer-events-auto cursor-grab active:cursor-grabbing">Mover Panel</span>
+                    <div className="absolute inset-0 bg-blue-50/20 backdrop-blur-[1px] border-2 border-blue-400 border-dashed rounded-2xl z-10 flex items-center justify-center cursor-grab active:cursor-grabbing pointer-events-none">
+                      <span className="text-blue-700 font-bold text-xs uppercase tracking-wider bg-white px-3 py-1.5 rounded-xl shadow-sm pointer-events-auto cursor-grab active:cursor-grabbing">Mover Panel</span>
                     </div>
                   )}
 
                   {widgetId === 'revenue' || widgetId === 'tables' || widgetId === 'validations' || widgetId === 'deliveries' || widgetId === 'salon_sales' || widgetId === 'delivery_sales' || widgetId === 'pickup_sales' || widgetId === 'service_time' ? (
                     <div className={`${isEditingLayout ? 'opacity-50 pointer-events-none' : ''} h-full`}>
                       {widgetId === 'revenue' && (
-                        <div className="bg-white p-3.5 sm:p-5 md:p-6 rounded-2xl sm:rounded-[32px] shadow-sm border border-slate-100 flex flex-col h-full hover:shadow-md transition-shadow relative overflow-hidden group">
-                          <div className="absolute -right-4 -top-4 sm:-right-6 sm:-top-6 w-16 h-16 sm:w-24 sm:h-24 bg-emerald-50 rounded-full group-hover:scale-110 transition-transform"></div>
-                          <div className="flex items-center gap-2 sm:gap-3 mb-2 sm:mb-4 relative z-10">
-                            <div className="p-2 sm:p-3 bg-emerald-50 text-emerald-600 rounded-xl sm:rounded-2xl shrink-0">
-                              <DollarSign size={16} className="sm:w-5 sm:h-5 stroke-[2.5px]" />
+                        <div className="bg-white p-5 rounded-2xl shadow-2xs border border-slate-200/80 flex flex-col justify-between h-full hover:border-slate-300 transition-colors">
+                          <div className="flex items-start justify-between gap-2 mb-3">
+                            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider truncate">Venta Acumulada ({activeCurrency})</span>
+                            <div className="w-9 h-9 bg-emerald-50 text-emerald-600 border border-emerald-100/80 rounded-xl flex items-center justify-center shrink-0">
+                              <DollarSign size={16} />
                             </div>
-                            <span className="text-[10px] sm:text-xs font-black tracking-widest uppercase text-emerald-500 truncate">Ventas</span>
                           </div>
-                          <div className="relative z-10 mt-auto">
-                            <span className="text-[9px] sm:text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-0.5 sm:mb-1 block truncate">Venta Acumulada ({activeCurrency})</span>
-                            <div className="flex items-baseline gap-1">
-                              <span className="text-2xl sm:text-3xl md:text-4xl font-black text-slate-800 tracking-tighter">{formatPrice(dashboardMetrics.totalSales)}</span>
-                            </div>
-                            <span className="text-[10px] sm:text-xs font-bold text-slate-400 mt-1 sm:mt-2 block truncate">{formatBs(toBolivares(dashboardMetrics.totalSales))}</span>
+                          <div>
+                            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight tabular-nums">{formatPrice(dashboardMetrics.totalSales)}</div>
+                            <span className="text-[11px] font-semibold text-emerald-600 mt-1 block truncate tabular-nums">{formatBs(toBolivares(dashboardMetrics.totalSales))}</span>
                           </div>
                         </div>
                       )}
                       
                       {widgetId === 'tables' && (
-                        <div className="bg-white p-3.5 sm:p-5 md:p-6 rounded-2xl sm:rounded-[32px] shadow-sm border border-slate-100 flex flex-col h-full hover:shadow-md transition-shadow relative overflow-hidden group">
-                          <div className="absolute -right-4 -top-4 sm:-right-6 sm:-top-6 w-16 h-16 sm:w-24 sm:h-24 bg-indigo-50 rounded-full group-hover:scale-110 transition-transform"></div>
-                          <div className="flex items-center gap-2 sm:gap-3 mb-2 sm:mb-4 relative z-10">
-                            <div className="p-2 sm:p-3 bg-indigo-50 text-indigo-600 rounded-xl sm:rounded-2xl shrink-0">
-                              <Users size={16} className="sm:w-5 sm:h-5 stroke-[2.5px]" />
+                        <div className="bg-white p-5 rounded-2xl shadow-2xs border border-slate-200/80 flex flex-col justify-between h-full hover:border-slate-300 transition-colors">
+                          <div className="flex items-start justify-between gap-2 mb-3">
+                            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider truncate">Mesas Ocupadas</span>
+                            <div className="w-9 h-9 bg-brand-soft text-brand border border-brand-soft rounded-xl flex items-center justify-center shrink-0">
+                              <Users size={16} />
                             </div>
-                            <span className="text-[10px] sm:text-xs font-black tracking-widest uppercase text-indigo-500 truncate">Mesas</span>
                           </div>
-                          <div className="relative z-10 mt-auto">
-                            <span className="text-[9px] sm:text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-0.5 sm:mb-1 block truncate">Mesas Ocupadas</span>
-                            <div className="flex items-baseline gap-1">
-                              <span className="text-2xl sm:text-3xl md:text-4xl font-black text-slate-800 tracking-tighter">{dashboardMetrics.activeTables}</span>
-                              <span className="text-xs sm:text-sm font-bold text-slate-400">/ {tables.length}</span>
+                          <div>
+                            <div className="flex items-baseline gap-1 tabular-nums">
+                              <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">{dashboardMetrics.activeTables}</span>
+                              <span className="text-sm font-bold text-slate-400">/ {tables.length}</span>
                             </div>
-                            <span className="text-[10px] sm:text-xs font-bold text-slate-400 mt-1 sm:mt-2 block truncate">{Math.round((dashboardMetrics.activeTables / Math.max(1, tables.length)) * 100)}% ocupación</span>
+                            <span className="text-[11px] font-semibold text-slate-500 mt-1 block truncate tabular-nums">{Math.round((dashboardMetrics.activeTables / Math.max(1, tables.length)) * 100)}% ocupación</span>
                           </div>
                         </div>
                       )}
 
                       {widgetId === 'validations' && (
-                        <div className="bg-white p-3.5 sm:p-5 md:p-6 rounded-2xl sm:rounded-[32px] shadow-sm border border-slate-100 flex flex-col h-full hover:shadow-md transition-shadow relative overflow-hidden group">
-                          <div className="absolute -right-4 -top-4 sm:-right-6 sm:-top-6 w-16 h-16 sm:w-24 sm:h-24 bg-amber-50 rounded-full group-hover:scale-110 transition-transform"></div>
-                          <div className="flex items-center gap-2 sm:gap-3 mb-2 sm:mb-4 relative z-10">
-                            <div className="p-2 sm:p-3 bg-amber-50 text-amber-600 rounded-xl sm:rounded-2xl shrink-0">
-                              <Receipt size={16} className="sm:w-5 sm:h-5 stroke-[2.5px]" />
+                        <div className="bg-white p-5 rounded-2xl shadow-2xs border border-slate-200/80 flex flex-col justify-between h-full hover:border-slate-300 transition-colors">
+                          <div className="flex items-start justify-between gap-2 mb-3">
+                            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider truncate">Pagos por Validar</span>
+                            <div className="w-9 h-9 bg-amber-50 text-amber-600 border border-amber-100/80 rounded-xl flex items-center justify-center shrink-0">
+                              <Receipt size={16} />
                             </div>
-                            <span className="text-[10px] sm:text-xs font-black tracking-widest uppercase text-amber-500 truncate">Caja</span>
                           </div>
-                          <div className="relative z-10 mt-auto">
-                            <span className="text-[9px] sm:text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-0.5 sm:mb-1 block truncate">Por Validar</span>
-                            <div className="flex items-baseline gap-1">
-                              <span className="text-2xl sm:text-3xl md:text-4xl font-black text-slate-800 tracking-tighter">{dashboardMetrics.validationsPending}</span>
-                            </div>
-                            <span className="text-[10px] sm:text-xs font-bold text-slate-400 mt-1 sm:mt-2 block truncate">
+                          <div>
+                            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight tabular-nums">{dashboardMetrics.validationsPending}</div>
+                            <span className="text-[11px] font-semibold text-slate-500 mt-1 block truncate">
                               {dashboardMetrics.validationsPending === 0 ? 'Todo al día' : 'Pendientes de revisión'}
                             </span>
                           </div>
@@ -970,20 +941,16 @@ export default function DashboardView({ currentUser, onViewChange }: { currentUs
                       )}
 
                       {widgetId === 'deliveries' && (
-                        <div className="bg-white p-3.5 sm:p-5 md:p-6 rounded-2xl sm:rounded-[32px] shadow-sm border border-slate-100 flex flex-col h-full hover:shadow-md transition-shadow relative overflow-hidden group">
-                          <div className="absolute -right-4 -top-4 sm:-right-6 sm:-top-6 w-16 h-16 sm:w-24 sm:h-24 bg-orange-50 rounded-full group-hover:scale-110 transition-transform"></div>
-                          <div className="flex items-center gap-2 sm:gap-3 mb-2 sm:mb-4 relative z-10">
-                            <div className="p-2 sm:p-3 bg-orange-50 text-orange-600 rounded-xl sm:rounded-2xl shrink-0">
-                              <ShoppingBag size={16} className="sm:w-5 sm:h-5 stroke-[2.5px]" />
+                        <div className="bg-white p-5 rounded-2xl shadow-2xs border border-slate-200/80 flex flex-col justify-between h-full hover:border-slate-300 transition-colors">
+                          <div className="flex items-start justify-between gap-2 mb-3">
+                            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider truncate">Delivery Activos</span>
+                            <div className="w-9 h-9 bg-orange-50 text-orange-600 border border-orange-100/80 rounded-xl flex items-center justify-center shrink-0">
+                              <ShoppingBag size={16} />
                             </div>
-                            <span className="text-[10px] sm:text-xs font-black tracking-widest uppercase text-orange-500 truncate">Envíos</span>
                           </div>
-                          <div className="relative z-10 mt-auto">
-                            <span className="text-[9px] sm:text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-0.5 sm:mb-1 block truncate">Delivery Activos</span>
-                            <div className="flex items-baseline gap-1">
-                              <span className="text-2xl sm:text-3xl md:text-4xl font-black text-slate-800 tracking-tighter">{dashboardMetrics.activeDeliveries}</span>
-                            </div>
-                            <span className="text-[10px] sm:text-xs font-bold text-slate-400 mt-1 sm:mt-2 block truncate">
+                          <div>
+                            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight tabular-nums">{dashboardMetrics.activeDeliveries}</div>
+                            <span className="text-[11px] font-semibold text-slate-500 mt-1 block truncate">
                               {dashboardMetrics.activeDeliveries === 0 ? 'Sin envíos en curso' : 'En curso hoy'}
                             </span>
                           </div>
@@ -991,86 +958,64 @@ export default function DashboardView({ currentUser, onViewChange }: { currentUs
                       )}
                       
                       {widgetId === 'salon_sales' && (
-                        <div className="bg-white p-3.5 sm:p-5 md:p-6 rounded-2xl sm:rounded-[32px] shadow-sm border border-slate-100 flex flex-col h-full hover:shadow-md transition-shadow relative overflow-hidden group">
-                          <div className="absolute -right-4 -top-4 sm:-right-6 sm:-top-6 w-16 h-16 sm:w-24 sm:h-24 bg-indigo-50 rounded-full group-hover:scale-110 transition-transform"></div>
-                          <div className="flex items-center gap-2 sm:gap-3 mb-2 sm:mb-4 relative z-10">
-                            <div className="p-2 sm:p-3 bg-indigo-50 text-indigo-600 rounded-xl sm:rounded-2xl shrink-0">
-                              <Users size={16} className="sm:w-5 sm:h-5 stroke-[2.5px]" />
+                        <div className="bg-white p-5 rounded-2xl shadow-2xs border border-slate-200/80 flex flex-col justify-between h-full hover:border-slate-300 transition-colors">
+                          <div className="flex items-start justify-between gap-2 mb-3">
+                            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider truncate">Ventas Salón</span>
+                            <div className="w-9 h-9 bg-indigo-50 text-indigo-600 border border-indigo-100/80 rounded-xl flex items-center justify-center shrink-0">
+                              <Users size={16} />
                             </div>
-                            <span className="text-[10px] sm:text-xs font-black tracking-widest uppercase text-indigo-500 truncate">Salón</span>
                           </div>
-                          <div className="relative z-10 mt-auto">
-                            <span className="text-[9px] sm:text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-0.5 sm:mb-1 block truncate">Ventas Salón</span>
-                            <div className="flex items-baseline gap-1">
-                              <span className="text-2xl sm:text-3xl md:text-4xl font-black text-slate-800 tracking-tighter">{formatPrice(salesByChannel.salon)}</span>
-                            </div>
-                            <span className="text-[10px] sm:text-xs font-bold text-slate-400 mt-1 sm:mt-2 block truncate">
-                              {dashboardMetrics.salonCount} pedidos
-                            </span>
+                          <div>
+                            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight tabular-nums">{formatPrice(salesByChannel.salon)}</div>
+                            <span className="text-[11px] font-semibold text-slate-500 mt-1 block truncate tabular-nums">{dashboardMetrics.salonCount} pedidos</span>
                           </div>
                         </div>
                       )}
                       
                       {widgetId === 'pickup_sales' && (
-                        <div className="bg-white p-3.5 sm:p-5 md:p-6 rounded-2xl sm:rounded-[32px] shadow-sm border border-slate-100 flex flex-col h-full hover:shadow-md transition-shadow relative overflow-hidden group">
-                          <div className="absolute -right-4 -top-4 sm:-right-6 sm:-top-6 w-16 h-16 sm:w-24 sm:h-24 bg-orange-50 rounded-full group-hover:scale-110 transition-transform"></div>
-                          <div className="flex items-center gap-2 sm:gap-3 mb-2 sm:mb-4 relative z-10">
-                            <div className="p-2 sm:p-3 bg-orange-50 text-orange-600 rounded-xl sm:rounded-2xl shrink-0">
-                              <ShoppingBag size={16} className="sm:w-5 sm:h-5 stroke-[2.5px]" />
+                        <div className="bg-white p-5 rounded-2xl shadow-2xs border border-slate-200/80 flex flex-col justify-between h-full hover:border-slate-300 transition-colors">
+                          <div className="flex items-start justify-between gap-2 mb-3">
+                            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider truncate">Ventas Retiro</span>
+                            <div className="w-9 h-9 bg-amber-50 text-amber-600 border border-amber-100/80 rounded-xl flex items-center justify-center shrink-0">
+                              <ShoppingBag size={16} />
                             </div>
-                            <span className="text-[10px] sm:text-xs font-black tracking-widest uppercase text-orange-500 truncate">Pickup</span>
                           </div>
-                          <div className="relative z-10 mt-auto">
-                            <span className="text-[9px] sm:text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-0.5 sm:mb-1 block truncate">Ventas Retiro</span>
-                            <div className="flex items-baseline gap-1">
-                              <span className="text-2xl sm:text-3xl md:text-4xl font-black text-slate-800 tracking-tighter">{formatPrice(salesByChannel.pickup)}</span>
-                            </div>
-                            <span className="text-[10px] sm:text-xs font-bold text-slate-400 mt-1 sm:mt-2 block truncate">
-                              {dashboardMetrics.pickupCount} pedidos
-                            </span>
+                          <div>
+                            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight tabular-nums">{formatPrice(salesByChannel.pickup)}</div>
+                            <span className="text-[11px] font-semibold text-slate-500 mt-1 block truncate tabular-nums">{dashboardMetrics.pickupCount} pedidos</span>
                           </div>
                         </div>
                       )}
                       
                       {widgetId === 'delivery_sales' && (
-                        <div className="bg-white p-3.5 sm:p-5 md:p-6 rounded-2xl sm:rounded-[32px] shadow-sm border border-slate-100 flex flex-col h-full hover:shadow-md transition-shadow relative overflow-hidden group">
-                          <div className="absolute -right-4 -top-4 sm:-right-6 sm:-top-6 w-16 h-16 sm:w-24 sm:h-24 bg-violet-50 rounded-full group-hover:scale-110 transition-transform"></div>
-                          <div className="flex items-center gap-2 sm:gap-3 mb-2 sm:mb-4 relative z-10">
-                            <div className="p-2 sm:p-3 bg-violet-50 text-violet-600 rounded-xl sm:rounded-2xl shrink-0">
-                              <Smartphone size={16} className="sm:w-5 sm:h-5 stroke-[2.5px]" />
+                        <div className="bg-white p-5 rounded-2xl shadow-2xs border border-slate-200/80 flex flex-col justify-between h-full hover:border-slate-300 transition-colors">
+                          <div className="flex items-start justify-between gap-2 mb-3">
+                            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider truncate">Ventas Delivery</span>
+                            <div className="w-9 h-9 bg-violet-50 text-violet-600 border border-violet-100/80 rounded-xl flex items-center justify-center shrink-0">
+                              <Smartphone size={16} />
                             </div>
-                            <span className="text-[10px] sm:text-xs font-black tracking-widest uppercase text-violet-500 truncate">Delivery</span>
                           </div>
-                          <div className="relative z-10 mt-auto">
-                            <span className="text-[9px] sm:text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-0.5 sm:mb-1 block truncate">Ventas Delivery</span>
-                            <div className="flex items-baseline gap-1">
-                              <span className="text-2xl sm:text-3xl md:text-4xl font-black text-slate-800 tracking-tighter">{formatPrice(salesByChannel.delivery)}</span>
-                            </div>
-                            <span className="text-[10px] sm:text-xs font-bold text-slate-400 mt-1 sm:mt-2 block truncate">
-                              {dashboardMetrics.deliveryCount} pedidos
-                            </span>
+                          <div>
+                            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight tabular-nums">{formatPrice(salesByChannel.delivery)}</div>
+                            <span className="text-[11px] font-semibold text-slate-500 mt-1 block truncate tabular-nums">{dashboardMetrics.deliveryCount} pedidos</span>
                           </div>
                         </div>
                       )}
                       
                       {widgetId === 'service_time' && (
-                        <div className="bg-white p-3.5 sm:p-5 md:p-6 rounded-2xl sm:rounded-[32px] shadow-sm border border-slate-100 flex flex-col h-full hover:shadow-md transition-shadow relative overflow-hidden group">
-                          <div className="absolute -right-4 -top-4 sm:-right-6 sm:-top-6 w-16 h-16 sm:w-24 sm:h-24 bg-blue-50 rounded-full group-hover:scale-110 transition-transform"></div>
-                          <div className="flex items-center gap-2 sm:gap-3 mb-2 sm:mb-4 relative z-10">
-                            <div className="p-2 sm:p-3 bg-blue-50 text-blue-600 rounded-xl sm:rounded-2xl shrink-0">
-                              <Clock size={16} className="sm:w-5 sm:h-5 stroke-[2.5px]" />
+                        <div className="bg-white p-5 rounded-2xl shadow-2xs border border-slate-200/80 flex flex-col justify-between h-full hover:border-slate-300 transition-colors">
+                          <div className="flex items-start justify-between gap-2 mb-3">
+                            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider truncate">Prom. Ciclo Servicio</span>
+                            <div className="w-9 h-9 bg-brand-soft text-brand border border-brand-soft rounded-xl flex items-center justify-center shrink-0">
+                              <Clock size={16} />
                             </div>
-                            <span className="text-[10px] sm:text-xs font-black tracking-widest uppercase text-blue-500 truncate">Tiempo</span>
                           </div>
-                          <div className="relative z-10 mt-auto">
-                            <span className="text-[9px] sm:text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-0.5 sm:mb-1 block truncate">Prom. Ciclo Servicio</span>
-                            <div className="flex items-baseline gap-1">
-                              <span className="text-2xl sm:text-3xl md:text-4xl font-black text-slate-800 tracking-tighter">{avgServiceTime}</span>
-                              <span className="text-xs sm:text-sm font-bold text-slate-400 block ml-0.5">min</span>
+                          <div>
+                            <div className="flex items-baseline gap-1 tabular-nums">
+                              <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">{avgServiceTime}</span>
+                              <span className="text-sm font-bold text-slate-400">min</span>
                             </div>
-                            <span className="text-[10px] sm:text-xs font-bold text-slate-400 mt-1 sm:mt-2 block truncate">
-                              Mesa abierta a cobro
-                            </span>
+                            <span className="text-[11px] font-semibold text-slate-500 mt-1 block truncate">Mesa abierta a cobro</span>
                           </div>
                         </div>
                       )}
@@ -1078,48 +1023,48 @@ export default function DashboardView({ currentUser, onViewChange }: { currentUs
                   ) : (
                     <div className={`${isEditingLayout ? 'opacity-50 pointer-events-none' : ''} h-full`}>
                       {widgetId === 'alerts' && (
-                        <div className="bg-white p-8 rounded-[40px] border border-slate-100 shadow-sm h-full">
-                          <div className="flex items-center gap-4 mb-6">
-                            <div className="w-12 h-12 bg-red-50 text-red-600 rounded-full flex items-center justify-center">
-                              <Bell size={24} className="stroke-[2.5px]" />
+                        <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-2xs h-full">
+                          <div className="flex items-center gap-3.5 mb-5">
+                            <div className="w-10 h-10 bg-rose-50 text-rose-600 border border-rose-100 rounded-xl flex items-center justify-center shrink-0">
+                              <Bell size={18} />
                             </div>
                             <div>
-                              <h3 className="font-black text-slate-900 text-lg">Alertas de Operación Activas</h3>
-                              <p className="text-sm font-medium text-slate-500">Notificaciones urgentes que requieren atención</p>
+                              <h3 className="font-extrabold text-slate-900 text-sm sm:text-base">Alertas de Operación Activas</h3>
+                              <p className="text-xs font-medium text-slate-500">Notificaciones urgentes que requieren atención</p>
                             </div>
                           </div>
                           
-                          <div className="space-y-3">
+                          <div className="space-y-2.5">
                             <AnimatePresence>
                               {mockAlerts.length > 0 ? mockAlerts.map(alert => (
                                 <motion.div 
                                   key={alert.id}
                                   initial={{ opacity: 0, y: 10 }}
                                   animate={{ opacity: 1, y: 0 }}
-                                  className={`p-4 rounded-2xl flex items-start gap-4 border ${
-                                    alert.type === 'critical' ? 'bg-red-50/50 border-red-100' :
+                                  className={`p-3.5 rounded-xl flex items-start gap-3 border ${
+                                    alert.type === 'critical' ? 'bg-rose-50/50 border-rose-100' :
                                     alert.type === 'warning' ? 'bg-amber-50/50 border-amber-100' :
                                     'bg-blue-50/50 border-blue-100'
                                   }`}
                                 >
-                                  <div className={`mt-1 ${
-                                    alert.type === 'critical' ? 'text-red-500' :
+                                  <div className={`mt-0.5 ${
+                                    alert.type === 'critical' ? 'text-rose-500' :
                                     alert.type === 'warning' ? 'text-amber-500' :
                                     'text-blue-500'
                                   }`}>
-                                    <AlertCircle size={18} className="stroke-[2.5px]" />
+                                    <AlertCircle size={16} />
                                   </div>
                                   <div className="flex-1">
-                                    <p className="font-bold text-slate-800 text-sm">{alert.title}</p>
-                                    <p className="text-xs font-medium text-slate-600 mt-1">{alert.desc}</p>
+                                    <p className="font-bold text-slate-900 text-xs sm:text-sm">{alert.title}</p>
+                                    <p className="text-xs text-slate-600 mt-0.5">{alert.desc}</p>
                                   </div>
                                   <span className="text-[10px] font-bold text-slate-400 uppercase">{alert.time}</span>
                                 </motion.div>
                               )) : (
-                                <div className="p-8 text-center bg-slate-50 rounded-3xl border border-slate-100 border-dashed">
-                                  <CheckCircle2 size={32} className="mx-auto text-emerald-400 mb-3" />
-                                  <p className="font-bold text-slate-700">Todo operando con normalidad</p>
-                                  <p className="text-sm font-medium text-slate-500">No hay alertas críticas</p>
+                                <div className="p-8 text-center bg-slate-50 rounded-xl border border-slate-200/70 border-dashed">
+                                  <CheckCircle2 size={28} className="mx-auto text-emerald-500 mb-2" />
+                                  <p className="font-bold text-slate-800 text-sm">Todo operando con normalidad</p>
+                                  <p className="text-xs text-slate-500 mt-0.5">No hay alertas críticas pendientes</p>
                                 </div>
                               )}
                             </AnimatePresence>
@@ -1128,160 +1073,150 @@ export default function DashboardView({ currentUser, onViewChange }: { currentUs
                       )}
                       
                       {widgetId === 'salon' && (
-                        <div className="bg-indigo-600 p-8 rounded-[40px] shadow-xl h-full text-white relative overflow-hidden group">
-                          <div className="absolute right-0 top-0 w-64 h-64 bg-indigo-500 rounded-full blur-3xl opacity-50 -mr-20 -mt-20 pointer-events-none"></div>
+                        <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-2xs h-full flex flex-col">
+                          <div className="flex items-center justify-between mb-5">
+                            <div>
+                              <h3 className="font-extrabold text-base text-slate-900">Salón</h3>
+                              <p className="text-slate-400 text-xs font-medium">Estado del Comedor</p>
+                            </div>
+                            <div className="w-10 h-10 bg-brand-soft text-brand border border-brand-soft rounded-xl flex items-center justify-center">
+                              <Users size={18} />
+                            </div>
+                          </div>
                           
-                          <div className="relative z-10 flex flex-col h-full">
-                            <div className="flex items-center justify-between mb-8">
-                              <div>
-                                <h3 className="font-black text-2xl tracking-tight">Salón</h3>
-                                <p className="text-indigo-200 text-sm font-medium">Estado del Comedor</p>
-                              </div>
-                              <div className="w-12 h-12 bg-white/10 rounded-2xl flex items-center justify-center backdrop-blur-md">
-                                <Users size={24} className="text-white" />
-                              </div>
+                          <div className="space-y-2.5 mb-6">
+                            <div className="flex justify-between items-center bg-slate-50 p-3.5 rounded-xl border border-slate-100">
+                              <span className="font-semibold text-slate-600 text-xs">Ocupación</span>
+                              <span className="font-extrabold text-lg text-slate-900 tabular-nums">{Math.round((dashboardMetrics.activeTables / Math.max(1, tables.length)) * 100)}%</span>
                             </div>
-                            
-                            <div className="space-y-4 mb-8">
-                              <div className="flex justify-between items-center bg-indigo-700/50 p-4 rounded-2xl border border-indigo-500/30">
-                                <span className="font-medium text-indigo-100 text-sm">Ocupación:</span>
-                                <span className="font-black text-xl">{Math.round((dashboardMetrics.activeTables / Math.max(1, tables.length)) * 100)}%</span>
-                              </div>
-                              <div className="flex justify-between items-center bg-indigo-700/50 p-4 rounded-2xl border border-indigo-500/30">
-                                <span className="font-medium text-indigo-100 text-sm">Mesas Libres:</span>
-                                <span className="font-black text-xl">{tables.length - dashboardMetrics.activeTables}</span>
-                              </div>
+                            <div className="flex justify-between items-center bg-slate-50 p-3.5 rounded-xl border border-slate-100">
+                              <span className="font-semibold text-slate-600 text-xs">Mesas Libres</span>
+                              <span className="font-extrabold text-lg text-slate-900 tabular-nums">{tables.length - dashboardMetrics.activeTables}</span>
                             </div>
-                            
-                            <div className="mt-auto pt-4 border-t border-indigo-500/30">
-                              <button 
-                                onClick={() => onViewChange('salon')}
-                                className="w-full bg-white hover:bg-indigo-50 text-indigo-900 p-3 rounded-2xl text-xs font-black transition-all flex items-center justify-center gap-2"
-                              >
-                                Ver Mapa de Mesas
-                                <ArrowRight size={14} />
-                              </button>
-                            </div>
+                          </div>
+                          
+                          <div className="mt-auto pt-3 border-t border-slate-100">
+                            <button 
+                              onClick={() => onViewChange('salon')}
+                              className="w-full btn-brand py-2.5 px-4 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer"
+                            >
+                              Ver Mapa de Mesas
+                              <ArrowRight size={14} />
+                            </button>
                           </div>
                         </div>
                       )}
                       
                       {widgetId === 'caja' && (
-                        <div className="bg-amber-500 p-8 rounded-[40px] shadow-xl h-full text-white relative overflow-hidden">
-                          <div className="absolute right-0 top-0 w-64 h-64 bg-amber-400 rounded-full blur-3xl opacity-50 -mr-20 -mt-20 pointer-events-none"></div>
+                        <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-2xs h-full flex flex-col">
+                          <div className="flex items-center justify-between mb-5">
+                            <div>
+                              <h3 className="font-extrabold text-base text-slate-900">Caja</h3>
+                              <p className="text-slate-400 text-xs font-medium">Flujo de Efectivo</p>
+                            </div>
+                            <div className="w-10 h-10 bg-amber-50 text-amber-600 border border-amber-100 rounded-xl flex items-center justify-center">
+                              <Receipt size={18} />
+                            </div>
+                          </div>
                           
-                          <div className="relative z-10 flex flex-col h-full">
-                            <div className="flex items-center justify-between mb-8">
-                              <div>
-                                <h3 className="font-black text-2xl tracking-tight">Caja</h3>
-                                <p className="text-amber-100 text-sm font-medium">Flujo de Efectivo</p>
-                              </div>
-                              <div className="w-12 h-12 bg-white/20 rounded-2xl flex items-center justify-center backdrop-blur-md">
-                                <Receipt size={24} className="text-white" />
-                              </div>
+                          <div className="space-y-2.5 mb-6">
+                            <div className="flex justify-between items-center bg-slate-50 p-3.5 rounded-xl border border-slate-100">
+                              <span className="font-semibold text-slate-600 text-xs">Por Validar</span>
+                              <span className="font-extrabold text-lg text-slate-900 tabular-nums">{dashboardMetrics.validationsPending}</span>
                             </div>
-                            
-                            <div className="space-y-4 mb-8">
-                              <div className="flex justify-between items-center bg-amber-600/50 p-4 rounded-2xl border border-amber-400/30">
-                                <span className="font-medium text-amber-100 text-sm">Por Validar:</span>
-                                <span className="font-black text-xl">{dashboardMetrics.validationsPending}</span>
-                              </div>
-                              <div className="flex justify-between items-center bg-amber-600/50 p-4 rounded-2xl border border-amber-400/30">
-                                <span className="font-medium text-amber-100 text-sm">Tasa del Día:</span>
-                                <span className="font-black text-xl">{exchangeRate} Bs</span>
-                              </div>
+                            <div className="flex justify-between items-center bg-slate-50 p-3.5 rounded-xl border border-slate-100">
+                              <span className="font-semibold text-slate-600 text-xs">Tasa del Día</span>
+                              <span className="font-extrabold text-lg text-emerald-600 tabular-nums">{exchangeRate} Bs</span>
                             </div>
-                            
-                            <div className="mt-auto pt-4 border-t border-amber-400/30">
-                              <button 
-                                onClick={() => onViewChange('caja')}
-                                className="w-full bg-white hover:bg-amber-50 text-amber-900 p-3 rounded-2xl text-xs font-black transition-all flex items-center justify-center gap-2"
-                              >
-                                Ir a Caja
-                                <ArrowRight size={14} />
-                              </button>
-                            </div>
+                          </div>
+                          
+                          <div className="mt-auto pt-3 border-t border-slate-100">
+                            <button 
+                              onClick={() => onViewChange('caja')}
+                              className="w-full btn-brand py-2.5 px-4 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer"
+                            >
+                              Ir a Caja
+                              <ArrowRight size={14} />
+                            </button>
                           </div>
                         </div>
                       )}
                       
                       {widgetId === 'cocina' && (
-                        <div className="bg-rose-500 p-8 rounded-[40px] shadow-xl h-full text-white relative overflow-hidden">
-                          <div className="absolute right-0 top-0 w-64 h-64 bg-rose-400 rounded-full blur-3xl opacity-50 -mr-20 -mt-20 pointer-events-none"></div>
+                        <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-2xs h-full flex flex-col">
+                          <div className="flex items-center justify-between mb-5">
+                            <div>
+                              <h3 className="font-extrabold text-base text-slate-900">Cocina</h3>
+                              <p className="text-slate-400 text-xs font-medium">Producción KDS</p>
+                            </div>
+                            <div className="w-10 h-10 bg-rose-50 text-rose-600 border border-rose-100 rounded-xl flex items-center justify-center">
+                              <Flame size={18} />
+                            </div>
+                          </div>
                           
-                          <div className="relative z-10 flex flex-col h-full">
-                            <div className="flex items-center justify-between mb-8">
-                              <div>
-                                <h3 className="font-black text-2xl tracking-tight">Cocina</h3>
-                                <p className="text-rose-100 text-sm font-medium">Producción KDS</p>
-                              </div>
-                              <div className="w-12 h-12 bg-white/20 rounded-2xl flex items-center justify-center backdrop-blur-md">
-                                <Flame size={24} className="text-white" />
-                              </div>
+                          <div className="space-y-2.5 mb-6">
+                            <div className="flex justify-between items-center bg-slate-50 p-3.5 rounded-xl border border-slate-100">
+                              <span className="font-semibold text-slate-600 text-xs">Órdenes Activas</span>
+                              <span className="font-extrabold text-lg text-slate-900 tabular-nums">{kitchenOrders.filter(o => o.status !== 'completed').length}</span>
                             </div>
-                            
-                            <div className="space-y-4 mb-8">
-                              <div className="flex justify-between items-center bg-rose-600/50 p-4 rounded-2xl border border-rose-400/30">
-                                <span className="font-medium text-rose-100 text-sm">Órdenes Activas:</span>
-                                <span className="font-black text-xl">{kitchenOrders.filter(o => o.status !== 'completed').length}</span>
-                              </div>
-                              <div className="flex justify-between items-center bg-rose-600/50 p-4 rounded-2xl border border-rose-400/30">
-                                <span className="font-medium text-rose-100 text-sm">Estado General:</span>
-                                <span className="font-black text-sm px-3 py-1 bg-white/20 rounded-full uppercase tracking-wider">{kitchenOrders.filter(o => o.status !== 'completed').length > 10 ? 'Alta Demanda' : 'Operativo'}</span>
-                              </div>
+                            <div className="flex justify-between items-center bg-slate-50 p-3.5 rounded-xl border border-slate-100">
+                              <span className="font-semibold text-slate-600 text-xs">Estado General</span>
+                              <span className={`font-bold text-[11px] px-2.5 py-0.5 rounded-lg border ${
+                                kitchenOrders.filter(o => o.status !== 'completed').length > 10
+                                  ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                  : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              }`}>
+                                {kitchenOrders.filter(o => o.status !== 'completed').length > 10 ? 'Alta Demanda' : 'Operativo'}
+                              </span>
                             </div>
-                            
-                            <div className="mt-auto pt-4 border-t border-rose-400/30">
-                              <button 
-                                onClick={() => onViewChange('kitchen')}
-                                className="w-full bg-white hover:bg-rose-50 text-rose-900 p-3 rounded-2xl text-xs font-black transition-all flex items-center justify-center gap-2"
-                              >
-                                Ver KDS
-                                <ArrowRight size={14} />
-                              </button>
-                            </div>
+                          </div>
+                          
+                          <div className="mt-auto pt-3 border-t border-slate-100">
+                            <button 
+                              onClick={() => onViewChange('kitchen')}
+                              className="w-full btn-brand py-2.5 px-4 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer"
+                            >
+                              Ver KDS
+                              <ArrowRight size={14} />
+                            </button>
                           </div>
                         </div>
                       )}
                       
                       {widgetId === 'chat' && (
-                        <div className="bg-slate-900 p-8 rounded-[40px] shadow-xl h-full text-white relative overflow-hidden">
-                          <div className="absolute right-0 top-0 w-64 h-64 bg-slate-800 rounded-full blur-3xl opacity-50 -mr-20 -mt-20 pointer-events-none"></div>
+                        <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-2xs h-full flex flex-col">
+                          <div className="flex items-center justify-between mb-5">
+                            <div>
+                              <h3 className="font-extrabold text-base text-slate-900">Comunicación</h3>
+                              <p className="text-slate-400 text-xs font-medium">Equipo y Staff</p>
+                            </div>
+                            <div className="w-10 h-10 bg-indigo-50 text-indigo-600 border border-indigo-100 rounded-xl flex items-center justify-center relative">
+                              <Users size={18} />
+                              {chatsCount > 0 && (
+                                <span className="absolute -top-1 -right-1 w-3 h-3 bg-rose-500 rounded-full border-2 border-white"></span>
+                              )}
+                            </div>
+                          </div>
                           
-                          <div className="relative z-10 flex flex-col h-full">
-                            <div className="flex items-center justify-between mb-8">
-                              <div>
-                                <h3 className="font-black text-2xl tracking-tight">Comunicación</h3>
-                                <p className="text-slate-400 text-sm font-medium">Equipo y Staff</p>
-                              </div>
-                              <div className="w-12 h-12 bg-white/10 rounded-2xl flex items-center justify-center backdrop-blur-md relative">
-                                <Users size={24} className="text-white" />
-                                {chatsCount > 0 && (
-                                  <span className="absolute -top-1 -right-1 w-4 h-4 bg-red-500 rounded-full border-2 border-slate-900"></span>
-                                )}
-                              </div>
+                          <div className="space-y-2.5 mb-6">
+                            <div className="flex justify-between items-center bg-slate-50 p-3.5 rounded-xl border border-slate-100">
+                              <span className="font-semibold text-slate-600 text-xs">Mensajes Nuevos</span>
+                              <span className="font-extrabold text-lg text-slate-900 tabular-nums">{chatsCount}</span>
                             </div>
-                            
-                            <div className="space-y-4 mb-8">
-                              <div className="flex justify-between items-center bg-slate-800/50 p-4 rounded-2xl border border-slate-700/50">
-                                <span className="font-medium text-slate-300 text-sm">Mensajes Nuevos:</span>
-                                <span className="font-black text-xl">{chatsCount}</span>
-                              </div>
-                              <div className="flex justify-between items-center bg-slate-800/50 p-4 rounded-2xl border border-slate-700/50">
-                                <span className="font-medium text-slate-300 text-sm">Equipo Conectado:</span>
-                                <span className="font-black text-xl">4</span>
-                              </div>
+                            <div className="flex justify-between items-center bg-slate-50 p-3.5 rounded-xl border border-slate-100">
+                              <span className="font-semibold text-slate-600 text-xs">Equipo Conectado</span>
+                              <span className="font-extrabold text-lg text-slate-900 tabular-nums">4</span>
                             </div>
-                            
-                            <div className="mt-auto pt-4 border-t border-slate-800">
-                              <button 
-                                onClick={() => onViewChange('chat')}
-                                className="w-full bg-white hover:bg-slate-100 text-slate-950 p-3 rounded-2xl text-xs font-black transition-all flex items-center justify-center gap-2 shadow-lg shadow-white/5"
-                              >
-                                Abrir Chat Interno
-                                <ArrowRight size={14} />
-                              </button>
-                            </div>
+                          </div>
+                          
+                          <div className="mt-auto pt-3 border-t border-slate-100">
+                            <button 
+                              onClick={() => onViewChange('chat')}
+                              className="w-full btn-brand py-2.5 px-4 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer"
+                            >
+                              Abrir Chat Interno
+                              <ArrowRight size={14} />
+                            </button>
                           </div>
                         </div>
                       )}

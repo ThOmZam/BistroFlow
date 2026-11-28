@@ -55,6 +55,8 @@ import {
 import { useRestaurantData } from '../hooks/useRestaurantData';
 import { useCurrency } from '../context/CurrencyContext';
 import CurrencySelector from '../components/CurrencySelector';
+import ERPPageHeader from '../components/ERPPageHeader';
+import ERPSubMenuTabs from '../components/ERPSubMenuTabs';
 import { playClickSound, playCashSound, playSuccessSound, playErrorSound } from '../lib/audio';
 import { printKitchenTicket } from '../lib/printer';
 
@@ -1496,50 +1498,40 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
   };
 
   return (
-    <div className="relative w-full flex-1 flex flex-col space-y-6 pb-16 min-h-full">
-      <header className="mb-6 border-b border-slate-200/60 pb-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 sm:pr-40">
-        <div>
-          <span className="text-[10px] uppercase tracking-widest font-black text-amber-600 bg-amber-50 px-3 py-1 rounded-full border border-amber-100 inline-block mb-1.5">
-            Módulo de Punto de Venta & Facturación
-          </span>
-          <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-slate-900">Control de Caja</h2>
-          <p className="text-slate-500 text-xs sm:text-sm mt-0.5">
-            Cajero(a) activo: <strong className="text-indigo-600 font-extrabold">{currentUser?.name || localStorage.getItem('demo_user_name') || 'Caja'}</strong>
-          </p>
-        </div>
-        <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
-          {onViewChange && (
+    <div className="relative w-full flex-1 flex flex-col space-y-5 pb-16 min-h-full">
+      <ERPPageHeader
+        icon={<Receipt size={20} />}
+        title="Caja y Tesorería"
+        subtitle={`Turnos de caja, validación de pagos y cobros · Cajero: ${currentUser?.name || localStorage.getItem('demo_user_name') || 'Caja'}`}
+        actions={
+          onViewChange ? (
             <button
               onClick={() => onViewChange('waiter')}
-              className="bg-slate-900 hover:bg-black text-white px-4 py-2.5 rounded-xl text-xs font-black flex items-center gap-2 shadow-md transition-all cursor-pointer"
+              className="btn-brand px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer"
             >
-              <ShoppingBag size={15} className="text-amber-400" />
+              <ShoppingBag size={15} />
               <span>Terminal POS / Venta</span>
             </button>
-          )}
-          <div className="bg-amber-50 text-amber-800 border border-amber-200/80 px-3.5 py-2.5 rounded-xl text-xs font-extrabold flex items-center gap-2">
-            <span className="w-2.5 h-2.5 bg-amber-500 rounded-full animate-pulse"></span>
-            <span>Recepción Activa</span>
-          </div>
-        </div>
-      </header>
+          ) : undefined
+        }
+      />
 
       {/* SHIFT STATUS BANNER */}
-      <div className="mb-8">
+      <div className="mb-6">
         {activeShift ? (
-          <div className="bg-gradient-to-r from-emerald-900 via-slate-900 to-black text-white p-6 rounded-[28px] shadow-xl border border-emerald-800/40 relative overflow-hidden">
+          <div className="bg-gradient-to-r from-slate-900 via-slate-900 to-slate-800 text-white p-5 sm:p-6 rounded-2xl shadow-sm border border-slate-800 relative overflow-hidden">
             <div className="absolute right-0 top-0 bottom-0 opacity-10 pointer-events-none flex items-center pr-8">
-              <ShieldCheck size={160} />
+              <ShieldCheck size={150} />
             </div>
-            <div className="relative z-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+            <div className="relative z-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-5">
               <div className="space-y-2">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[10px] font-black uppercase tracking-widest px-3 py-1 rounded-full flex items-center gap-1.5">
-                    <span className="w-2 h-2 bg-emerald-400 rounded-full animate-ping" />
+                  <span className="bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-lg flex items-center gap-1.5">
+                    <span className="w-1.5 h-1.5 bg-emerald-400 rounded-full" />
                     Turno Activo: {activeShift.shiftName}
                   </span>
-                  <span className="text-xs text-slate-300 font-bold bg-white/10 px-2.5 py-1 rounded-full">
-                    👤 Cajero: {activeShift.openedBy}
+                  <span className="text-xs text-slate-300 font-semibold bg-white/10 px-2.5 py-1 rounded-lg">
+                    Cajero: {activeShift.openedBy}
                   </span>
                   <span className="text-xs text-slate-400 font-medium">
                     Inició: {new Date(activeShift.openedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
@@ -1735,101 +1727,27 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
           </div>
           <button
             onClick={() => setIsOpeningShiftModalOpen(true)}
-            className="shrink-0 bg-black hover:bg-slate-800 text-white px-5 py-3 rounded-2xl text-xs font-black uppercase tracking-wider flex items-center gap-2 shadow-lg transition-all hover:scale-105 cursor-pointer"
+            className="shrink-0 btn-brand px-5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer"
           >
-            <Key size={16} className="text-amber-400" />
+            <Key size={15} />
             <span>Abrir Turno de Caja Ahora</span>
           </button>
         </div>
       )}
 
-      {/* Navigation tabs - Standalone Roomy Tab Buttons */}
-      <div className="flex items-center gap-3 mb-6 overflow-x-auto whitespace-nowrap w-full scrollbar-none pb-1 shrink-0">
-        <button 
-          onClick={() => setActiveTab('validation')}
-          className={`px-5 py-3 rounded-2xl text-xs font-black transition-all flex items-center gap-2.5 cursor-pointer shrink-0 ${
-            activeTab === 'validation'
-              ? 'bg-slate-950 text-white shadow-md scale-[1.01]'
-              : 'bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-slate-200/80 shadow-xs'
-          }`}
-        >
-          <ShieldCheck size={16} className={activeTab === 'validation' ? 'text-indigo-400' : 'text-slate-400'} />
-          <span>Validación de Pagos</span>
-          <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-            activeTab === 'validation' ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/30' : 'bg-slate-100 text-slate-700'
-          }`}>
-            {pendingSessions.length}
-          </span>
-        </button>
-
-        <button 
-          onClick={() => setActiveTab('tables')}
-          className={`px-5 py-3 rounded-2xl text-xs font-black transition-all flex items-center gap-2.5 cursor-pointer shrink-0 ${
-            activeTab === 'tables'
-              ? 'bg-slate-950 text-white shadow-md scale-[1.01]'
-              : 'bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-slate-200/80 shadow-xs'
-          }`}
-        >
-          <Receipt size={16} className={activeTab === 'tables' ? 'text-indigo-400' : 'text-slate-400'} />
-          <span>Mesas & Cuentas de Sala</span>
-          <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-            activeTab === 'tables' ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/30' : 'bg-slate-100 text-slate-700'
-          }`}>
-            {dineInSessions.length}
-          </span>
-        </button>
-
-        <button 
-          onClick={() => setActiveTab('delivery_pickup')}
-          className={`px-5 py-3 rounded-2xl text-xs font-black transition-all flex items-center gap-2.5 cursor-pointer shrink-0 ${
-            activeTab === 'delivery_pickup'
-              ? 'bg-slate-950 text-white shadow-md scale-[1.01]'
-              : 'bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-slate-200/80 shadow-xs'
-          }`}
-        >
-          <ShoppingBag size={16} className={activeTab === 'delivery_pickup' ? 'text-amber-400' : 'text-slate-400'} />
-          <span>Delivery & Pickup</span>
-          <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-            activeTab === 'delivery_pickup' ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30' : 'bg-slate-100 text-slate-700'
-          }`}>
-            {deliveryPickupSessions.length}
-          </span>
-        </button>
-
-        <button 
-          onClick={() => setActiveTab('credits')}
-          className={`px-5 py-3 rounded-2xl text-xs font-black transition-all flex items-center gap-2.5 cursor-pointer shrink-0 ${
-            activeTab === 'credits'
-              ? 'bg-slate-950 text-white shadow-md scale-[1.01]'
-              : 'bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-slate-200/80 shadow-xs'
-          }`}
-        >
-          <CreditCard size={16} className={activeTab === 'credits' ? 'text-rose-400' : 'text-slate-400'} />
-          <span>Aprobación de Créditos (CxC)</span>
-          <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-            activeTab === 'credits' ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30' : 'bg-slate-100 text-slate-700'
-          }`}>
-            {creditSessions.length}
-          </span>
-        </button>
-
-        <button 
-          onClick={() => setActiveTab('shifts')}
-          className={`px-5 py-3 rounded-2xl text-xs font-black transition-all flex items-center gap-2.5 cursor-pointer shrink-0 ${
-            activeTab === 'shifts'
-              ? 'bg-slate-950 text-white shadow-md scale-[1.01]'
-              : 'bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-slate-200/80 shadow-xs'
-          }`}
-        >
-          <Lock size={16} className={activeTab === 'shifts' ? 'text-emerald-400' : 'text-slate-400'} />
-          <span>Turnos & Arqueo Z</span>
-          <span className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
-            activeShift ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-slate-100 text-slate-700'
-          }`}>
-            {activeShift ? '🟢 Abierto' : '🔒 Cerrado'}
-          </span>
-        </button>
-      </div>
+      {/* Navigation tabs - Unified White ERPSubMenuTabs Bar */}
+      <ERPSubMenuTabs
+        className="mb-5"
+        activeId={activeTab}
+        onChange={(id) => setActiveTab(id as any)}
+        tabs={[
+          { id: 'validation', label: 'Validación de Pagos', icon: <ShieldCheck size={14} />, badge: pendingSessions.length },
+          { id: 'tables', label: 'Mesas & Cuentas de Sala', icon: <Receipt size={14} />, badge: dineInSessions.length },
+          { id: 'delivery_pickup', label: 'Delivery & Pickup', icon: <ShoppingBag size={14} />, badge: deliveryPickupSessions.length },
+          { id: 'credits', label: 'Aprobación de Créditos (CxC)', icon: <CreditCard size={14} />, badge: creditSessions.length },
+          { id: 'shifts', label: 'Turnos & Arqueo Z', icon: <Lock size={14} />, badge: activeShift ? 'Abierto' : 'Cerrado' }
+        ]}
+      />
 
       {/* TAB RENDERS */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-10">

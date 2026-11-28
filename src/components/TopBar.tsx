@@ -112,150 +112,159 @@ export default function TopBar({
     return null;
   }
 
-  const currentViewInfo = activeView ? VIEW_LABELS[activeView] || { label: activeView, icon: UtensilsCrossed } : null;
+  const safeBrandColor = !brandColor || brandColor.toLowerCase() === '#ffffff' || brandColor.toLowerCase() === '#fff' ? '#2563eb' : brandColor;
+  const canOpenPos = currentUser && ['admin', 'waiter', 'finance'].includes(currentUser.role);
 
   return (
     <header 
-      className={`w-full px-3 sm:px-6 py-2 sm:py-2.5 items-center justify-between gap-2 sm:gap-3 shrink-0 z-30 shadow-2xs transition-colors ${
+      className={`w-full h-14 px-3 sm:px-6 items-center justify-between gap-2 sm:gap-4 shrink-0 z-30 transition-colors ${
         activeView === 'kitchen' ? 'hidden md:flex' : 'flex'
       } ${
         isDark 
           ? 'bg-[#090D16] text-white border-b border-slate-800/80' 
-          : 'bg-white text-slate-900 border-b border-slate-200/90'
+          : 'bg-white text-slate-900 border-b border-slate-200/80'
       }`}
     >
-      {/* Left: Mobile Brand Header & Desktop Omnipresent Search Bar */}
-      <div className="flex items-center gap-2.5 flex-1 min-w-0 max-w-full md:max-w-md lg:max-w-xl">
-        {/* Mobile-only Branding Header & Quick Status Pills (matching screenshot reference) */}
+      {/* Left: Role/Version & Omnipresent Search Bar */}
+      <div className="flex items-center gap-2.5 flex-1 min-w-0 max-w-full md:max-w-lg">
+        {/* Mobile compact bar */}
         <div className="flex md:hidden items-center gap-1.5 min-w-0 overflow-x-auto no-scrollbar py-0.5">
           {currentUser && (
-            <span className="text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 shrink-0">
+            <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200/80 shrink-0">
               {currentUser.role}
             </span>
           )}
-          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-600 border border-blue-200 shrink-0">
-            {APP_VERSION}
-          </span>
           <div 
             title="Moneda y tasa de cambio"
-            className="flex items-center gap-1 bg-emerald-50 border border-emerald-200/90 px-2.5 py-0.5 rounded-full text-[10px] font-bold text-emerald-800 shrink-0"
+            className="flex items-center gap-1 bg-emerald-50 border border-emerald-200/80 px-2.5 py-0.5 rounded-md text-[10px] font-bold text-emerald-700 font-mono shrink-0"
           >
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
             <span>1 {currencySymbol} = Bs. {currentRateBs.toFixed(2)}</span>
           </div>
         </div>
 
-        {/* Desktop Search Bar Trigger */}
-        <div className="hidden md:block w-full">
+        {/* Desktop compact role + Search trigger matching sister ERP */}
+        <div className="hidden md:flex items-center gap-2.5 w-full">
+          {currentUser && (
+            <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-1 rounded-lg bg-slate-100 text-slate-600 border border-slate-200/80 shrink-0">
+              {currentUser.role === 'admin' ? 'ADMIN' : currentUser.role}
+            </span>
+          )}
           <button
             onClick={onOpenSearch}
             type="button"
-            className="w-full flex items-center justify-between gap-3 bg-slate-100/90 hover:bg-slate-200/80 border border-slate-200/90 hover:border-slate-300 px-3.5 py-2 rounded-xl text-slate-500 hover:text-slate-900 transition-all cursor-pointer group shadow-2xs"
+            className="flex-1 max-w-sm flex items-center justify-between gap-3 bg-slate-50 hover:bg-slate-100/80 border border-slate-200/80 hover:border-slate-300 px-3 py-1.5 rounded-xl text-slate-400 hover:text-slate-700 transition-colors cursor-pointer group"
           >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <Search size={16} className="text-indigo-600 group-hover:scale-110 transition-transform shrink-0" />
-              <span className="text-xs sm:text-sm font-medium truncate">
-                Buscar platos, clientes, usuarios, CxC, CxP, ajustes...
+            <div className="flex items-center gap-2 min-w-0">
+              <Search size={14} className="text-slate-400 group-hover:text-brand transition-colors shrink-0" />
+              <span className="text-xs font-medium truncate">
+                Buscar platos, clientes, ventas, ajustes...
               </span>
             </div>
-            <div className="flex items-center gap-1 shrink-0">
-              <kbd className="hidden sm:inline-flex items-center gap-0.5 px-2 py-0.5 bg-white border border-slate-200 rounded-md text-[10px] font-mono font-bold text-slate-500 shadow-2xs">
-                <Command size={10} /> K
-              </kbd>
-            </div>
+            <kbd className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-white border border-slate-200/80 rounded-md text-[10px] font-mono font-semibold text-slate-400 shrink-0">
+              <Command size={9} /> K
+            </kbd>
           </button>
         </div>
       </div>
 
-      {/* Right Controls: Tasa de Cambio + Search Button + Quick Actions + User Profile */}
-      <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+      {/* Right Controls: Rate + Utilities + Primary POS Button + User */}
+      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
         {/* Mobile Search Icon Button */}
         <button
           onClick={onOpenSearch}
           type="button"
-          title="Buscar en el sistema..."
-          className="flex md:hidden items-center justify-center w-8 h-8 bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-indigo-600 rounded-full transition-all cursor-pointer border border-slate-200/90 shadow-2xs active:scale-95"
+          title="Buscar en el sistema"
+          className="flex md:hidden items-center justify-center w-8 h-8 bg-slate-50 hover:bg-slate-100 text-slate-600 rounded-xl transition-colors cursor-pointer border border-slate-200/80"
         >
-          <Search size={15} className="text-indigo-600 shrink-0" />
+          <Search size={15} />
         </button>
 
-        {/* Currency Exchange Rate Badge (Desktop only) */}
+        {/* Currency Exchange Rate Indicator (Desktop) */}
         <div 
-          title="Moneda y tasa de cambio configuradas por el Administrador"
-          className="hidden md:flex items-center gap-2 bg-emerald-50 border border-emerald-200/90 px-3 py-1.5 rounded-full text-xs select-none shadow-2xs"
+          title="Moneda y tasa de cambio configuradas"
+          className="hidden md:flex items-center gap-1.5 bg-emerald-50/90 border border-emerald-200/80 px-3 py-1.5 rounded-xl text-xs select-none"
         >
-          <Lock size={12} className="text-emerald-700 shrink-0" />
-          <span className="text-[10px] font-black uppercase tracking-wider text-emerald-800">
-            Tasa {activeCurrency}:
+          <span className="text-[11px] font-bold text-emerald-700">
+            {activeCurrency}
           </span>
-          <span className="font-mono font-black text-emerald-900 text-xs">
+          <span className="text-emerald-300">·</span>
+          <span className="font-mono font-bold text-emerald-800 text-xs">
             Bs. {currentRateBs.toFixed(2)}
           </span>
         </div>
 
-        {/* Keyboard Shortcuts Trigger (Desktop only) */}
+        {/* Keyboard Shortcuts (Desktop) */}
         <button
           onClick={onOpenShortcuts}
           type="button"
-          title="Atajos de Teclado (F1 / Ctrl+K)"
-          className="hidden md:flex p-2 bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-black rounded-xl transition-all cursor-pointer relative shadow-2xs border border-slate-200 hover:scale-105 active:scale-95"
+          title="Atajos de Teclado (F1)"
+          className="hidden lg:flex items-center justify-center w-8 h-8 bg-white hover:bg-slate-50 text-slate-500 hover:text-slate-900 rounded-xl transition-colors cursor-pointer border border-slate-200/80"
         >
-          <Keyboard size={18} />
+          <Keyboard size={15} />
         </button>
 
-        {/* Favoritos & Monitoreo Directo */}
+        {/* Favoritos */}
         <button
           onClick={handleOpenBookmarks}
           type="button"
-          title="Favoritos & Monitoreo"
-          className="p-1.5 sm:p-2 bg-slate-100 hover:bg-amber-50 text-slate-700 hover:text-amber-600 rounded-xl transition-all cursor-pointer relative shadow-2xs border border-slate-200 hover:scale-105 active:scale-95"
+          title="Favoritos y Marcadores"
+          className="flex items-center justify-center w-8 h-8 bg-white hover:bg-amber-50 text-slate-500 hover:text-amber-600 rounded-xl transition-colors cursor-pointer relative border border-slate-200/80"
         >
-          <Star size={16} className={bookmarks.length > 0 ? "fill-amber-400 text-amber-500" : "text-slate-600"} />
+          <Star size={15} className={bookmarks.length > 0 ? "fill-amber-400 text-amber-500" : ""} />
           {bookmarks.length > 0 && (
-            <span className="absolute -top-1 -right-1 bg-amber-500 text-white text-[9px] font-black w-3.5 h-3.5 rounded-full flex items-center justify-center border border-white shadow-xs">
+            <span className="absolute -top-1 -right-1 bg-amber-500 text-white text-[9px] font-bold min-w-[15px] h-[15px] px-0.5 rounded-full flex items-center justify-center border border-white">
               {bookmarks.length > 9 ? '9+' : bookmarks.length}
             </span>
           )}
         </button>
 
-        {/* Notificaciones & Alertas */}
+        {/* Notificaciones */}
         <button
           onClick={handleOpenNotifications}
           type="button"
-          title="Alertas & Notificaciones del Sistema"
-          className="p-1.5 sm:p-2 bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-rose-600 rounded-xl transition-all cursor-pointer relative shadow-2xs border border-slate-200 hover:scale-105 active:scale-95"
+          title="Alertas y Notificaciones"
+          className="flex items-center justify-center w-8 h-8 bg-white hover:bg-rose-50 text-slate-500 hover:text-rose-600 rounded-xl transition-colors cursor-pointer relative border border-slate-200/80"
         >
-          <Bell size={16} />
+          <Bell size={15} />
           {unreadCount > 0 && (
-            <span className="absolute -top-1 -right-1 bg-rose-600 text-white text-[9px] font-black w-3.5 h-3.5 rounded-full flex items-center justify-center border border-white shadow-xs animate-bounce">
+            <span className="absolute -top-1 -right-1 bg-rose-600 text-white text-[9px] font-bold min-w-[15px] h-[15px] px-0.5 rounded-full flex items-center justify-center border border-white">
               {unreadCount > 9 ? '9+' : unreadCount}
             </span>
           )}
         </button>
 
-        {/* User Profile Pill */}
+        {/* Signature Primary Quick-Launch POS Button (Exact sister ERP match) */}
+        {canOpenPos && onViewChange && (
+          <button
+            type="button"
+            onClick={() => onViewChange('waiter')}
+            className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-1.5 btn-brand rounded-xl text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <UtensilsCrossed size={13} />
+            <span>POS</span>
+          </button>
+        )}
+
+        {/* User Avatar */}
         {currentUser && (
-          <div className="flex items-center gap-1.5 sm:gap-2 sm:pl-2.5 sm:ml-1 sm:border-l border-slate-200/80">
-            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-slate-900 text-white font-black text-xs flex items-center justify-center shadow-xs shrink-0 ring-1 ring-slate-200">
+          <button
+            type="button"
+            onClick={() => onViewChange?.('my_shift')}
+            title={currentUser.name || 'Mi Perfil'}
+            className="flex items-center gap-2 pl-2 border-l border-slate-200/80 cursor-pointer group"
+          >
+            <div className="w-8 h-8 rounded-full bg-slate-900 text-white font-bold text-xs flex items-center justify-center shrink-0 transition-all">
               {currentUser.name ? currentUser.name.charAt(0).toUpperCase() : 'A'}
             </div>
-            <div className="hidden lg:block text-left leading-tight">
-              <div className="text-xs font-black text-slate-900 truncate max-w-[100px]">
+            <div className="hidden xl:block text-left leading-tight">
+              <div className="text-xs font-bold text-slate-800 truncate max-w-[110px]">
                 {currentUser.name || 'Usuario'}
               </div>
-              <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-0.5">
-                {currentUser.role === 'admin' ? (
-                  <span className="text-indigo-600 flex items-center gap-0.5 font-extrabold">
-                    <ShieldCheck size={10} /> Admin
-                  </span>
-                ) : (
-                  <span className="text-slate-500 capitalize">
-                    {currentUser.role}
-                  </span>
-                )}
+              <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                {currentUser.role === 'admin' ? 'Admin' : currentUser.role}
               </div>
             </div>
-          </div>
+          </button>
         )}
       </div>
     </header>
