@@ -31,6 +31,7 @@ import {
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
+  ArrowLeft,
   UtensilsCrossed,
   Tag,
   Sparkles,
@@ -38,7 +39,11 @@ import {
   FlaskConical,
   Check,
   Clock,
-  Image as ImageIcon
+  Image as ImageIcon,
+  ChevronDown,
+  ChevronUp,
+  Package,
+  Link2
 } from 'lucide-react';
 
 interface IngredientWithCost extends Ingredient {
@@ -98,7 +103,13 @@ export default function InventoryView() {
     extras: []
   });
 
-  // Sub-form states for dish modal (recipe, variants, extras)
+  // Sub-form & UI states for dish modal (tabs, progressive disclosure, recipe, variants, extras)
+  const [dishModalTab, setDishModalTab] = useState<'general' | 'variants' | 'extras' | 'recipe'>('general');
+  const [showGeneralAdvanced, setShowGeneralAdvanced] = useState(false);
+  const [showImageUrlInput, setShowImageUrlInput] = useState(false);
+  const [expandedVariantStockIdx, setExpandedVariantStockIdx] = useState<number | null>(null);
+  const [expandedExtraStockIdx, setExpandedExtraStockIdx] = useState<number | null>(null);
+  const [extraLinkStock, setExtraLinkStock] = useState(false);
   const [dishRecipeIngId, setDishRecipeIngId] = useState('');
   const [dishRecipeQty, setDishRecipeQty] = useState('1');
   const [variantFormName, setVariantFormName] = useState('');
@@ -239,6 +250,12 @@ export default function InventoryView() {
 
   // --- DISH & COMBO ACTIONS ---
   const resetDishSubForms = () => {
+    setDishModalTab('general');
+    setShowGeneralAdvanced(false);
+    setShowImageUrlInput(false);
+    setExpandedVariantStockIdx(null);
+    setExpandedExtraStockIdx(null);
+    setExtraLinkStock(false);
     setDishRecipeIngId('');
     setDishRecipeQty('1');
     setVariantFormName('');
@@ -270,6 +287,7 @@ export default function InventoryView() {
       variants: [],
       extras: []
     });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleEditDish = (item: MenuItem) => {
@@ -288,6 +306,10 @@ export default function InventoryView() {
     setEditingDish(item);
     setIsCreatingDish(false);
     resetDishSubForms();
+    setShowGeneralAdvanced(
+      (item.scheduleType && item.scheduleType !== 'always') || (item.alerts && item.alerts.length > 0) || false
+    );
+    window.scrollTo({ top: 0, behavior: 'smooth' });
     setDishForm({
       name: item.name,
       price: item.price,
@@ -744,10 +766,12 @@ export default function InventoryView() {
 
   return (
     <div className="w-full flex-1 flex flex-col space-y-5 pb-16 min-h-full">
-      <ERPPageHeader
-        icon={<UtensilsCrossed size={20} />}
-        title="Menú, Inventario & Costos"
-        subtitle="Catálogo de platos, combos, insumos en stock, recetas y rentabilidad"
+      {!(isCreatingDish || editingDish) && (
+        <>
+          <ERPPageHeader
+            icon={<UtensilsCrossed size={20} />}
+            title="Menú, Inventario & Costos"
+            subtitle="Catálogo de platos, combos, insumos en stock, recetas y rentabilidad"
         actions={
           <>
             {activeTab === 'menu' && (
@@ -937,19 +961,20 @@ export default function InventoryView() {
                           <p className="text-xs text-slate-500 line-clamp-2 leading-relaxed">{item.description}</p>
                         )}
 
-                        {/* Variants & Extras summary chips */}
+                        {/* Variants & Extras clean metadata line */}
                         {((item.variants && item.variants.length > 0) || (item.extras && item.extras.length > 0)) && (
-                          <div className="flex flex-wrap gap-1.5">
+                          <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-500">
                             {item.variants && item.variants.length > 0 && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-100 text-[10px] font-bold">
-                                <Layers size={10} />
-                                {item.variants.length} {item.variants.length === 1 ? 'Variante' : 'Variantes'}
+                              <span>
+                                {item.variants.length} {item.variants.length === 1 ? 'variante' : 'variantes'}
                               </span>
                             )}
+                            {item.variants && item.variants.length > 0 && item.extras && item.extras.length > 0 && (
+                              <span aria-hidden="true" className="text-slate-300">·</span>
+                            )}
                             {item.extras && item.extras.length > 0 && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-100 text-[10px] font-bold">
-                                <Plus size={10} />
-                                {item.extras.length} {item.extras.length === 1 ? 'Extra' : 'Extras'}
+                              <span>
+                                {item.extras.length} {item.extras.length === 1 ? 'extra' : 'extras'}
                               </span>
                             )}
                           </div>
@@ -1621,387 +1646,446 @@ export default function InventoryView() {
           </div>
         </div>
       )}
+        </>
+      )}
 
-      {/* --- MODAL: CREATE / EDIT DISH (FULL EDITOR: BASICS, VARIANTS, EXTRAS, RECIPE, SCHEDULE & TAGS) --- */}
-      <AnimatePresence>
-        {(isCreatingDish || editingDish) && (
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-5">
-            <motion.div
-              initial={{ scale: 0.96, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.96, opacity: 0 }}
-              className="bg-white rounded-3xl shadow-2xl max-w-3xl w-full max-h-[92vh] flex flex-col overflow-hidden border border-slate-200/80"
-            >
-              {/* Sticky Modal Header */}
-              <div className="px-5 sm:px-6 py-4 border-b border-slate-100 flex justify-between items-center bg-slate-50/70 shrink-0">
-                <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-xl bg-brand-soft text-brand border border-brand-soft flex items-center justify-center shrink-0">
-                    <UtensilsCrossed size={18} />
-                  </div>
-                  <div>
-                    <h3 className="font-extrabold text-base sm:text-lg text-slate-900 leading-tight">
-                      {isCreatingDish ? 'Nuevo Plato en Menú' : `Editar: ${editingDish?.name}`}
-                    </h3>
-                    <p className="text-[11px] text-slate-500 font-medium">
-                      Configura precio, variantes, extras/adicionales, receta base, horario y etiquetas.
-                    </p>
-                  </div>
-                </div>
+      {/* --- FULL-SCREEN INLINE EDITOR: CREATE / EDIT DISH (NO FLOATING MODAL) --- */}
+      {(isCreatingDish || editingDish) && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+          className="w-full flex-1 flex flex-col bg-white rounded-2xl sm:rounded-3xl border border-slate-200/80 shadow-xs overflow-hidden"
+        >
+          {/* Full-Page Header */}
+          <div className="px-4 sm:px-7 pt-5 pb-4 border-b border-slate-100 bg-white space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
                 <button
                   type="button"
                   onClick={() => { setIsCreatingDish(false); setEditingDish(null); }}
-                  className="p-2 hover:bg-slate-200/70 rounded-xl text-slate-400 hover:text-slate-900 transition-colors cursor-pointer"
+                  className="px-3 py-2 bg-slate-100 hover:bg-slate-200/80 text-slate-700 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
                 >
-                  <X size={18} />
+                  <ArrowLeft size={15} />
+                  <span>Volver</span>
                 </button>
+                <div className="min-w-0">
+                  <h2 className="font-extrabold text-lg sm:text-xl text-slate-900 leading-tight truncate">
+                    {isCreatingDish ? 'Nuevo Plato' : editingDish?.name || 'Editar Plato'}
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    {isCreatingDish
+                      ? 'Completa los datos básicos y usa las pestañas solo si necesitas variantes, extras o receta.'
+                      : 'Navega por las pestañas para editar datos, variantes, extras o receta.'}
+                  </p>
+                </div>
               </div>
 
-              {/* Scrollable Form Body */}
-              <div className="p-5 sm:p-6 space-y-6 overflow-y-auto flex-1">
-                {/* 1. DATOS BÁSICOS */}
-                <div className="space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
-                    <div className="sm:col-span-6">
-                      <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">Nombre del Plato</label>
-                      <input
-                        type="text"
-                        value={dishForm.name}
-                        onChange={e => setDishForm({ ...dishForm, name: e.target.value })}
-                        placeholder="Ej. Burger Smash Doble Queso..."
-                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-semibold outline-none focus:bg-white focus:border-brand transition-colors"
-                      />
-                    </div>
-                    <div className="sm:col-span-3">
-                      <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">Categoría</label>
-                      <input
-                        type="text"
-                        list="inventory-dish-categories"
-                        value={dishForm.category}
-                        onChange={e => setDishForm({ ...dishForm, category: e.target.value })}
-                        placeholder="Ej. Hamburguesas"
-                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-medium outline-none focus:bg-white focus:border-brand transition-colors"
-                      />
-                      <datalist id="inventory-dish-categories">
-                        {menuCategories.map(cat => (
-                          <option key={cat} value={cat} />
-                        ))}
-                      </datalist>
-                    </div>
-                    <div className="sm:col-span-3">
-                      <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">Precio Base ({currencySymbol})</label>
-                      <input
-                        type="number"
-                        step="any"
-                        min="0"
-                        value={dishForm.price}
-                        onChange={e => setDishForm({ ...dishForm, price: Number(e.target.value) })}
-                        placeholder="6.50"
-                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-bold text-right font-mono outline-none focus:bg-white focus:border-brand transition-colors"
-                      />
-                    </div>
-                  </div>
+              <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
+                <button
+                  type="button"
+                  onClick={() => { setIsCreatingDish(false); setEditingDish(null); }}
+                  className="hidden sm:inline-flex px-4 py-2.5 border border-slate-200 bg-white text-slate-600 rounded-xl font-bold text-xs hover:bg-slate-50 transition-colors cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveDish}
+                  disabled={!dishForm.name.trim() || isSavingDish}
+                  className="px-5 py-2.5 btn-brand rounded-xl font-bold text-xs flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  <Save size={15} />
+                  <span>{isSavingDish ? 'Guardando...' : 'Guardar Plato'}</span>
+                </button>
+              </div>
+            </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
-                    <div className="sm:col-span-8">
-                      <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">Descripción (Opcional)</label>
-                      <input
-                        type="text"
-                        value={dishForm.description}
-                        onChange={e => setDishForm({ ...dishForm, description: e.target.value })}
-                        placeholder="Ej. Pan brioche artesanal, doble carne 150g, queso cheddar y salsa especial..."
-                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm font-medium outline-none focus:bg-white focus:border-brand transition-colors"
-                      />
-                    </div>
-                    <div className="sm:col-span-4">
-                      <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">Tiempo Prep. (Minutos)</label>
-                      <input
-                        type="number"
-                        min="1"
-                        value={dishForm.preparationTime}
-                        onChange={e => setDishForm({ ...dishForm, preparationTime: e.target.value ? Number(e.target.value) : '' })}
-                        placeholder="12"
-                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-medium outline-none focus:bg-white focus:border-brand transition-colors"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Imagen del Plato (Subir archivo o URL) */}
-                  <div className="bg-slate-50/70 border border-slate-200/80 rounded-2xl p-3.5 flex flex-col sm:flex-row items-center gap-4">
-                    <div className="w-20 h-20 rounded-xl bg-white border border-slate-200 overflow-hidden flex items-center justify-center shrink-0 relative group">
-                      {dishForm.image ? (
-                        <>
-                          <img src={dishForm.image} alt="Vista previa" className="w-full h-full object-cover" />
-                          <button
-                            type="button"
-                            onClick={() => setDishForm({ ...dishForm, image: '' })}
-                            className="absolute inset-0 bg-black/60 text-white text-[10px] font-bold opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center cursor-pointer"
-                          >
-                            Quitar
-                          </button>
-                        </>
-                      ) : (
-                        <ImageIcon size={24} className="text-slate-300" />
-                      )}
-                    </div>
-                    <div className="flex-1 w-full space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Foto del Platillo</label>
-                        <label className="text-[11px] font-bold text-brand bg-brand-soft border border-brand-soft px-3 py-1 rounded-lg cursor-pointer hover:opacity-90 transition-opacity">
-                          <span>Subir Imagen</span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={(e) => {
-                              const file = e.target.files?.[0];
-                              if (!file) return;
-                              const reader = new FileReader();
-                              reader.onload = (ev) => {
-                                const img = new Image();
-                                img.onload = () => {
-                                  const canvas = document.createElement('canvas');
-                                  const maxSize = 600;
-                                  let { width, height } = img;
-                                  if (width > height && width > maxSize) {
-                                    height = Math.round((height * maxSize) / width);
-                                    width = maxSize;
-                                  } else if (height > maxSize) {
-                                    width = Math.round((width * maxSize) / height);
-                                    height = maxSize;
-                                  }
-                                  canvas.width = width;
-                                  canvas.height = height;
-                                  const ctx = canvas.getContext('2d');
-                                  if (ctx) {
-                                    ctx.drawImage(img, 0, 0, width, height);
-                                    setDishForm(prev => ({ ...prev, image: canvas.toDataURL('image/jpeg', 0.85) }));
-                                  }
-                                };
-                                img.src = ev.target?.result as string;
-                              };
-                              reader.readAsDataURL(file);
-                            }}
-                          />
-                        </label>
-                      </div>
-                      <input
-                        type="text"
-                        value={dishForm.image.startsWith('data:image') ? '' : dishForm.image}
-                        onChange={e => setDishForm({ ...dishForm, image: e.target.value })}
-                        placeholder="https://images.unsplash.com/... o sube una imagen"
-                        className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-medium outline-none focus:border-brand transition-colors"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {/* 2. VARIANTES DEL PLATILLO (TAMAÑOS, PROTEÍNAS Y OPCIONES) */}
-                <div className="pt-5 border-t border-slate-100 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <label className="text-[11px] font-extrabold uppercase tracking-wider text-slate-800 block">
-                        Variantes del Platillo (Tamaños, Proteínas y Opciones)
-                      </label>
-                      <p className="text-[11px] text-slate-400">
-                        Configura tamaños o sabores con precio individual y descuento de inventario por variante.
-                      </p>
-                    </div>
-                    <span className="text-[10px] font-extrabold bg-brand-soft text-brand border border-brand-soft px-2.5 py-0.5 rounded-full shrink-0">
-                      {dishForm.variants.length} {dishForm.variants.length === 1 ? 'Variante' : 'Variantes'}
-                    </span>
-                  </div>
-
-                  {/* Quick Preset Buttons */}
-                  <div className="p-2.5 bg-slate-50 border border-slate-200/80 rounded-2xl flex flex-wrap items-center gap-1.5">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mr-1">Presets rápidos:</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const base = Number(dishForm.price) || 8;
-                        const p30 = Math.round(base * 1.35 * 10) / 10;
-                        const newVariants: MenuItemVariant[] = [
-                          { id: `var-${Date.now()}-1`, name: '15 cm (Regular)', price: base },
-                          { id: `var-${Date.now()}-2`, name: '30 cm (Grande)', price: p30 }
-                        ];
-                        setDishForm(prev => ({ ...prev, variants: [...prev.variants, ...newVariants] }));
-                      }}
-                      className="px-2.5 py-1 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-lg text-[10px] font-bold cursor-pointer transition-colors"
-                    >
-                      15cm y 30cm
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const base = Number(dishForm.price) || 10;
-                        const newVariants: MenuItemVariant[] = [
-                          { id: `var-${Date.now()}-p`, name: 'Pequeño', price: Math.round(base * 0.8 * 10) / 10 },
-                          { id: `var-${Date.now()}-m`, name: 'Mediano', price: base },
-                          { id: `var-${Date.now()}-g`, name: 'Grande (Familiar)', price: Math.round(base * 1.4 * 10) / 10 }
-                        ];
-                        setDishForm(prev => ({ ...prev, variants: [...prev.variants, ...newVariants] }));
-                      }}
-                      className="px-2.5 py-1 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-lg text-[10px] font-bold cursor-pointer transition-colors"
-                    >
-                      Pequeño / Mediano / Grande
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const base = Number(dishForm.price) || 12;
-                        const newVariants: MenuItemVariant[] = [
-                          { id: `var-${Date.now()}-pol`, name: 'Con Pollo', price: base },
-                          { id: `var-${Date.now()}-cam`, name: 'Con Camarón', price: base + 3 },
-                          { id: `var-${Date.now()}-cang`, name: 'Con Cangrejo', price: base + 4 },
-                          { id: `var-${Date.now()}-mix`, name: 'Mixto', price: base + 5 }
-                        ];
-                        setDishForm(prev => ({ ...prev, variants: [...prev.variants, ...newVariants] }));
-                      }}
-                      className="px-2.5 py-1 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-lg text-[10px] font-bold cursor-pointer transition-colors"
-                    >
-                      Pollo / Camarón / Mixto
-                    </button>
-                    {dishForm.variants.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setDishForm(prev => ({ ...prev, variants: [] }))}
-                        className="px-2 py-1 bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 rounded-lg text-[10px] font-bold flex items-center gap-1 cursor-pointer ml-auto"
-                      >
-                        <Trash2 size={11} />
-                        <span>Limpiar</span>
-                      </button>
+            {/* Clean 4-Tab Segmented Switcher */}
+            <div className="grid grid-cols-4 gap-1 p-1 bg-slate-100/90 rounded-xl max-w-2xl">
+              {[
+                { id: 'general' as const, label: 'General', count: 0 },
+                { id: 'variants' as const, label: 'Variantes', count: dishForm.variants.length },
+                { id: 'extras' as const, label: 'Extras', count: dishForm.extras.length },
+                { id: 'recipe' as const, label: 'Receta', count: dishForm.recipe.length }
+              ].map((tab) => {
+                const isActive = dishModalTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      setDishModalTab(tab.id);
+                    }}
+                    className={`py-2.5 px-2 sm:px-3 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer ${
+                      isActive
+                        ? 'tab-brand-active shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                    {tab.count > 0 && (
+                      <span className={`text-[10px] font-mono tabular-nums ${isActive ? 'opacity-90' : 'text-slate-400'}`}>
+                        ({tab.count})
+                      </span>
                     )}
-                  </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
-                  {/* Current Variants List */}
-                  <div className="space-y-2">
-                    {dishForm.variants.map((variant, vIdx) => (
-                      <div key={variant.id || vIdx} className="bg-slate-50 border border-slate-200/80 rounded-2xl p-3 flex flex-col gap-2">
-                        <div className="flex items-center justify-between gap-2 flex-wrap">
-                          <div className="flex items-center gap-2 flex-1 min-w-[180px]">
-                            <span className="w-5 h-5 rounded-full bg-brand-soft text-brand font-extrabold text-[10px] flex items-center justify-center shrink-0">
-                              {vIdx + 1}
-                            </span>
-                            <input
-                              type="text"
-                              value={variant.name}
-                              onChange={(e) => {
-                                const updated = [...dishForm.variants];
-                                updated[vIdx] = { ...updated[vIdx], name: e.target.value };
-                                setDishForm(prev => ({ ...prev, variants: updated }));
-                              }}
-                              placeholder="Nombre de la variante..."
-                              className="bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-bold text-slate-800 outline-none focus:border-brand flex-1"
-                            />
-                          </div>
-                          <div className="flex items-center gap-2 shrink-0">
-                            <div className="flex items-center gap-1 bg-white border border-slate-200 rounded-xl px-2.5 py-1">
-                              <span className="text-[10px] font-bold text-slate-400">{currencySymbol}</span>
+          {/* Spacious Full-Page Form Body */}
+          <div className="p-4 sm:p-7 flex-1 max-w-4xl w-full">
+                {/* ==================== TAB 1: GENERAL ==================== */}
+                {dishModalTab === 'general' && (
+                  <div className="space-y-5">
+                    {/* Photo + Main Fields */}
+                    <div className="flex flex-col sm:flex-row gap-5 items-start">
+                      {/* Clickable Photo Uploader */}
+                      <div className="flex sm:flex-col items-center gap-2.5 shrink-0 w-full sm:w-28">
+                        <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl bg-slate-50 border border-dashed border-slate-300 overflow-hidden flex items-center justify-center relative group shrink-0">
+                          {dishForm.image ? (
+                            <>
+                              <img src={dishForm.image} alt="Vista previa del platillo" className="w-full h-full object-cover" />
+                              <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center gap-1.5">
+                                <label className="text-[11px] font-bold text-white cursor-pointer hover:underline">
+                                  Cambiar
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    className="hidden"
+                                    onChange={(e) => {
+                                      const file = e.target.files?.[0];
+                                      if (!file) return;
+                                      const reader = new FileReader();
+                                      reader.onload = (ev) => {
+                                        const img = new Image();
+                                        img.onload = () => {
+                                          const canvas = document.createElement('canvas');
+                                          const maxSize = 600;
+                                          let { width, height } = img;
+                                          if (width > height && width > maxSize) {
+                                            height = Math.round((height * maxSize) / width);
+                                            width = maxSize;
+                                          } else if (height > maxSize) {
+                                            width = Math.round((width * maxSize) / height);
+                                            height = maxSize;
+                                          }
+                                          canvas.width = width;
+                                          canvas.height = height;
+                                          const ctx = canvas.getContext('2d');
+                                          if (ctx) {
+                                            ctx.drawImage(img, 0, 0, width, height);
+                                            setDishForm(prev => ({ ...prev, image: canvas.toDataURL('image/jpeg', 0.85) }));
+                                          }
+                                        };
+                                        img.src = ev.target?.result as string;
+                                      };
+                                      reader.readAsDataURL(file);
+                                    }}
+                                  />
+                                </label>
+                                <button
+                                  type="button"
+                                  onClick={() => setDishForm(prev => ({ ...prev, image: '' }))}
+                                  className="text-[10px] font-semibold text-rose-200 hover:text-white cursor-pointer"
+                                >
+                                  Quitar
+                                </button>
+                              </div>
+                            </>
+                          ) : (
+                            <label className="w-full h-full flex flex-col items-center justify-center gap-1 text-slate-400 hover:text-brand hover:bg-brand-soft/30 transition-colors cursor-pointer p-2 text-center">
+                              <ImageIcon size={22} />
+                              <span className="text-[11px] font-semibold leading-tight">Subir foto</span>
                               <input
-                                type="number"
-                                step="0.01"
-                                min="0"
-                                value={variant.price}
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
                                 onChange={(e) => {
-                                  const val = parseFloat(e.target.value) || 0;
-                                  const updated = [...dishForm.variants];
-                                  updated[vIdx] = { ...updated[vIdx], price: val };
-                                  setDishForm(prev => ({ ...prev, variants: updated }));
+                                  const file = e.target.files?.[0];
+                                  if (!file) return;
+                                  const reader = new FileReader();
+                                  reader.onload = (ev) => {
+                                    const img = new Image();
+                                    img.onload = () => {
+                                      const canvas = document.createElement('canvas');
+                                      const maxSize = 600;
+                                      let { width, height } = img;
+                                      if (width > height && width > maxSize) {
+                                        height = Math.round((height * maxSize) / width);
+                                        width = maxSize;
+                                      } else if (height > maxSize) {
+                                        width = Math.round((width * maxSize) / height);
+                                        height = maxSize;
+                                      }
+                                      canvas.width = width;
+                                      canvas.height = height;
+                                      const ctx = canvas.getContext('2d');
+                                      if (ctx) {
+                                        ctx.drawImage(img, 0, 0, width, height);
+                                        setDishForm(prev => ({ ...prev, image: canvas.toDataURL('image/jpeg', 0.85) }));
+                                      }
+                                    };
+                                    img.src = ev.target?.result as string;
+                                  };
+                                  reader.readAsDataURL(file);
                                 }}
-                                className="w-16 font-mono text-xs font-extrabold text-slate-900 outline-none text-right"
                               />
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => setDishForm(prev => ({ ...prev, variants: prev.variants.filter((_, i) => i !== vIdx) }))}
-                              className="text-rose-500 hover:text-rose-700 hover:bg-rose-50 p-1.5 rounded-lg transition-colors cursor-pointer"
-                              title="Eliminar Variante"
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          </div>
+                            </label>
+                          )}
                         </div>
 
-                        {/* Linked Recipe items for this variant */}
-                        <div className="pl-7 pt-1.5 border-t border-slate-200/60 flex items-center justify-between flex-wrap gap-1.5">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="text-[9px] font-extrabold uppercase tracking-wider text-slate-400">Insumos:</span>
-                            {variant.recipe && variant.recipe.length > 0 ? (
-                              variant.recipe.map((ri, riIdx) => {
-                                const ing = ingredients.find(i => i.id === ri.ingredientId);
-                                return (
-                                  <span key={riIdx} className="inline-flex items-center gap-1 bg-white border border-emerald-200 text-emerald-900 text-[10px] font-bold px-2 py-0.5 rounded-lg">
-                                    <span>{ing ? ing.name : 'Insumo'}: {ri.quantity} {ing ? ing.unit : 'und'}</span>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        const updated = [...dishForm.variants];
-                                        updated[vIdx] = { ...updated[vIdx], recipe: (updated[vIdx].recipe || []).filter((_, i) => i !== riIdx) };
-                                        setDishForm(prev => ({ ...prev, variants: updated }));
-                                      }}
-                                      className="text-rose-500 hover:text-rose-700 cursor-pointer ml-0.5 font-black"
-                                    >
-                                      ×
-                                    </button>
-                                  </span>
-                                );
-                              })
-                            ) : (
-                              <span className="text-[10px] text-slate-400 italic">Hereda receta base del plato</span>
-                            )}
-                          </div>
-                          <select
-                            defaultValue=""
-                            onChange={(e) => {
-                              const ingId = e.target.value;
-                              if (!ingId) return;
-                              const ing = ingredients.find(i => i.id === ingId);
-                              const defaultQty = ing && ing.unit === 'kg' ? 0.15 : 1;
-                              const updated = [...dishForm.variants];
-                              const currentRecipe = [...(updated[vIdx].recipe || [])];
-                              const existingIdx = currentRecipe.findIndex(r => r.ingredientId === ingId);
-                              if (existingIdx >= 0) {
-                                currentRecipe[existingIdx] = { ...currentRecipe[existingIdx], quantity: currentRecipe[existingIdx].quantity + defaultQty };
-                              } else {
-                                currentRecipe.push({ ingredientId: ingId, quantity: defaultQty });
-                              }
-                              updated[vIdx] = { ...updated[vIdx], recipe: currentRecipe };
-                              setDishForm(prev => ({ ...prev, variants: updated }));
-                              e.target.value = '';
-                            }}
-                            className="bg-white border border-slate-200 rounded-lg px-2 py-0.5 text-[10px] font-medium text-slate-700 outline-none cursor-pointer"
-                          >
-                            <option value="" disabled>+ Vincular insumo...</option>
-                            {sortedIngredientsAlphabetical.map(ing => (
-                              <option key={ing.id} value={ing.id}>{ing.name} ({ing.unit})</option>
-                            ))}
-                          </select>
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShowImageUrlInput(prev => !prev)}
+                          className="text-[11px] font-semibold text-slate-500 hover:text-slate-800 flex items-center gap-1 cursor-pointer"
+                        >
+                          <Link2 size={12} />
+                          <span>{showImageUrlInput ? 'Ocultar enlace' : 'Usar enlace'}</span>
+                        </button>
                       </div>
-                    ))}
-                    {dishForm.variants.length === 0 && (
-                      <p className="text-[11px] italic text-slate-400">
-                        Sin variantes. Se venderá al precio único de {formatPrice(Number(dishForm.price) || 0)}.
-                      </p>
-                    )}
-                  </div>
 
-                  {/* Add Manual Variant Row */}
-                  {(() => {
-                    const selectedIngForVar = ingredients.find(i => i.id === variantFormIngId);
-                    return (
-                      <div className="bg-slate-50/70 border border-slate-200/80 rounded-2xl p-3 grid grid-cols-12 gap-2 items-end">
-                        <div className="col-span-6 sm:col-span-4">
-                          <label className="block text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1">Nueva Variante</label>
+                      {/* Core Fields: Name, Category, Price */}
+                      <div className="flex-1 w-full space-y-3.5">
+                        <div>
+                          <label className="text-xs font-semibold text-slate-700 block mb-1.5">Nombre del plato</label>
                           <input
                             type="text"
-                            placeholder="Ej: Grande o Doble Carne"
-                            value={variantFormName}
-                            onChange={e => setVariantFormName(e.target.value)}
-                            className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-medium outline-none focus:border-brand"
+                            value={dishForm.name}
+                            onChange={e => setDishForm({ ...dishForm, name: e.target.value })}
+                            placeholder="Ej. Burger Smash Doble Queso"
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-slate-900 outline-none focus:bg-white focus:border-brand transition-colors"
                           />
                         </div>
-                        <div className="col-span-6 sm:col-span-2">
-                          <label className="block text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1">Precio ({currencySymbol})</label>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                          <div>
+                            <label className="text-xs font-semibold text-slate-700 block mb-1.5">Categoría</label>
+                            <input
+                              type="text"
+                              list="inventory-dish-categories"
+                              value={dishForm.category}
+                              onChange={e => setDishForm({ ...dishForm, category: e.target.value })}
+                              placeholder="Ej. Hamburguesas"
+                              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-900 outline-none focus:bg-white focus:border-brand transition-colors"
+                            />
+                            <datalist id="inventory-dish-categories">
+                              {menuCategories.map(cat => (
+                                <option key={cat} value={cat} />
+                              ))}
+                            </datalist>
+                          </div>
+
+                          <div>
+                            <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+                              Precio base ({currencySymbol})
+                            </label>
+                            <input
+                              type="number"
+                              step="any"
+                              min="0"
+                              value={dishForm.price}
+                              onChange={e => setDishForm({ ...dishForm, price: Number(e.target.value) })}
+                              placeholder="0.00"
+                              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-bold font-mono tabular-nums text-right text-slate-900 outline-none focus:bg-white focus:border-brand transition-colors"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {showImageUrlInput && (
+                      <div>
+                        <label className="text-xs font-semibold text-slate-600 block mb-1">Enlace de imagen (URL)</label>
+                        <input
+                          type="text"
+                          value={dishForm.image.startsWith('data:image') ? '' : dishForm.image}
+                          onChange={e => setDishForm({ ...dishForm, image: e.target.value })}
+                          placeholder="https://..."
+                          className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-medium outline-none focus:bg-white focus:border-brand transition-colors"
+                        />
+                      </div>
+                    )}
+
+                    {/* Description + Prep Time */}
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
+                      <div className="sm:col-span-8">
+                        <label className="text-xs font-semibold text-slate-700 block mb-1.5">Descripción (opcional)</label>
+                        <input
+                          type="text"
+                          value={dishForm.description}
+                          onChange={e => setDishForm({ ...dishForm, description: e.target.value })}
+                          placeholder="Pan brioche, doble carne, queso cheddar y salsa especial..."
+                          className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-800 outline-none focus:bg-white focus:border-brand transition-colors"
+                        />
+                      </div>
+                      <div className="sm:col-span-4">
+                        <label className="text-xs font-semibold text-slate-700 block mb-1.5">Preparación (min)</label>
+                        <input
+                          type="number"
+                          min="1"
+                          value={dishForm.preparationTime}
+                          onChange={e => setDishForm({ ...dishForm, preparationTime: e.target.value ? Number(e.target.value) : '' })}
+                          placeholder="12"
+                          className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-medium font-mono tabular-nums text-slate-900 outline-none focus:bg-white focus:border-brand transition-colors"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Collapsible: Horario y Etiquetas */}
+                    <div className="pt-3 border-t border-slate-100">
+                      <button
+                        type="button"
+                        onClick={() => setShowGeneralAdvanced(prev => !prev)}
+                        className="w-full flex items-center justify-between py-1.5 text-left cursor-pointer group"
+                      >
+                        <div>
+                          <span className="text-xs font-bold text-slate-700 group-hover:text-slate-900">
+                            Horario y etiquetas
+                          </span>
+                          <span className="text-xs text-slate-400 ml-2">
+                            {dishForm.scheduleType === 'always' ? 'Siempre disponible' :
+                              dishForm.scheduleType === 'breakfast' ? 'Desayuno' :
+                              dishForm.scheduleType === 'lunch' ? 'Almuerzo' :
+                              dishForm.scheduleType === 'dinner' ? 'Cena' :
+                              `${dishForm.availableFrom}–${dishForm.availableTo}`}
+                            {dishForm.alerts.length > 0 ? ` · ${dishForm.alerts.length} etiquetas` : ''}
+                          </span>
+                        </div>
+                        {showGeneralAdvanced ? (
+                          <ChevronUp size={16} className="text-slate-400" />
+                        ) : (
+                          <ChevronDown size={16} className="text-slate-400" />
+                        )}
+                      </button>
+
+                      {showGeneralAdvanced && (
+                        <div className="mt-3.5 space-y-4">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                            <div>
+                              <label className="text-xs font-semibold text-slate-600 block mb-1.5">Disponibilidad</label>
+                              <select
+                                value={dishForm.scheduleType}
+                                onChange={e => setDishForm({ ...dishForm, scheduleType: e.target.value as any })}
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-semibold text-slate-800 outline-none focus:bg-white focus:border-brand"
+                              >
+                                <option value="always">Siempre disponible</option>
+                                <option value="breakfast">Desayuno (06:00 - 11:30)</option>
+                                <option value="lunch">Almuerzo (11:30 - 17:00)</option>
+                                <option value="dinner">Cena (17:00 - 23:59)</option>
+                                <option value="custom">Horario personalizado</option>
+                              </select>
+                            </div>
+                            {dishForm.scheduleType === 'custom' && (
+                              <div className="grid grid-cols-2 gap-2.5">
+                                <div>
+                                  <label className="text-xs font-semibold text-slate-600 block mb-1.5">Desde</label>
+                                  <input
+                                    type="time"
+                                    value={dishForm.availableFrom}
+                                    onChange={e => setDishForm({ ...dishForm, availableFrom: e.target.value })}
+                                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold outline-none focus:border-brand"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="text-xs font-semibold text-slate-600 block mb-1.5">Hasta</label>
+                                  <input
+                                    type="time"
+                                    value={dishForm.availableTo}
+                                    onChange={e => setDishForm({ ...dishForm, availableTo: e.target.value })}
+                                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold outline-none focus:border-brand"
+                                  />
+                                </div>
+                              </div>
+                            )}
+                          </div>
+
+                          <div>
+                            <label className="text-xs font-semibold text-slate-600 block mb-2">Etiquetas del plato</label>
+                            <div className="flex flex-wrap gap-1.5">
+                              {[
+                                { id: 'Popular', label: 'Más vendido' },
+                                { id: 'Chef-Special', label: 'Recomendado' },
+                                { id: 'New', label: 'Nuevo' },
+                                { id: 'Spicy', label: 'Picante' },
+                                { id: 'Gluten-Free', label: 'Sin gluten' },
+                                { id: 'Lactose-Free', label: 'Sin lactosa' },
+                                { id: 'Vegan', label: 'Vegano' },
+                                { id: 'Vegetarian', label: 'Vegetariano' },
+                                { id: 'Slow-Prep', label: 'Prep. lenta' }
+                              ].map(tag => {
+                                const isSelected = dishForm.alerts.includes(tag.id);
+                                return (
+                                  <button
+                                    type="button"
+                                    key={tag.id}
+                                    onClick={() => {
+                                      setDishForm(prev => ({
+                                        ...prev,
+                                        alerts: prev.alerts.includes(tag.id)
+                                          ? prev.alerts.filter(id => id !== tag.id)
+                                          : [...prev.alerts, tag.id]
+                                      }));
+                                    }}
+                                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all border cursor-pointer ${
+                                      isSelected
+                                        ? 'tab-brand-active border-brand'
+                                        : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                                    }`}
+                                  >
+                                    {tag.label}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* ==================== TAB 2: VARIANTES ==================== */}
+                {dishModalTab === 'variants' && (
+                  <div className="space-y-5">
+                    <div>
+                      <h4 className="text-sm font-bold text-slate-900">Tamaños, sabores o presentaciones</h4>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Cada variante reemplaza el precio base. Solo necesitas nombre y precio.
+                      </p>
+                    </div>
+
+                    {/* Simple 2-Field Quick Add Row */}
+                    <div className="flex flex-col sm:flex-row gap-2.5">
+                      <input
+                        type="text"
+                        placeholder="Nombre (ej. Pequeño, Grande, Con Pollo...)"
+                        value={variantFormName}
+                        onChange={e => setVariantFormName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            const name = variantFormName.trim();
+                            if (!name) return;
+                            const price = variantFormPrice !== '' ? parseFloat(variantFormPrice) || 0 : Number(dishForm.price) || 0;
+                            setDishForm(prev => ({
+                              ...prev,
+                              variants: [...prev.variants, { id: `var-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, name, price }]
+                            }));
+                            setVariantFormName('');
+                            setVariantFormPrice('');
+                          }
+                        }}
+                        className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-medium outline-none focus:bg-white focus:border-brand transition-colors"
+                      />
+                      <div className="flex gap-2">
+                        <div className="relative w-32 shrink-0">
+                          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">
+                            {currencySymbol}
+                          </span>
                           <input
                             type="number"
                             step="0.01"
@@ -2009,190 +2093,340 @@ export default function InventoryView() {
                             placeholder={Number(dishForm.price || 0).toFixed(2)}
                             value={variantFormPrice}
                             onChange={e => setVariantFormPrice(e.target.value)}
-                            className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-bold font-mono outline-none focus:border-brand"
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                const name = variantFormName.trim();
+                                if (!name) return;
+                                const price = variantFormPrice !== '' ? parseFloat(variantFormPrice) || 0 : Number(dishForm.price) || 0;
+                                setDishForm(prev => ({
+                                  ...prev,
+                                  variants: [...prev.variants, { id: `var-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, name, price }]
+                                }));
+                                setVariantFormName('');
+                                setVariantFormPrice('');
+                              }
+                            }}
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-7 pr-3 py-2.5 text-sm font-bold font-mono tabular-nums text-right outline-none focus:bg-white focus:border-brand transition-colors"
                           />
                         </div>
-                        <div className="col-span-7 sm:col-span-3">
-                          <label className="block text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1">Insumo (Opcional)</label>
-                          <select
-                            value={variantFormIngId}
-                            onChange={e => {
-                              const id = e.target.value;
-                              setVariantFormIngId(id);
-                              const sel = ingredients.find(i => i.id === id);
-                              if (sel && !variantFormName) setVariantFormName(`Con ${sel.name}`);
-                            }}
-                            className="w-full bg-white border border-slate-200 rounded-xl px-2 py-2 text-[11px] font-medium text-slate-700 outline-none focus:border-brand"
-                          >
-                            <option value="">-- Sin insumo extra --</option>
-                            {sortedIngredientsAlphabetical.map(ing => (
-                              <option key={ing.id} value={ing.id}>{ing.name} ({ing.unit})</option>
-                            ))}
-                          </select>
-                        </div>
-                        <div className="col-span-3 sm:col-span-2">
-                          <label className="block text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                            Cant. ({selectedIngForVar ? selectedIngForVar.unit : 'und'})
-                          </label>
-                          <input
-                            type="number"
-                            step="any"
-                            min="0.01"
-                            value={variantFormQty}
-                            onChange={e => setVariantFormQty(e.target.value)}
-                            className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-bold outline-none focus:border-brand"
-                          />
-                        </div>
-                        <div className="col-span-2 sm:col-span-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const name = variantFormName.trim();
-                              if (!name) return;
-                              const price = variantFormPrice !== '' ? parseFloat(variantFormPrice) || 0 : Number(dishForm.price) || 0;
-                              const qty = parseFloat(variantFormQty) || 1;
-                              const newVariant: MenuItemVariant = {
-                                id: `var-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                                name,
-                                price,
-                                ...(variantFormIngId ? { recipe: [{ ingredientId: variantFormIngId, quantity: qty }] } : {})
-                              };
-                              setDishForm(prev => ({ ...prev, variants: [...prev.variants, newVariant] }));
-                              setVariantFormName('');
-                              setVariantFormPrice('');
-                              setVariantFormIngId('');
-                              setVariantFormQty('1');
-                            }}
-                            className="w-full h-[34px] btn-brand rounded-xl flex items-center justify-center cursor-pointer"
-                            title="Agregar Variante"
-                          >
-                            <Plus size={16} />
-                          </button>
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const name = variantFormName.trim();
+                            if (!name) return;
+                            const price = variantFormPrice !== '' ? parseFloat(variantFormPrice) || 0 : Number(dishForm.price) || 0;
+                            setDishForm(prev => ({
+                              ...prev,
+                              variants: [...prev.variants, { id: `var-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, name, price }]
+                            }));
+                            setVariantFormName('');
+                            setVariantFormPrice('');
+                          }}
+                          disabled={!variantFormName.trim()}
+                          className="px-4 py-2.5 btn-brand rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-40"
+                        >
+                          <Plus size={15} />
+                          <span>Agregar</span>
+                        </button>
                       </div>
-                    );
-                  })()}
-                </div>
-
-                {/* 3. INGREDIENTES EXTRAS / ADICIONALES */}
-                <div className="pt-5 border-t border-slate-100 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <label className="text-[11px] font-extrabold uppercase tracking-wider text-slate-800 block">
-                        Ingredientes Extras / Adicionales
-                      </label>
-                      <p className="text-[11px] text-slate-400">
-                        Adicionales opcionales que los clientes o meseros pueden sumar al platillo (con costo extra y descuento de stock).
-                      </p>
                     </div>
-                    <span className="text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200/80 px-2.5 py-0.5 rounded-full shrink-0">
-                      {dishForm.extras.length} {dishForm.extras.length === 1 ? 'Extra' : 'Extras'}
-                    </span>
-                  </div>
 
-                  {/* Current Extras List */}
-                  <div className="space-y-2">
-                    {dishForm.extras.map((extra, idx) => {
-                      const linkedIng = ingredients.find(i => i.id === extra.ingredientId || i.name.toLowerCase() === extra.name.toLowerCase());
-                      return (
-                        <div key={idx} className="flex items-center justify-between bg-slate-50 border border-slate-200/80 rounded-xl p-2.5 gap-2">
-                          <div className="flex items-center gap-2 flex-wrap flex-1">
-                            <span className="text-xs font-bold text-slate-800">{extra.name}</span>
-                            <span className="text-xs font-bold font-mono text-brand bg-brand-soft border border-brand-soft px-2 py-0.5 rounded-lg">
-                              +{formatPrice(extra.price)}
-                            </span>
-                            {linkedIng ? (
-                              <div className="flex items-center gap-1.5 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-lg">
-                                <span className="text-[10px] font-bold text-emerald-800">Descontar:</span>
+                    {/* Quick Presets Bar */}
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="text-slate-400 font-medium">Plantillas rápidas:</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const base = Number(dishForm.price) || 8;
+                          const p30 = Math.round(base * 1.35 * 10) / 10;
+                          setDishForm(prev => ({
+                            ...prev,
+                            variants: [
+                              ...prev.variants,
+                              { id: `var-${Date.now()}-1`, name: '15 cm (Regular)', price: base },
+                              { id: `var-${Date.now()}-2`, name: '30 cm (Grande)', price: p30 }
+                            ]
+                          }));
+                        }}
+                        className="px-2.5 py-1 bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-lg font-semibold cursor-pointer transition-colors"
+                      >
+                        + 15cm / 30cm
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const base = Number(dishForm.price) || 10;
+                          setDishForm(prev => ({
+                            ...prev,
+                            variants: [
+                              ...prev.variants,
+                              { id: `var-${Date.now()}-p`, name: 'Pequeño', price: Math.round(base * 0.8 * 10) / 10 },
+                              { id: `var-${Date.now()}-m`, name: 'Mediano', price: base },
+                              { id: `var-${Date.now()}-g`, name: 'Grande', price: Math.round(base * 1.4 * 10) / 10 }
+                            ]
+                          }));
+                        }}
+                        className="px-2.5 py-1 bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-lg font-semibold cursor-pointer transition-colors"
+                      >
+                        + Pequeño / Mediano / Grande
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const base = Number(dishForm.price) || 12;
+                          setDishForm(prev => ({
+                            ...prev,
+                            variants: [
+                              ...prev.variants,
+                              { id: `var-${Date.now()}-pol`, name: 'Con Pollo', price: base },
+                              { id: `var-${Date.now()}-cam`, name: 'Con Camarón', price: base + 3 },
+                              { id: `var-${Date.now()}-mix`, name: 'Mixto', price: base + 5 }
+                            ]
+                          }));
+                        }}
+                        className="px-2.5 py-1 bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-lg font-semibold cursor-pointer transition-colors"
+                      >
+                        + Pollo / Camarón / Mixto
+                      </button>
+                    </div>
+
+                    {/* Clean Variants List */}
+                    {dishForm.variants.length === 0 ? (
+                      <div className="py-10 text-center border border-dashed border-slate-200 rounded-2xl">
+                        <p className="text-sm font-semibold text-slate-600">Sin variantes agregadas</p>
+                        <p className="text-xs text-slate-400 mt-1">
+                          Este plato se venderá al precio único de {formatPrice(Number(dishForm.price) || 0)}.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-slate-100 border border-slate-200/80 rounded-2xl overflow-hidden">
+                        {dishForm.variants.map((variant, vIdx) => {
+                          const linkedCount = variant.recipe?.length || 0;
+                          const isStockOpen = expandedVariantStockIdx === vIdx;
+                          return (
+                            <div key={variant.id || vIdx} className="bg-white">
+                              <div className="px-3.5 py-2.5 flex items-center gap-2.5">
                                 <input
-                                  type="number"
-                                  step="any"
-                                  min="0.01"
-                                  value={extra.quantity ?? 1}
+                                  type="text"
+                                  value={variant.name}
                                   onChange={(e) => {
-                                    const val = parseFloat(e.target.value) || 0;
-                                    const updated = [...dishForm.extras];
-                                    updated[idx] = { ...updated[idx], ingredientId: linkedIng.id, quantity: val };
-                                    setDishForm(prev => ({ ...prev, extras: updated }));
+                                    const updated = [...dishForm.variants];
+                                    updated[vIdx] = { ...updated[vIdx], name: e.target.value };
+                                    setDishForm(prev => ({ ...prev, variants: updated }));
                                   }}
-                                  className="w-14 bg-white border border-emerald-300 rounded px-1.5 py-0.5 text-xs font-bold text-emerald-900 outline-none text-center"
+                                  className="flex-1 min-w-0 bg-transparent hover:bg-slate-50 focus:bg-slate-50 rounded-lg px-2 py-1.5 text-sm font-semibold text-slate-800 outline-none transition-colors"
                                 />
-                                <span className="text-[10px] font-bold text-emerald-700">{linkedIng.unit} de {linkedIng.name}</span>
+                                <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 shrink-0">
+                                  <span className="text-xs font-bold text-slate-400">{currencySymbol}</span>
+                                  <input
+                                    type="number"
+                                    step="0.01"
+                                    min="0"
+                                    value={variant.price}
+                                    onChange={(e) => {
+                                      const val = parseFloat(e.target.value) || 0;
+                                      const updated = [...dishForm.variants];
+                                      updated[vIdx] = { ...updated[vIdx], price: val };
+                                      setDishForm(prev => ({ ...prev, variants: updated }));
+                                    }}
+                                    className="w-16 bg-transparent font-mono tabular-nums text-xs font-bold text-slate-900 outline-none text-right"
+                                  />
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setExpandedVariantStockIdx(isStockOpen ? null : vIdx);
+                                    setVariantFormIngId('');
+                                    setVariantFormQty('1');
+                                  }}
+                                  className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
+                                    linkedCount > 0 || isStockOpen
+                                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                      : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800'
+                                  }`}
+                                  title="Configurar descuento de inventario para esta variante"
+                                >
+                                  <Package size={13} />
+                                  <span className="hidden sm:inline">
+                                    {linkedCount > 0 ? `Stock (${linkedCount})` : 'Stock'}
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (expandedVariantStockIdx === vIdx) setExpandedVariantStockIdx(null);
+                                    setDishForm(prev => ({ ...prev, variants: prev.variants.filter((_, i) => i !== vIdx) }));
+                                  }}
+                                  className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer shrink-0"
+                                  title="Eliminar variante"
+                                >
+                                  <Trash2 size={15} />
+                                </button>
                               </div>
-                            ) : (
-                              <span className="text-[10px] text-slate-400 italic">(Sin insumo vinculado)</span>
-                            )}
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => setDishForm(prev => ({ ...prev, extras: prev.extras.filter((_, i) => i !== idx) }))}
-                            className="text-rose-500 hover:text-rose-700 hover:bg-rose-50 p-1.5 rounded-lg transition-colors cursor-pointer shrink-0"
-                            title="Eliminar Extra"
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        </div>
-                      );
-                    })}
-                    {dishForm.extras.length === 0 && (
-                      <p className="text-[11px] italic text-slate-400">No hay extras o adicionales configurados para este platillo.</p>
+
+                              {/* Optional Per-Variant Inventory Drawer */}
+                              {isStockOpen && (
+                                <div className="px-4 py-3 bg-slate-50/80 border-t border-slate-100 space-y-2.5">
+                                  <div className="flex items-center justify-between">
+                                    <span className="text-xs font-semibold text-slate-600">
+                                      Insumos que descuenta "{variant.name}" (opcional)
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => setExpandedVariantStockIdx(null)}
+                                      className="text-xs font-semibold text-slate-400 hover:text-slate-700 cursor-pointer"
+                                    >
+                                      Listo
+                                    </button>
+                                  </div>
+
+                                  {variant.recipe && variant.recipe.length > 0 ? (
+                                    <div className="space-y-1.5">
+                                      {variant.recipe.map((ri, riIdx) => {
+                                        const ing = ingredients.find(i => i.id === ri.ingredientId);
+                                        return (
+                                          <div key={riIdx} className="flex items-center justify-between gap-2 text-xs bg-white border border-slate-200/80 rounded-lg px-2.5 py-1.5">
+                                            <span className="font-semibold text-slate-700 truncate">
+                                              {ing ? ing.name : 'Insumo'}
+                                            </span>
+                                            <div className="flex items-center gap-2 shrink-0">
+                                              <input
+                                                type="number"
+                                                step="any"
+                                                min="0.01"
+                                                value={ri.quantity}
+                                                onChange={(e) => {
+                                                  const val = parseFloat(e.target.value) || 0;
+                                                  const updated = [...dishForm.variants];
+                                                  const rec = [...(updated[vIdx].recipe || [])];
+                                                  rec[riIdx] = { ...rec[riIdx], quantity: val };
+                                                  updated[vIdx] = { ...updated[vIdx], recipe: rec };
+                                                  setDishForm(prev => ({ ...prev, variants: updated }));
+                                                }}
+                                                className="w-16 bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5 text-center font-mono tabular-nums font-bold text-slate-800 outline-none"
+                                              />
+                                              <span className="text-slate-500 w-8">{ing ? ing.unit : 'und'}</span>
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  const updated = [...dishForm.variants];
+                                                  updated[vIdx] = { ...updated[vIdx], recipe: (updated[vIdx].recipe || []).filter((_, i) => i !== riIdx) };
+                                                  setDishForm(prev => ({ ...prev, variants: updated }));
+                                                }}
+                                                className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                                              >
+                                                <X size={14} />
+                                              </button>
+                                            </div>
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+                                  ) : (
+                                    <p className="text-xs text-slate-400">
+                                      Si no agregas insumos aquí, usará la receta base del plato.
+                                    </p>
+                                  )}
+
+                                  <div className="flex gap-2">
+                                    <select
+                                      value={variantFormIngId}
+                                      onChange={e => setVariantFormIngId(e.target.value)}
+                                      className="flex-1 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-700 outline-none focus:border-brand"
+                                    >
+                                      <option value="">Elegir insumo del inventario...</option>
+                                      {sortedIngredientsAlphabetical.map(ing => (
+                                        <option key={ing.id} value={ing.id}>{ing.name} ({ing.unit})</option>
+                                      ))}
+                                    </select>
+                                    <input
+                                      type="number"
+                                      step="any"
+                                      min="0.01"
+                                      value={variantFormQty}
+                                      onChange={e => setVariantFormQty(e.target.value)}
+                                      placeholder="Cant."
+                                      className="w-20 bg-white border border-slate-200 rounded-lg px-2 py-1.5 text-xs font-bold font-mono tabular-nums text-center outline-none focus:border-brand"
+                                    />
+                                    <button
+                                      type="button"
+                                      disabled={!variantFormIngId}
+                                      onClick={() => {
+                                        if (!variantFormIngId) return;
+                                        const qty = parseFloat(variantFormQty) || 1;
+                                        const updated = [...dishForm.variants];
+                                        const currentRecipe = [...(updated[vIdx].recipe || [])];
+                                        const existingIdx = currentRecipe.findIndex(r => r.ingredientId === variantFormIngId);
+                                        if (existingIdx >= 0) {
+                                          currentRecipe[existingIdx] = { ...currentRecipe[existingIdx], quantity: currentRecipe[existingIdx].quantity + qty };
+                                        } else {
+                                          currentRecipe.push({ ingredientId: variantFormIngId, quantity: qty });
+                                        }
+                                        updated[vIdx] = { ...updated[vIdx], recipe: currentRecipe };
+                                        setDishForm(prev => ({ ...prev, variants: updated }));
+                                        setVariantFormIngId('');
+                                        setVariantFormQty('1');
+                                      }}
+                                      className="px-3 py-1.5 btn-brand rounded-lg text-xs font-bold cursor-pointer disabled:opacity-40"
+                                    >
+                                      Añadir
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
                     )}
                   </div>
+                )}
 
-                  {/* Add Extra Form */}
-                  {(() => {
-                    const selectedIngForExtra = ingredients.find(i => i.id === extraFormIngId);
-                    return (
-                      <div className="bg-slate-50/70 border border-slate-200/80 rounded-2xl p-3 space-y-2.5">
-                        <div>
-                          <label className="block text-[9px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                            Vincular Insumo de Inventario (Opcional)
-                          </label>
-                          <select
-                            value={extraFormIngId}
-                            onChange={(e) => {
-                              const ingId = e.target.value;
-                              setExtraFormIngId(ingId);
-                              const sel = ingredients.find(i => i.id === ingId);
-                              if (sel && !extraFormName) setExtraFormName(sel.name);
-                            }}
-                            className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 outline-none focus:border-brand text-xs font-medium text-slate-800"
-                          >
-                            <option value="">-- Sin Vincular a Inventario --</option>
-                            {sortedIngredientsAlphabetical.map(ing => (
-                              <option key={ing.id} value={ing.id}>
-                                {ing.name} (Stock: {ing.stock} {ing.unit})
-                              </option>
-                            ))}
-                          </select>
-                        </div>
+                {/* ==================== TAB 3: EXTRAS / ADICIONALES ==================== */}
+                {dishModalTab === 'extras' && (
+                  <div className="space-y-5">
+                    <div>
+                      <h4 className="text-sm font-bold text-slate-900">Extras y adicionales</h4>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Opciones que el cliente o mesero puede sumar al plato por un costo extra.
+                      </p>
+                    </div>
 
-                        <div className="grid grid-cols-12 gap-2 items-end">
-                          <div className="col-span-6 sm:col-span-5">
-                            <label className="block text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1">Nombre Extra</label>
-                            <input
-                              type="text"
-                              placeholder="Ej: Tocineta Extra, Queso..."
-                              value={extraFormName}
-                              onChange={e => setExtraFormName(e.target.value)}
-                              className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-2 outline-none focus:border-brand text-xs font-medium"
-                            />
-                          </div>
-                          <div className="col-span-3 sm:col-span-3">
-                            <label className="block text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                              Cant. ({selectedIngForExtra ? selectedIngForExtra.unit : 'und'})
-                            </label>
-                            <input
-                              type="number"
-                              step="any"
-                              min="0.01"
-                              value={extraFormQty}
-                              onChange={e => setExtraFormQty(e.target.value)}
-                              className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-2 outline-none focus:border-brand text-xs font-bold text-emerald-800"
-                            />
-                          </div>
-                          <div className="col-span-3 sm:col-span-3">
-                            <label className="block text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1">Precio ({currencySymbol})</label>
+                    {/* Simple 2-Field Quick Add Row */}
+                    <div className="space-y-2.5">
+                      <div className="flex flex-col sm:flex-row gap-2.5">
+                        <input
+                          type="text"
+                          placeholder="Nombre del extra (ej. Tocineta, Queso Cheddar, Huevo...)"
+                          value={extraFormName}
+                          onChange={e => setExtraFormName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              const name = extraFormName.trim();
+                              if (!name) return;
+                              const price = parseFloat(extraFormPrice) || 0;
+                              const qty = parseFloat(extraFormQty) || 1;
+                              const newExtra: ExtraOption = {
+                                name,
+                                price,
+                                ...(extraLinkStock && extraFormIngId ? { ingredientId: extraFormIngId, quantity: qty } : {})
+                              };
+                              setDishForm(prev => ({ ...prev, extras: [...prev.extras, newExtra] }));
+                              setExtraFormIngId('');
+                              setExtraFormName('');
+                              setExtraFormPrice('');
+                              setExtraFormQty('1');
+                            }
+                          }}
+                          className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-medium outline-none focus:bg-white focus:border-brand transition-colors"
+                        />
+                        <div className="flex gap-2">
+                          <div className="relative w-32 shrink-0">
+                            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">
+                              +{currencySymbol}
+                            </span>
                             <input
                               type="number"
                               step="0.01"
@@ -2200,135 +2434,305 @@ export default function InventoryView() {
                               placeholder="1.50"
                               value={extraFormPrice}
                               onChange={e => setExtraFormPrice(e.target.value)}
-                              className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-2 outline-none focus:border-brand text-xs font-bold font-mono"
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  const name = extraFormName.trim();
+                                  if (!name) return;
+                                  const price = parseFloat(extraFormPrice) || 0;
+                                  const qty = parseFloat(extraFormQty) || 1;
+                                  const newExtra: ExtraOption = {
+                                    name,
+                                    price,
+                                    ...(extraLinkStock && extraFormIngId ? { ingredientId: extraFormIngId, quantity: qty } : {})
+                                  };
+                                  setDishForm(prev => ({ ...prev, extras: [...prev.extras, newExtra] }));
+                                  setExtraFormIngId('');
+                                  setExtraFormName('');
+                                  setExtraFormPrice('');
+                                  setExtraFormQty('1');
+                                }
+                              }}
+                              className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-3 py-2.5 text-sm font-bold font-mono tabular-nums text-right outline-none focus:bg-white focus:border-brand transition-colors"
                             />
                           </div>
-                          <div className="col-span-12 sm:col-span-1">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const name = extraFormName.trim();
-                                if (!name) return;
-                                const price = parseFloat(extraFormPrice) || 0;
-                                const qty = parseFloat(extraFormQty) || 1;
-                                const newExtra: ExtraOption = {
-                                  name,
-                                  price,
-                                  ...(extraFormIngId ? { ingredientId: extraFormIngId, quantity: qty } : {})
-                                };
-                                setDishForm(prev => ({ ...prev, extras: [...prev.extras, newExtra] }));
-                                setExtraFormIngId('');
-                                setExtraFormName('');
-                                setExtraFormPrice('');
-                                setExtraFormQty('1');
-                              }}
-                              className="w-full h-[34px] btn-brand rounded-xl flex items-center justify-center cursor-pointer"
-                              title="Agregar Extra"
-                            >
-                              <Plus size={16} />
-                            </button>
-                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const name = extraFormName.trim();
+                              if (!name) return;
+                              const price = parseFloat(extraFormPrice) || 0;
+                              const qty = parseFloat(extraFormQty) || 1;
+                              const newExtra: ExtraOption = {
+                                name,
+                                price,
+                                ...(extraLinkStock && extraFormIngId ? { ingredientId: extraFormIngId, quantity: qty } : {})
+                              };
+                              setDishForm(prev => ({ ...prev, extras: [...prev.extras, newExtra] }));
+                              setExtraFormIngId('');
+                              setExtraFormName('');
+                              setExtraFormPrice('');
+                              setExtraFormQty('1');
+                            }}
+                            disabled={!extraFormName.trim()}
+                            className="px-4 py-2.5 btn-brand rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-40"
+                          >
+                            <Plus size={15} />
+                            <span>Agregar</span>
+                          </button>
                         </div>
                       </div>
-                    );
-                  })()}
-                </div>
 
-                {/* 4. RECETA BASE / ESCANDALLO DEL PLATO */}
-                <div className="pt-5 border-t border-slate-100 space-y-3">
-                  {(() => {
-                    const baseFoodCost = dishForm.recipe.reduce((acc, ri) => {
-                      const ing = ingredients.find(i => i.id === ri.ingredientId);
-                      return acc + ((ing?.cost || 0) * ri.quantity);
-                    }, 0);
-                    const fcPercent = dishForm.price > 0 ? (baseFoodCost / dishForm.price) * 100 : 0;
+                      {/* Optional Inventory Link Toggle */}
+                      <div className="space-y-2">
+                        <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={extraLinkStock}
+                            onChange={(e) => {
+                              setExtraLinkStock(e.target.checked);
+                              if (!e.target.checked) setExtraFormIngId('');
+                            }}
+                            className="rounded border-slate-300 text-brand focus:ring-0 cursor-pointer"
+                          />
+                          <span>Vincular a un insumo del inventario para descontar stock</span>
+                        </label>
 
-                    return (
-                      <>
-                        <div className="flex items-center justify-between gap-2">
-                          <div>
-                            <label className="text-[11px] font-extrabold uppercase tracking-wider text-slate-800 block">
-                              Receta Base / Insumos Principales (Escandallo)
-                            </label>
-                            <p className="text-[11px] text-slate-400">
-                              Insumos que se descuentan del stock automáticamente al preparar este plato.
-                            </p>
+                        {extraLinkStock && (
+                          <div className="flex gap-2 items-center bg-slate-50 border border-slate-200/80 rounded-xl p-2.5">
+                            <select
+                              value={extraFormIngId}
+                              onChange={(e) => {
+                                const ingId = e.target.value;
+                                setExtraFormIngId(ingId);
+                                const sel = ingredients.find(i => i.id === ingId);
+                                if (sel && !extraFormName) setExtraFormName(sel.name);
+                              }}
+                              className="flex-1 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-brand"
+                            >
+                              <option value="">Selecciona un insumo...</option>
+                              {sortedIngredientsAlphabetical.map(ing => (
+                                <option key={ing.id} value={ing.id}>
+                                  {ing.name} ({ing.stock} {ing.unit})
+                                </option>
+                              ))}
+                            </select>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <input
+                                type="number"
+                                step="any"
+                                min="0.01"
+                                value={extraFormQty}
+                                onChange={e => setExtraFormQty(e.target.value)}
+                                className="w-16 bg-white border border-slate-200 rounded-lg px-2 py-1.5 text-xs font-bold font-mono tabular-nums text-center outline-none focus:border-brand"
+                              />
+                              <span className="text-xs text-slate-500 font-medium">
+                                {ingredients.find(i => i.id === extraFormIngId)?.unit || 'und'}
+                              </span>
+                            </div>
                           </div>
-                          {baseFoodCost > 0 && (
-                            <span className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-full border shrink-0 ${
-                              fcPercent > 35 ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            }`}>
-                              Costo: {formatPrice(baseFoodCost)} ({fcPercent.toFixed(0)}%)
-                            </span>
-                          )}
-                        </div>
+                        )}
+                      </div>
+                    </div>
 
-                        <div className="space-y-2">
-                          {dishForm.recipe.map((recipeItem, idx) => {
-                            const ing = ingredients.find(i => i.id === recipeItem.ingredientId);
-                            const ingCost = (ing?.cost || 0) * recipeItem.quantity;
-                            return (
-                              <div key={idx} className="flex items-center justify-between bg-slate-50 border border-slate-200/80 rounded-xl p-2.5 gap-2">
-                                <div className="flex items-center gap-2 flex-wrap flex-1">
-                                  <span className="text-xs font-bold text-slate-800">{ing ? ing.name : 'Insumo'}</span>
-                                  {ing && <span className="text-[10px] text-slate-400">(Stock: {ing.stock} {ing.unit})</span>}
-                                  <div className="flex items-center gap-1.5 bg-white border border-slate-200 px-2 py-0.5 rounded-lg ml-auto">
-                                    <span className="text-[10px] font-bold text-slate-500">Cant:</span>
-                                    <input
-                                      type="number"
-                                      step="any"
-                                      min="0.01"
-                                      value={recipeItem.quantity}
-                                      onChange={(e) => {
-                                        const val = parseFloat(e.target.value) || 0;
-                                        const updated = [...dishForm.recipe];
-                                        updated[idx] = { ...updated[idx], quantity: val };
-                                        setDishForm(prev => ({ ...prev, recipe: updated }));
-                                      }}
-                                      className="w-16 bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5 text-xs font-bold text-slate-900 outline-none text-center"
-                                    />
-                                    <span className="text-[10px] font-bold text-slate-600">{ing ? ing.unit : 'und'}</span>
-                                  </div>
-                                  {ingCost > 0 && (
-                                    <span className="text-[10px] font-bold font-mono text-slate-600 bg-white border border-slate-200 px-2 py-0.5 rounded-md">
-                                      {formatPrice(ingCost)}
-                                    </span>
-                                  )}
+                    {/* Clean Extras List */}
+                    {dishForm.extras.length === 0 ? (
+                      <div className="py-10 text-center border border-dashed border-slate-200 rounded-2xl">
+                        <p className="text-sm font-semibold text-slate-600">Sin extras configurados</p>
+                        <p className="text-xs text-slate-400 mt-1">
+                          Agrega toppings, salsas o porciones adicionales arriba.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-slate-100 border border-slate-200/80 rounded-2xl overflow-hidden">
+                        {dishForm.extras.map((extra, idx) => {
+                          const linkedIng = ingredients.find(i => i.id === extra.ingredientId);
+                          const isStockOpen = expandedExtraStockIdx === idx;
+                          return (
+                            <div key={idx} className="bg-white">
+                              <div className="px-3.5 py-2.5 flex items-center gap-2.5">
+                                <input
+                                  type="text"
+                                  value={extra.name}
+                                  onChange={(e) => {
+                                    const updated = [...dishForm.extras];
+                                    updated[idx] = { ...updated[idx], name: e.target.value };
+                                    setDishForm(prev => ({ ...prev, extras: updated }));
+                                  }}
+                                  className="flex-1 min-w-0 bg-transparent hover:bg-slate-50 focus:bg-slate-50 rounded-lg px-2 py-1.5 text-sm font-semibold text-slate-800 outline-none transition-colors"
+                                />
+                                <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 shrink-0">
+                                  <span className="text-xs font-bold text-slate-400">+{currencySymbol}</span>
+                                  <input
+                                    type="number"
+                                    step="0.01"
+                                    min="0"
+                                    value={extra.price}
+                                    onChange={(e) => {
+                                      const val = parseFloat(e.target.value) || 0;
+                                      const updated = [...dishForm.extras];
+                                      updated[idx] = { ...updated[idx], price: val };
+                                      setDishForm(prev => ({ ...prev, extras: updated }));
+                                    }}
+                                    className="w-16 bg-transparent font-mono tabular-nums text-xs font-bold text-slate-900 outline-none text-right"
+                                  />
                                 </div>
                                 <button
                                   type="button"
-                                  onClick={() => setDishForm(prev => ({ ...prev, recipe: prev.recipe.filter((_, i) => i !== idx) }))}
-                                  className="text-rose-500 hover:text-rose-700 hover:bg-rose-50 p-1.5 rounded-lg cursor-pointer shrink-0"
+                                  onClick={() => setExpandedExtraStockIdx(isStockOpen ? null : idx)}
+                                  className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
+                                    linkedIng || isStockOpen
+                                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                      : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800'
+                                  }`}
+                                  title="Vincular con inventario"
                                 >
-                                  <Trash2 size={14} />
+                                  <Package size={13} />
+                                  <span className="hidden sm:inline">
+                                    {linkedIng ? `${extra.quantity ?? 1} ${linkedIng.unit}` : 'Stock'}
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (expandedExtraStockIdx === idx) setExpandedExtraStockIdx(null);
+                                    setDishForm(prev => ({ ...prev, extras: prev.extras.filter((_, i) => i !== idx) }));
+                                  }}
+                                  className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer shrink-0"
+                                  title="Eliminar extra"
+                                >
+                                  <Trash2 size={15} />
                                 </button>
                               </div>
-                            );
-                          })}
-                        </div>
 
-                        <div className="flex gap-2 items-center bg-slate-50/70 border border-slate-200/80 rounded-2xl p-2.5">
-                          <select
-                            value={dishRecipeIngId}
-                            onChange={e => setDishRecipeIngId(e.target.value)}
-                            className="flex-1 bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-medium text-slate-800 outline-none focus:border-brand"
-                          >
-                            <option value="">-- Agregar Insumo a la Receta --</option>
-                            {sortedIngredientsAlphabetical.map(ing => (
-                              <option key={ing.id} value={ing.id}>{ing.name} (Stock: {ing.stock} {ing.unit})</option>
-                            ))}
-                          </select>
-                          <input
-                            type="number"
-                            step="any"
-                            min="0.01"
-                            placeholder="Cant."
-                            value={dishRecipeQty}
-                            onChange={e => setDishRecipeQty(e.target.value)}
-                            className="w-20 bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-bold outline-none focus:border-brand text-center"
-                          />
+                              {/* Optional Per-Extra Stock Drawer */}
+                              {isStockOpen && (
+                                <div className="px-4 py-3 bg-slate-50/80 border-t border-slate-100 flex flex-wrap items-center gap-2">
+                                  <select
+                                    value={extra.ingredientId || ''}
+                                    onChange={(e) => {
+                                      const ingId = e.target.value;
+                                      const updated = [...dishForm.extras];
+                                      if (!ingId) {
+                                        const { ingredientId: _removedId, quantity: _removedQty, ...rest } = updated[idx];
+                                        updated[idx] = rest;
+                                      } else {
+                                        updated[idx] = { ...updated[idx], ingredientId: ingId, quantity: updated[idx].quantity ?? 1 };
+                                      }
+                                      setDishForm(prev => ({ ...prev, extras: updated }));
+                                    }}
+                                    className="flex-1 min-w-[180px] bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-brand"
+                                  >
+                                    <option value="">Sin descontar inventario</option>
+                                    {sortedIngredientsAlphabetical.map(ing => (
+                                      <option key={ing.id} value={ing.id}>{ing.name} ({ing.unit})</option>
+                                    ))}
+                                  </select>
+                                  {extra.ingredientId && (
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="text-xs text-slate-500">Descontar:</span>
+                                      <input
+                                        type="number"
+                                        step="any"
+                                        min="0.01"
+                                        value={extra.quantity ?? 1}
+                                        onChange={(e) => {
+                                          const val = parseFloat(e.target.value) || 0;
+                                          const updated = [...dishForm.extras];
+                                          updated[idx] = { ...updated[idx], quantity: val };
+                                          setDishForm(prev => ({ ...prev, extras: updated }));
+                                        }}
+                                        className="w-16 bg-white border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold font-mono tabular-nums text-center outline-none focus:border-brand"
+                                      />
+                                      <span className="text-xs font-semibold text-slate-600">
+                                        {linkedIng?.unit || 'und'}
+                                      </span>
+                                    </div>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => setExpandedExtraStockIdx(null)}
+                                    className="text-xs font-semibold text-slate-500 hover:text-slate-800 ml-auto cursor-pointer"
+                                  >
+                                    Listo
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* ==================== TAB 4: RECETA (ESCANDALLO) ==================== */}
+                {dishModalTab === 'recipe' && (() => {
+                  const baseFoodCost = dishForm.recipe.reduce((acc, ri) => {
+                    const ing = ingredients.find(i => i.id === ri.ingredientId);
+                    return acc + ((ing?.cost || 0) * ri.quantity);
+                  }, 0);
+                  const salePrice = Number(dishForm.price) || 0;
+                  const marginAmount = salePrice - baseFoodCost;
+                  const marginPct = salePrice > 0 ? (marginAmount / salePrice) * 100 : 0;
+                  const selectedRecipeIng = ingredients.find(i => i.id === dishRecipeIngId);
+
+                  return (
+                    <div className="space-y-5">
+                      {/* Live Cost & Margin Bar */}
+                      <div className="grid grid-cols-3 divide-x divide-slate-200/80 bg-slate-50 border border-slate-200/80 rounded-2xl p-3.5 text-center">
+                        <div>
+                          <span className="text-[11px] font-medium text-slate-500 block">Precio venta</span>
+                          <span className="text-sm font-extrabold font-mono tabular-nums text-slate-900">
+                            {formatPrice(salePrice)}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[11px] font-medium text-slate-500 block">Costo insumos</span>
+                          <span className="text-sm font-extrabold font-mono tabular-nums text-slate-900">
+                            {formatPrice(baseFoodCost)}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[11px] font-medium text-slate-500 block">Margen bruto</span>
+                          <span className={`text-sm font-extrabold font-mono tabular-nums ${marginAmount >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                            {formatPrice(marginAmount)} ({marginPct.toFixed(0)}%)
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Simple 1-Line Ingredient Picker */}
+                      <div className="flex flex-col sm:flex-row gap-2.5">
+                        <select
+                          value={dishRecipeIngId}
+                          onChange={e => setDishRecipeIngId(e.target.value)}
+                          className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-800 outline-none focus:bg-white focus:border-brand transition-colors"
+                        >
+                          <option value="">Selecciona un insumo del inventario...</option>
+                          {sortedIngredientsAlphabetical.map(ing => (
+                            <option key={ing.id} value={ing.id}>
+                              {ing.name} (Stock: {ing.stock} {ing.unit})
+                            </option>
+                          ))}
+                        </select>
+                        <div className="flex gap-2">
+                          <div className="relative w-28 shrink-0">
+                            <input
+                              type="number"
+                              step="any"
+                              min="0.01"
+                              placeholder="1"
+                              value={dishRecipeQty}
+                              onChange={e => setDishRecipeQty(e.target.value)}
+                              className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-3 pr-10 py-2.5 text-sm font-bold font-mono tabular-nums outline-none focus:bg-white focus:border-brand transition-colors"
+                            />
+                            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-400">
+                              {selectedRecipeIng ? selectedRecipeIng.unit : 'und'}
+                            </span>
+                          </div>
                           <button
                             type="button"
+                            disabled={!dishRecipeIngId}
                             onClick={() => {
                               if (!dishRecipeIngId) return;
                               const qty = parseFloat(dishRecipeQty) || 1;
@@ -2343,124 +2747,125 @@ export default function InventoryView() {
                               setDishRecipeIngId('');
                               setDishRecipeQty('1');
                             }}
-                            className="px-3 h-[34px] btn-brand rounded-xl flex items-center justify-center shrink-0 cursor-pointer"
-                            title="Agregar Insumo"
+                            className="px-4 py-2.5 btn-brand rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-40"
                           >
-                            <Plus size={16} />
+                            <Plus size={15} />
+                            <span>Agregar</span>
                           </button>
-                        </div>
-                      </>
-                    );
-                  })()}
-                </div>
-
-                {/* 5. HORARIO & ETIQUETAS DEL PLATILLO */}
-                <div className="pt-5 border-t border-slate-100 grid grid-cols-1 md:grid-cols-2 gap-5">
-                  <div className="space-y-2.5">
-                    <label className="text-[11px] font-extrabold uppercase tracking-wider text-slate-800 block">
-                      Horario de Disponibilidad
-                    </label>
-                    <select
-                      value={dishForm.scheduleType}
-                      onChange={e => setDishForm({ ...dishForm, scheduleType: e.target.value as any })}
-                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-semibold outline-none focus:bg-white focus:border-brand"
-                    >
-                      <option value="always">Siempre disponible</option>
-                      <option value="breakfast">Desayuno (06:00 - 11:30)</option>
-                      <option value="lunch">Almuerzo (11:30 - 17:00)</option>
-                      <option value="dinner">Cena (17:00 - 23:59)</option>
-                      <option value="custom">Horario Personalizado</option>
-                    </select>
-                    {dishForm.scheduleType === 'custom' && (
-                      <div className="grid grid-cols-2 gap-2.5">
-                        <div>
-                          <label className="block text-[9px] font-bold uppercase text-slate-400 mb-1">Desde</label>
-                          <input
-                            type="time"
-                            value={dishForm.availableFrom}
-                            onChange={e => setDishForm({ ...dishForm, availableFrom: e.target.value })}
-                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold outline-none focus:border-brand"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[9px] font-bold uppercase text-slate-400 mb-1">Hasta</label>
-                          <input
-                            type="time"
-                            value={dishForm.availableTo}
-                            onChange={e => setDishForm({ ...dishForm, availableTo: e.target.value })}
-                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold outline-none focus:border-brand"
-                          />
                         </div>
                       </div>
-                    )}
-                  </div>
 
-                  <div className="space-y-2.5">
-                    <label className="text-[11px] font-extrabold uppercase tracking-wider text-slate-800 block">
-                      Etiquetas / Alertas del Plato
-                    </label>
-                    <div className="flex flex-wrap gap-1.5">
-                      {[
-                        { id: 'Popular', label: '🔥 Más Vendido' },
-                        { id: 'Chef-Special', label: '⭐ Recomendado' },
-                        { id: 'New', label: '✨ Nuevo' },
-                        { id: 'Spicy', label: '🌶️ Picante' },
-                        { id: 'Gluten-Free', label: '🌾 Sin Gluten' },
-                        { id: 'Lactose-Free', label: '🥛 Sin Lactosa' },
-                        { id: 'Vegan', label: '🌱 Vegano' },
-                        { id: 'Vegetarian', label: '🥗 Vegetariano' },
-                        { id: 'Slow-Prep', label: '⏳ Prep. Lenta' }
-                      ].map(tag => {
-                        const isSelected = dishForm.alerts.includes(tag.id);
-                        return (
-                          <button
-                            type="button"
-                            key={tag.id}
-                            onClick={() => {
-                              setDishForm(prev => ({
-                                ...prev,
-                                alerts: prev.alerts.includes(tag.id)
-                                  ? prev.alerts.filter(id => id !== tag.id)
-                                  : [...prev.alerts, tag.id]
-                              }));
-                            }}
-                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all border cursor-pointer ${
-                              isSelected
-                                ? 'tab-brand-active border-brand'
-                                : 'bg-slate-50 border-slate-200/80 text-slate-600 hover:bg-slate-100'
-                            }`}
-                          >
-                            {tag.label}
-                          </button>
-                        );
-                      })}
+                      {/* Recipe Ingredients List */}
+                      {dishForm.recipe.length === 0 ? (
+                        <div className="py-10 text-center border border-dashed border-slate-200 rounded-2xl">
+                          <p className="text-sm font-semibold text-slate-600">Sin receta asignada</p>
+                          <p className="text-xs text-slate-400 mt-1">
+                            Agrega los insumos que se descuentan automáticamente al vender este plato.
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="divide-y divide-slate-100 border border-slate-200/80 rounded-2xl overflow-hidden">
+                          {dishForm.recipe.map((recipeItem, idx) => {
+                            const ing = ingredients.find(i => i.id === recipeItem.ingredientId);
+                            const ingCost = (ing?.cost || 0) * recipeItem.quantity;
+                            return (
+                              <div key={idx} className="px-4 py-2.5 bg-white flex items-center justify-between gap-3">
+                                <div className="min-w-0">
+                                  <span className="text-sm font-semibold text-slate-800 block truncate">
+                                    {ing ? ing.name : 'Insumo'}
+                                  </span>
+                                  {ing && (
+                                    <span className="text-xs text-slate-400">
+                                      Disponible: {ing.stock} {ing.unit}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-2.5 shrink-0">
+                                  <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1">
+                                    <input
+                                      type="number"
+                                      step="any"
+                                      min="0.01"
+                                      value={recipeItem.quantity}
+                                      onChange={(e) => {
+                                        const val = parseFloat(e.target.value) || 0;
+                                        const updated = [...dishForm.recipe];
+                                        updated[idx] = { ...updated[idx], quantity: val };
+                                        setDishForm(prev => ({ ...prev, recipe: updated }));
+                                      }}
+                                      className="w-16 bg-transparent font-mono tabular-nums text-xs font-bold text-slate-900 outline-none text-center"
+                                    />
+                                    <span className="text-xs font-medium text-slate-500">{ing ? ing.unit : 'und'}</span>
+                                  </div>
+                                  <span className="text-xs font-bold font-mono tabular-nums text-slate-600 w-16 text-right">
+                                    {formatPrice(ingCost)}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setDishForm(prev => ({ ...prev, recipe: prev.recipe.filter((_, i) => i !== idx) }))}
+                                    className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                                    title="Quitar insumo"
+                                  >
+                                    <Trash2 size={15} />
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
-                  </div>
-                </div>
+                  );
+                })()}
               </div>
 
-              {/* Sticky Modal Footer */}
-              <div className="px-5 sm:px-6 py-4 border-t border-slate-100 bg-slate-50/70 flex items-center justify-end gap-3 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => { setIsCreatingDish(false); setEditingDish(null); }}
-                  className="px-5 py-2.5 border border-slate-200 bg-white text-slate-600 rounded-xl font-bold text-xs hover:bg-slate-50 transition-colors cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSaveDish}
-                  disabled={!dishForm.name.trim() || isSavingDish}
-                  className="px-6 py-2.5 btn-brand rounded-xl font-bold text-xs flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-                >
-                  <Save size={15} /> {isSavingDish ? 'Guardando...' : 'Guardar Plato'}
-                </button>
-              </div>
-            </motion.div>
+          {/* Bottom Action Footer with Live Summary */}
+          <div className="px-4 sm:px-7 py-4 border-t border-slate-100 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="text-xs text-slate-500 font-medium flex flex-wrap items-center gap-1.5">
+              <span className="font-mono tabular-nums font-bold text-slate-800">
+                {formatPrice(Number(dishForm.price) || 0)}
+              </span>
+              {dishForm.variants.length > 0 && (
+                <>
+                  <span aria-hidden="true" className="text-slate-300">·</span>
+                  <span>{dishForm.variants.length} {dishForm.variants.length === 1 ? 'variante' : 'variantes'}</span>
+                </>
+              )}
+              {dishForm.extras.length > 0 && (
+                <>
+                  <span aria-hidden="true" className="text-slate-300">·</span>
+                  <span>{dishForm.extras.length} {dishForm.extras.length === 1 ? 'extra' : 'extras'}</span>
+                </>
+              )}
+              {dishForm.recipe.length > 0 && (
+                <>
+                  <span aria-hidden="true" className="text-slate-300">·</span>
+                  <span>{dishForm.recipe.length} {dishForm.recipe.length === 1 ? 'insumo' : 'insumos'}</span>
+                </>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => { setIsCreatingDish(false); setEditingDish(null); }}
+                className="px-4 py-2.5 border border-slate-200 bg-white text-slate-600 rounded-xl font-bold text-xs hover:bg-slate-50 transition-colors cursor-pointer"
+              >
+                Cancelar y Volver
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveDish}
+                disabled={!dishForm.name.trim() || isSavingDish}
+                className="px-5 py-2.5 btn-brand rounded-xl font-bold text-xs flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                <Save size={15} />
+                <span>{isSavingDish ? 'Guardando...' : 'Guardar Plato'}</span>
+              </button>
+            </div>
           </div>
-        )}
-      </AnimatePresence>
+        </motion.div>
+      )}
 
       {/* --- MODAL: CREATE / EDIT COMBO --- */}
       <AnimatePresence>

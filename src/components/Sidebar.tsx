@@ -464,7 +464,7 @@ export default function Sidebar({
         animate={{ width: isCollapsed ? 76 : 248 }}
         transition={{ duration: 0.22, ease: 'easeInOut' }}
         style={isBrandSidebar ? { backgroundColor: brandColor } : undefined}
-        className={`hidden md:flex h-screen flex-col relative z-50 select-none shrink-0 transition-colors ${
+        className={`hidden md:flex h-dvh flex-col relative z-50 select-none shrink-0 transition-colors ${
           isDarkSidebar 
             ? 'bg-[#0B0F17] text-white border-r border-slate-800/80' 
             : isBrandSidebar 
@@ -473,7 +473,7 @@ export default function Sidebar({
         }`}
       >
         {/* Top Header: Business Logo, Name, Slogan & Collapse Toggle */}
-        <div className={`h-14 transition-all shrink-0 ${
+        <div className={`h-[clamp(44px,6.2vh,56px)] transition-all shrink-0 ${
           isDarkSidebar 
             ? 'border-b border-slate-800/70' 
             : isBrandSidebar 
@@ -484,7 +484,7 @@ export default function Sidebar({
             <button 
               onClick={toggleCollapse}
               title="Expandir menú"
-              className={`w-9 h-9 rounded-xl border overflow-hidden flex items-center justify-center transition-all cursor-pointer group ${
+              className={`w-8 h-8 rounded-xl border overflow-hidden flex items-center justify-center transition-all cursor-pointer group ${
                 isDarkSidebar 
                   ? 'border-slate-800 bg-slate-900 text-white' 
                   : isBrandSidebar 
@@ -503,7 +503,7 @@ export default function Sidebar({
           ) : (
             <>
               <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                <div className={`w-9 h-9 rounded-xl border overflow-hidden flex items-center justify-center shrink-0 ${
+                <div className={`w-8 h-8 rounded-xl border overflow-hidden flex items-center justify-center shrink-0 ${
                   isDarkSidebar 
                     ? 'border-slate-800 bg-slate-900 text-white' 
                     : isBrandSidebar 
@@ -525,7 +525,7 @@ export default function Sidebar({
                   }`}>
                     {restaurantName}
                   </h1>
-                  <p className={`text-[10px] font-semibold tracking-wider uppercase truncate mt-0.5 ${
+                  <p className={`text-[9.5px] font-semibold tracking-wider uppercase truncate mt-0.5 ${
                     isDarkSidebar ? 'text-slate-400' : isBrandSidebar ? 'text-white/75' : 'text-slate-400'
                   }`}>
                     {slogan}
@@ -550,19 +550,19 @@ export default function Sidebar({
           )}
         </div>
 
-        {/* Scrollable Navigation Sections (auto-scaled to avoid scrolling on desktop while keeping open/closed identical) */}
-        <nav className="flex-1 overflow-y-auto px-3 py-[clamp(10px,1.8vh,20px)] scrollbar-none flex flex-col gap-[clamp(8px,1.5vh,18px)]">
+        {/* Navigation Sections (auto-scaled so ALL 15 items fit with zero scroll even on 1366x768 laptops, keeping open/closed identical) */}
+        <nav className="flex-1 min-h-0 overflow-y-auto px-3 py-[clamp(4px,1.2vh,16px)] scrollbar-none flex flex-col gap-[clamp(4px,1.1vh,14px)]">
           {visibleSections.map((section) => (
-            <div key={section.category} className="flex flex-col gap-0.5">
+            <div key={section.category} className="flex flex-col gap-[clamp(1px,0.2vh,2px)]">
               {/* Fixed-height section title/divider slot so expanded and collapsed keep identical vertical rhythm */}
               <div
-                className={`h-5 flex items-center shrink-0 ${
+                className={`h-[clamp(14px,2vh,20px)] flex items-center shrink-0 ${
                   isCollapsed ? 'justify-center px-0' : 'px-3'
                 }`}
               >
                 {!isCollapsed ? (
                   <span
-                    className={`text-[10px] font-bold tracking-wider uppercase truncate leading-none ${
+                    className={`text-[9.5px] font-bold tracking-wider uppercase truncate leading-none ${
                       isDarkSidebar ? 'text-slate-500' : isBrandSidebar ? 'text-white/65' : 'text-slate-400'
                     }`}
                   >
@@ -615,7 +615,7 @@ export default function Sidebar({
                     onClick={() => onViewChange(item.id)}
                     title={isCollapsed ? item.label : undefined}
                     style={selectedStyle}
-                    className={`w-full h-[clamp(30px,3.6vh,36px)] flex items-center rounded-xl transition-colors relative cursor-pointer shrink-0 ${
+                    className={`w-full h-[clamp(25px,3.65vh,36px)] flex items-center rounded-xl transition-colors relative cursor-pointer shrink-0 ${
                       isCollapsed 
                         ? 'justify-center px-0' 
                         : 'gap-2.5 px-3 text-left'
@@ -623,9 +623,8 @@ export default function Sidebar({
                   >
                     <div className="relative shrink-0 flex items-center justify-center">
                       <IconComponent 
-                        size={16} 
                         style={isSelected && !isBrandSidebar ? { color: isDarkSidebar ? '#ffffff' : safeBrandColor } : undefined}
-                        className={`transition-colors ${
+                        className={`w-[clamp(14px,1.8vh,16px)] h-[clamp(14px,1.8vh,16px)] transition-colors ${
                           isSelected 
                             ? isBrandSidebar ? 'text-slate-900 stroke-[2.25]' : 'stroke-[2.2]' 
                             : isDarkSidebar ? 'text-slate-400 stroke-[1.85]' : isBrandSidebar ? 'text-white/80 stroke-[1.85]' : 'text-slate-400 stroke-[1.85]'
@@ -643,13 +642,13 @@ export default function Sidebar({
                     </div>
 
                     {!isCollapsed && (
-                      <span className="text-[12.5px] truncate tracking-tight flex-1">
+                      <span className="text-[clamp(11.5px,1.55vh,12.5px)] truncate tracking-tight flex-1 leading-none">
                         {item.label}
                       </span>
                     )}
 
                     {!isCollapsed && hasBadge && (
-                      <span className={`ml-auto text-[10px] font-bold px-1.5 py-0.5 rounded-md tabular-nums shrink-0 ${
+                      <span className={`ml-auto text-[10px] font-bold px-1.5 py-0.5 rounded-md tabular-nums shrink-0 leading-none ${
                         isDot
                           ? 'w-2 h-2 p-0 rounded-full bg-emerald-500'
                           : isSelected
@@ -661,7 +660,7 @@ export default function Sidebar({
                     )}
 
                     {!isCollapsed && item.id === 'my_shift' && role !== 'admin' && (
-                      <span className={`ml-auto text-[10px] font-bold px-2 py-0.5 rounded-md shrink-0 ${
+                      <span className={`ml-auto text-[10px] font-bold px-2 py-0.5 rounded-md shrink-0 leading-none ${
                         hasActiveClockIn ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
                       }`}>
                         {hasActiveClockIn ? 'En Turno' : 'Fichar'}
@@ -675,13 +674,13 @@ export default function Sidebar({
         </nav>
 
         {/* Bottom Section: Divider, Sound Toggle, Logout */}
-        <div className={`px-3 py-2 shrink-0 flex flex-col gap-0.5 border-t ${
+        <div className={`px-3 py-[clamp(4px,0.8vh,8px)] shrink-0 flex flex-col gap-[clamp(1px,0.2vh,2px)] border-t ${
           isDarkSidebar ? 'border-slate-800/70' : isBrandSidebar ? 'border-white/15' : 'border-slate-200/70'
         }`}>
           <button
             onClick={toggleSound}
             title={soundEnabled ? 'Silenciar sonidos del sistema' : 'Activar sonidos del sistema'}
-            className={`w-full h-9 flex items-center transition-colors rounded-xl cursor-pointer ${
+            className={`w-full h-[clamp(26px,3.6vh,36px)] flex items-center transition-colors rounded-xl cursor-pointer ${
               isCollapsed 
                 ? 'justify-center px-0' 
                 : 'gap-2.5 px-3 text-left'
@@ -695,13 +694,13 @@ export default function Sidebar({
           >
             <div className="shrink-0 flex items-center justify-center">
               {soundEnabled ? (
-                <Volume2 size={16} className={isBrandSidebar ? 'text-white stroke-[2]' : 'text-emerald-600 stroke-[2]'} />
+                <Volume2 className={`w-[clamp(14px,1.8vh,16px)] h-[clamp(14px,1.8vh,16px)] ${isBrandSidebar ? 'text-white stroke-[2]' : 'text-emerald-600 stroke-[2]'}`} />
               ) : (
-                <VolumeX size={16} className={isBrandSidebar ? 'text-white/70 stroke-[2]' : 'text-slate-400 stroke-[2]'} />
+                <VolumeX className={`w-[clamp(14px,1.8vh,16px)] h-[clamp(14px,1.8vh,16px)] ${isBrandSidebar ? 'text-white/70 stroke-[2]' : 'text-slate-400 stroke-[2]'}`} />
               )}
             </div>
             {!isCollapsed && (
-              <span className={`text-xs font-semibold truncate ${
+              <span className={`text-[clamp(11.5px,1.5vh,12px)] font-semibold truncate leading-none ${
                 isDarkSidebar || isBrandSidebar ? 'text-slate-200' : 'text-emerald-700'
               }`}>
                 {soundEnabled ? 'Sonido & Alertas' : 'Sonido Silenciado'}
@@ -713,7 +712,7 @@ export default function Sidebar({
             id="desktop-logout-btn"
             onClick={onLogout}
             title="Cerrar Sesión"
-            className={`w-full h-9 flex items-center transition-colors rounded-xl cursor-pointer ${
+            className={`w-full h-[clamp(26px,3.6vh,36px)] flex items-center transition-colors rounded-xl cursor-pointer ${
               isCollapsed 
                 ? 'justify-center px-0' 
                 : 'gap-2.5 px-3 text-left'
@@ -726,10 +725,10 @@ export default function Sidebar({
             }`}
           >
             <div className="shrink-0 flex items-center justify-center">
-              <LogOut size={16} className={isBrandSidebar ? 'text-white stroke-[2]' : 'text-rose-500 stroke-[2]'} />
+              <LogOut className={`w-[clamp(14px,1.8vh,16px)] h-[clamp(14px,1.8vh,16px)] ${isBrandSidebar ? 'text-white stroke-[2]' : 'text-rose-500 stroke-[2]'}`} />
             </div>
             {!isCollapsed && (
-              <span className={`text-xs font-semibold truncate ${isBrandSidebar ? 'text-white' : 'text-rose-600'}`}>
+              <span className={`text-[clamp(11.5px,1.5vh,12px)] font-semibold truncate leading-none ${isBrandSidebar ? 'text-white' : 'text-rose-600'}`}>
                 Cerrar Sesión
               </span>
             )}
