@@ -79,10 +79,20 @@ export default function ThermalReceiptTicket({
   const phone = settings?.restaurantPhone || settings?.whatsappPhone || "+58 412 123 4567";
   const address = settings?.restaurantAddress || "";
 
-  // Format date
-  const formattedDate = typeof data.timestamp === 'number'
-    ? new Date(data.timestamp).toLocaleString('es-VE', { dateStyle: 'short', timeStyle: 'short' })
-    : data.timestamp || new Date().toLocaleString('es-VE', { dateStyle: 'short', timeStyle: 'short' });
+  // Format date (handles epoch numbers, ISO strings, or pre-formatted strings)
+  const formattedDate = (() => {
+    if (typeof data.timestamp === 'number') {
+      return new Date(data.timestamp).toLocaleString('es-VE', { dateStyle: 'short', timeStyle: 'short' });
+    }
+    if (typeof data.timestamp === 'string' && data.timestamp.trim()) {
+      const parsed = Date.parse(data.timestamp);
+      if (!Number.isNaN(parsed) && (data.timestamp.includes('T') || /^\d{4}-\d{2}-\d{2}/.test(data.timestamp))) {
+        return new Date(parsed).toLocaleString('es-VE', { dateStyle: 'short', timeStyle: 'short' });
+      }
+      return data.timestamp;
+    }
+    return new Date().toLocaleString('es-VE', { dateStyle: 'short', timeStyle: 'short' });
+  })();
 
   // Order Code / Clean ID
   const rawId = data.id.startsWith('#') ? data.id.slice(1) : data.id;
@@ -222,51 +232,54 @@ export default function ThermalReceiptTicket({
   };
 
   return (
-    <div className="w-full max-w-sm mx-auto select-text font-sans">
+    <div className="w-full max-w-[392px] mx-auto select-text font-sans overflow-x-hidden">
       
       {/* FLOATING ACTION TOOLBAR */}
       {showActions && (
-        <div className="mb-3 flex items-center justify-between gap-2 bg-slate-900/90 text-white p-2.5 rounded-2xl backdrop-blur-md shadow-xl border border-slate-800">
-          <div className="flex items-center gap-1.5 pl-1">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            <span className="text-xs font-bold text-slate-200">{orderCode}</span>
+        <div className="sticky top-0 z-20 mb-2.5 flex items-center justify-between gap-1.5 bg-slate-900/95 text-white px-2.5 py-2 rounded-2xl backdrop-blur-md shadow-xl border border-slate-800">
+          <div className="flex items-center gap-1.5 pl-1 min-w-0">
+            <span className="text-[11px] font-bold font-mono text-slate-200 truncate">{orderCode}</span>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1 shrink-0">
             <button
+              type="button"
               onClick={handleWhatsAppShare}
-              className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-1 transition-all cursor-pointer"
+              className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap"
               title="Compartir por WhatsApp"
             >
-              <MessageCircle size={14} />
+              <MessageCircle size={13} />
               <span className="hidden sm:inline">WhatsApp</span>
             </button>
 
             <button
+              type="button"
               onClick={handleCopySummary}
-              className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs flex items-center gap-1 transition-all cursor-pointer"
+              className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-[11px] flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap"
               title="Copiar texto"
             >
-              {copied ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
-              <span>{copied ? '¡Listo!' : 'Copiar'}</span>
+              {copied ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
+              <span>{copied ? 'Listo' : 'Copiar'}</span>
             </button>
 
             <button
+              type="button"
               onClick={handlePrint}
-              className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs flex items-center gap-1 transition-all cursor-pointer shadow-md shadow-blue-600/30 active:scale-95"
+              className="px-2.5 py-1.5 rounded-xl btn-brand font-bold text-[11px] flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap active:scale-95"
               title="Imprimir o guardar PDF"
             >
-              <Printer size={14} />
+              <Printer size={13} />
               <span>Imprimir</span>
             </button>
 
             {onClose && (
               <button
+                type="button"
                 onClick={onClose}
-                className="p-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white transition-colors cursor-pointer ml-1"
+                className="p-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white transition-colors cursor-pointer"
                 title="Cerrar ticket"
               >
-                <X size={16} />
+                <X size={15} />
               </button>
             )}
           </div>
@@ -276,7 +289,7 @@ export default function ThermalReceiptTicket({
       {/* THERMAL TICKET PAPER BODY */}
       <div 
         id={`thermal-receipt-printable-${data.id}`}
-        className="bg-white text-slate-900 p-6 sm:p-7 rounded-2xl shadow-2xl border border-slate-200/90 relative overflow-hidden font-mono text-xs leading-relaxed"
+        className="bg-white text-slate-900 p-5 sm:p-6 rounded-2xl shadow-2xl border border-slate-200/90 relative overflow-hidden font-mono text-xs leading-relaxed break-words"
         style={{
           boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1), 0 0 0 1px rgba(0, 0, 0, 0.05)'
         }}
@@ -329,20 +342,20 @@ export default function ThermalReceiptTicket({
 
         {/* 2. TICKET METADATA */}
         <div className="space-y-1 text-[11px] text-slate-800">
-          <div className="flex justify-between items-center font-bold font-sans">
+          <div className="flex justify-between items-center font-bold font-sans gap-2">
             <span className="uppercase text-slate-500 text-[10px]">COMPROBANTE DE COMPRA</span>
-            <span className="text-blue-600">{orderCode}</span>
+            <span className="text-brand">{orderCode}</span>
           </div>
 
-          <div className="flex justify-between">
-            <span className="text-slate-500">FECHA:</span>
-            <span className="font-semibold">{formattedDate}</span>
+          <div className="flex justify-between gap-2">
+            <span className="text-slate-500 shrink-0">FECHA:</span>
+            <span className="font-semibold text-right">{formattedDate}</span>
           </div>
 
           {data.customerName && (
-            <div className="flex justify-between">
-              <span className="text-slate-500">CLIENTE:</span>
-              <span className="font-bold text-slate-900 uppercase">{data.customerName}</span>
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-500 shrink-0">CLIENTE:</span>
+              <span className="font-bold text-slate-900 uppercase text-right">{data.customerName}</span>
             </div>
           )}
 
@@ -443,7 +456,7 @@ export default function ThermalReceiptTicket({
             <span className="font-extrabold text-slate-900 text-sm">
               TOTAL A PAGAR:
             </span>
-            <span className="font-black text-lg text-blue-600">
+            <span className="font-black text-lg text-brand">
               {formatPrice(totalUsd)} {activeCurrency}
             </span>
           </div>

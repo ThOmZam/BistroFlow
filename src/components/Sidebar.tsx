@@ -118,11 +118,26 @@ export default function Sidebar({
         const pendingVal = activeOnly.filter(s => s.paymentStatus === 'pending_validation' || s.paymentStatus === 'pending_credit_approval');
         setCajaPendingCount(pendingVal.length);
 
-        const pendingDeliv = openSessions.filter(s => {
-          if (s.status === 'cancelled' || s.deliveryStatus === 'delivered' || s.deliveryStatus === 'cancelled') return false;
+        const pendingDeliv = activeOnly.filter(s => {
+          if (s.deliveryStatus === 'delivered' || s.deliveryStatus === 'cancelled') return false;
+          const dType = String(s.deliveryType || '').toLowerCase();
+          const sType = String(s.type || '').toLowerCase();
+          const addr = String(s.customerAddress || '').toLowerCase();
+          if (
+            dType === 'pickup' ||
+            dType === 'takeout' ||
+            dType === 'dinein' ||
+            sType === 'pickup' ||
+            sType === 'takeout' ||
+            sType === 'dinein' ||
+            addr.includes('retiro en local') ||
+            addr.includes('pick up')
+          ) {
+            return false;
+          }
           const isDeliv =
-            s.type === 'delivery' ||
-            s.deliveryType === 'delivery' ||
+            dType === 'delivery' ||
+            sType === 'delivery' ||
             s.tableId === 'delivery' ||
             (typeof s.tableId === 'string' && s.tableId.startsWith('delivery'));
           return isDeliv && (!s.deliveryStatus || s.deliveryStatus === 'unassigned' || s.deliveryStatus === 'pending');

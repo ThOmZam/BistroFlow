@@ -57,16 +57,37 @@ export default function DeliveryDispatchView({ currentUser, onViewChange }: Deli
   const [isDispatchingId, setIsDispatchingId] = useState<string | null>(null);
   const [isSettlingDriverId, setIsSettlingDriverId] = useState<string | null>(null);
 
-  // Subscribe to delivery sessions in real time
+  // Strict predicate: ONLY real delivery orders that require dispatch (excludes Pick Up / Para Llevar, mesas, and cancelled)
+  const isStrictDeliveryForDispatch = (s: any) => {
+    if (!s || s.status === 'cancelled' || s.deliveryStatus === 'cancelled') return false;
+    const dType = String(s.deliveryType || '').toLowerCase();
+    const sType = String(s.type || '').toLowerCase();
+    const addr = String(s.customerAddress || '').toLowerCase();
+    if (
+      dType === 'pickup' ||
+      dType === 'takeout' ||
+      dType === 'dinein' ||
+      sType === 'pickup' ||
+      sType === 'takeout' ||
+      sType === 'dinein' ||
+      addr.includes('retiro en local') ||
+      addr.includes('pick up')
+    ) {
+      return false;
+    }
+    if (dType === 'delivery') return true;
+    return (
+      sType === 'delivery' ||
+      s.tableId === 'delivery' ||
+      (typeof s.tableId === 'string' && s.tableId.startsWith('delivery'))
+    );
+  };
+
+  // Subscribe to real delivery sessions in real time
   useEffect(() => {
     const unsub = onSnapshot(collection(db, 'sessions'), (snap) => {
       const all: any[] = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      const deliveryList = all.filter((s: any) => {
-        return s.type === 'delivery' || 
-               s.deliveryType === 'delivery' || 
-               s.tableId === 'delivery' || 
-               (typeof s.tableId === 'string' && s.tableId.startsWith('delivery'));
-      });
+      const deliveryList = all.filter(isStrictDeliveryForDispatch);
       // Sort newest first
       deliveryList.sort((a: any, b: any) => {
         const timeA = new Date(a.createdAt || a.startTime || 0).getTime();
@@ -88,24 +109,39 @@ export default function DeliveryDispatchView({ currentUser, onViewChange }: Deli
     return () => unsub();
   }, []);
 
-  // Filtered lists
+  // Filtered lists (only active/today deliveries)
   const pendingDeliveries = useMemo(() => {
-    return sessions.filter(s => s.status !== 'completed' && (!s.deliveryStatus || s.deliveryStatus === 'unassigned' || s.deliveryStatus === 'pending'));
+    return sessions.filter(
+      s => s.status === 'active' && (!s.deliveryStatus || s.deliveryStatus === 'unassigned' || s.deliveryStatus === 'pending')
+    );
   }, [sessions]);
 
   const inTransitDeliveries = useMemo(() => {
-    return sessions.filter(s => s.status !== 'completed' && (s.deliveryStatus === 'assigned' || s.deliveryStatus === 'in_transit'));
+    return sessions.filter(
+      s => s.status === 'active' && (s.deliveryStatus === 'assigned' || s.deliveryStatus === 'in_transit')
+    );
   }, [sessions]);
 
   const deliveredToday = useMemo(() => {
-    return sessions.filter(s => s.deliveryStatus === 'delivered' || (s.status === 'completed' && s.deliveryStatus !== 'cancelled'));
+    const todayStr = new Date().toDateString();
+    return sessions.filter(s => {
+      const isDelivered = s.deliveryStatus === 'delivered' || (s.status === 'completed' && s.deliveryStatus !== 'cancelled');
+      if (!isDelivered) return false;
+      const ts = s.deliveryDeliveredAt || s.payment?.timestamp || s.completedAt || s.createdAt || s.startTime;
+      if (!ts) return false;
+      const d = new Date(ts);
+      return !Number.isNaN(d.getTime()) && d.toDateString() === todayStr;
+    });
   }, [sessions]);
 
-  // Group delivered sessions by driver for the settlement/wallet audit tab
+  // Group delivered sessions by driver for the settlement/wallet audit tab (only orders with an assigned driver or unsettled cash)
   const driverSettlements = useMemo(() => {
     const map: { [driverId: string]: { driverName: string; driverPhone?: string; sessions: any[]; totalCashUSD: number; totalUnsettledUSD: number } } = {};
 
     deliveredToday.forEach(s => {
+      const collectedAmount = Number(s.driverCollectedAmount || (s.paymentMethod === 'cash' || s.paymentMethod === 'efectivo' ? s.totalAmount : 0)) || 0;
+      if (!s.assignedDriverId && !s.assignedDriverName && collectedAmount <= 0) return;
+
       const driverId = s.assignedDriverId || 'unknown';
       const driverName = s.assignedDriverName || 'Repartidor No Registrado';
       const driverPhone = s.assignedDriverPhone || '';
@@ -121,8 +157,6 @@ export default function DeliveryDispatchView({ currentUser, onViewChange }: Deli
       }
 
       map[driverId].sessions.push(s);
-      
-      const collectedAmount = Number(s.driverCollectedAmount || (s.paymentMethod === 'cash' || s.paymentMethod === 'efectivo' ? s.totalAmount : 0)) || 0;
       map[driverId].totalCashUSD += collectedAmount;
 
       if (!s.driverSettledWithCashier && collectedAmount > 0) {

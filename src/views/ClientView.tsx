@@ -3774,12 +3774,15 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
       {/* COMPROBANTE / VOUCHER SUCCESS MODAL */}
       <AnimatePresence>
         {submittedVoucher && (
-          <div className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center z-50 p-3 sm:p-4 overflow-y-auto">
+          <div
+            className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center z-50 p-3 sm:p-4 overflow-y-auto overflow-x-hidden scrollbar-none"
+            onClick={() => setSubmittedVoucher(null)}
+          >
             <motion.div 
               initial={{ scale: 0.94, opacity: 0, y: 10 }}
               animate={{ scale: 1, opacity: 1, y: 0 }}
               exit={{ scale: 0.94, opacity: 0, y: 10 }}
-              className="w-full max-w-sm sm:max-w-md my-auto relative z-50 max-h-[95vh] overflow-y-auto"
+              className="w-full max-w-[400px] my-auto relative z-50 max-h-[92vh] overflow-y-auto overflow-x-hidden scrollbar-none"
               onClick={e => e.stopPropagation()}
             >
               <ThermalReceiptTicket

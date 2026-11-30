@@ -50,7 +50,10 @@ import {
   Ticket,
   Copy,
   Upload,
-  Info
+  Info,
+  Search,
+  List,
+  LayoutGrid
 } from 'lucide-react';
 import { useRestaurantData } from '../hooks/useRestaurantData';
 import { useCurrency } from '../context/CurrencyContext';
@@ -59,6 +62,7 @@ import ERPPageHeader from '../components/ERPPageHeader';
 import ERPSubMenuTabs from '../components/ERPSubMenuTabs';
 import { playClickSound, playCashSound, playSuccessSound, playErrorSound } from '../lib/audio';
 import { printKitchenTicket } from '../lib/printer';
+import ThermalReceiptTicket, { ThermalReceiptData } from '../components/ThermalReceiptTicket';
 
 export default function CajaView({ currentUser, onViewChange }: { currentUser?: any; onViewChange?: (view: string) => void }) {
   const { settings, tables, coupons } = useRestaurantData();
@@ -79,10 +83,14 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
   const exchangeRate = Number(currentRateBs || settings?.exchangeRate || 874.73) || 874.73;
 
   const [activeSessions, setActiveSessions] = useState<any[]>([]);
-  const [completedSessions, setCompletedSessions] = useState<any[]>([]);
+  const [allCompletedSessions, setAllCompletedSessions] = useState<any[]>([]);
   const [deliveryFilter, setDeliveryFilter] = useState<'all' | 'ready' | 'pending' | 'completed'>('all');
   const [isLoading, setIsLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'validation' | 'tables' | 'delivery_pickup' | 'credits' | 'shifts'>('validation');
+  const [activeTab, setActiveTab] = useState<'validation' | 'tables' | 'delivery_pickup' | 'daily_accounts' | 'credits' | 'shifts'>('validation');
+  const [dailySearch, setDailySearch] = useState('');
+  const [dailyTypeFilter, setDailyTypeFilter] = useState<'all' | 'dinein' | 'delivery'>('all');
+  const [dailyScope, setDailyScope] = useState<'today' | 'shift' | 'all'>('today');
+  const [dailyViewMode, setDailyViewMode] = useState<'list' | 'cards'>('list');
 
   // Helper: check if a session is delivery or pickup
   const isDeliverySession = (s: any) => {
@@ -94,30 +102,6 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
            s.tableId === 'pickup' || 
            (typeof s.tableId === 'string' && (s.tableId.startsWith('delivery') || s.tableId.startsWith('pickup')));
   };
-
-  // Reconciled/validated sessions for today (includes both completed sessions & active validated sessions)
-  const validatedSessions = useMemo(() => {
-    const todayString = new Date().toDateString();
-
-    const activeValidated = activeSessions.filter(s => {
-      if (s.paymentStatus !== 'validated' && !s.payment) return false;
-      const ts = s.payment?.timestamp || s.startTime;
-      if (!ts) return true;
-      return new Date(ts).toDateString() === todayString;
-    });
-
-    const combinedMap = new Map<string, any>();
-    activeValidated.forEach(s => combinedMap.set(s.id, s));
-    completedSessions.forEach(s => combinedMap.set(s.id, s));
-
-    const list = Array.from(combinedMap.values());
-    list.sort((a, b) => {
-      const timeA = new Date(a.payment?.timestamp || a.startTime || 0).getTime();
-      const timeB = new Date(b.payment?.timestamp || b.startTime || 0).getTime();
-      return timeB - timeA;
-    });
-    return list;
-  }, [activeSessions, completedSessions]);
 
   // CASH SHIFT STATES
   const [shiftsList, setShiftsList] = useState<any[]>([]);
@@ -343,14 +327,161 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
 
   // Calculate active shift metrics
   const activeShiftStartTime = activeShift ? new Date(activeShift.openedAt).getTime() : 0;
-  
+
+  // Unified reconciled entries: merges ALL real transactions (POS cash/divisa, split accounts, partial payments, Caja validations)
+  // with completed/validated sessions so no closed table or payment is ever missing.
+  const allReconciledEntries = useMemo(() => {
+    const sessionsById = new Map<string, any>();
+    allCompletedSessions.forEach(s => sessionsById.set(s.id, s));
+    activeSessions.forEach(s => sessionsById.set(s.id, s));
+
+    const txGroups = new Map<string, any[]>();
+    allTransactions.forEach((tx: any) => {
+      // Exclude CRM debt repayments from restaurant invoiced accounts (those are collections of old bills, not newly invoiced sales)
+      if (String(tx.sessionId || '').startsWith('crm-debt-')) return;
+      const amt = Number(tx.amount ?? (tx.amountCents ? tx.amountCents / 100 : 0));
+      if (amt <= 0.009) return;
+      const key = tx.isPartialPayment
+        ? `partial_${tx.id}`
+        : tx.sessionId
+          ? `${tx.sessionId}__${tx.accountId || 'default'}`
+          : `tx_${tx.id}`;
+      const existing = txGroups.get(key) || [];
+      existing.push(tx);
+      txGroups.set(key, existing);
+    });
+
+    const entries: any[] = [];
+    const coveredSessionIds = new Set<string>();
+
+    txGroups.forEach((txs, groupKey) => {
+      txs.sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
+      const firstTx = txs[0];
+      const baseSession = firstTx.sessionId ? sessionsById.get(firstTx.sessionId) : null;
+      if (baseSession?.id) coveredSessionIds.add(baseSession.id);
+
+      const totalUSD = txs.reduce((sum, t) => sum + Number(t.amount ?? (t.amountCents ? t.amountCents / 100 : 0)), 0);
+      if (totalUSD <= 0.009) return;
+      const uniqueMethods = Array.from(new Set(txs.map(t => (t.method || 'efectivo').toLowerCase())));
+      const method = uniqueMethods.length > 1 ? 'mixto' : (firstTx.method || baseSession?.payment?.method || 'efectivo');
+      const refs = txs.map(t => t.reference).filter((r: any) => r && r !== 'N/A');
+      const reference = refs.length > 0 ? refs.join(' / ') : (baseSession?.payment?.reference || 'N/A');
+      const latestTs = firstTx.timestamp || baseSession?.payment?.timestamp || baseSession?.completedAt || baseSession?.createdAt || baseSession?.startTime || new Date().toISOString();
+      const matchedAccount = baseSession?.accounts?.find((a: any) => a.id === firstTx.accountId);
+
+      entries.push({
+        ...(baseSession || {}),
+        id: baseSession?.id || firstTx.sessionId || firstTx.id,
+        _entryKey: groupKey,
+        _txId: firstTx.id,
+        _accountId: firstTx.accountId || null,
+        _isPartialPayment: Boolean(firstTx.isPartialPayment),
+        customerName:
+          firstTx.clientName ||
+          matchedAccount?.name ||
+          baseSession?.customerName ||
+          baseSession?.accounts?.[0]?.name ||
+          'Cliente',
+        waiterName: baseSession?.waiterName || firstTx.approvedBy || null,
+        totalAmount: totalUSD,
+        paymentMethod: method,
+        paymentReference: reference !== 'N/A' ? reference : null,
+        payment: {
+          ...(baseSession?.payment || {}),
+          accountId: firstTx.accountId || baseSession?.payment?.accountId || 'default',
+          method,
+          reference,
+          totalUSD,
+          totalBs: totalUSD * exchangeRate,
+          timestamp: latestTs,
+          approvedBy: firstTx.approvedBy || baseSession?.payment?.approvedBy,
+          receiptImage: firstTx.receiptImage || baseSession?.payment?.receiptImage || null,
+          mixedPayments: txs.length > 1
+            ? txs.map(t => ({ method: t.method, amountUSD: Number(t.amount || 0), reference: t.reference || '' }))
+            : (baseSession?.payment?.mixedPayments || null),
+          creditClient: baseSession?.payment?.creditClient || null
+        }
+      });
+    });
+
+    // Include any validated/completed/credit sessions that don't have a transaction doc (skipping $0 empty ghost sessions)
+    const fallbackCandidates = [
+      ...activeSessions.filter(s => s.paymentStatus === 'validated' || Boolean(s.payment)),
+      ...allCompletedSessions
+    ];
+    fallbackCandidates.forEach((s: any) => {
+      if (!s?.id || coveredSessionIds.has(s.id) || s.status === 'cancelled') return;
+      const amt = Number(s.payment?.totalUSD ?? s.totalAmount ?? s.pendingPayment?.totalUSD ?? 0);
+      if (amt <= 0.009) return;
+      coveredSessionIds.add(s.id);
+      const ts = s.payment?.timestamp || s.completedAt || s.closedAt || s.updatedAt || s.createdAt || s.startTime;
+      entries.push({
+        ...s,
+        _entryKey: `sess_${s.id}`,
+        payment: {
+          ...(s.payment || {}),
+          method: s.payment?.method || s.paymentMethod || s.pendingPayment?.method || 'efectivo',
+          reference: s.payment?.reference || s.paymentReference || 'N/A',
+          totalUSD: amt,
+          totalBs: amt * exchangeRate,
+          timestamp: ts || new Date().toISOString()
+        }
+      });
+    });
+
+    entries.sort((a, b) => {
+      const timeA = new Date(a.payment?.timestamp || a.completedAt || a.createdAt || a.startTime || 0).getTime();
+      const timeB = new Date(b.payment?.timestamp || b.completedAt || b.createdAt || b.startTime || 0).getTime();
+      return timeB - timeA;
+    });
+    return entries;
+  }, [allTransactions, activeSessions, allCompletedSessions, exchangeRate]);
+
+  // Strictly invoiced TODAY (lo facturado hoy — includes crédito & all bills invoiced today, excludes old shift days)
+  const todayInvoicedAccounts = useMemo(() => {
+    const todayString = new Date().toDateString();
+    return allReconciledEntries.filter((entry) => {
+      const ts = entry.payment?.timestamp || entry.completedAt || entry.createdAt || entry.startTime;
+      if (!ts) return false;
+      const d = new Date(ts);
+      return !Number.isNaN(d.getTime()) && d.toDateString() === todayString;
+    });
+  }, [allReconciledEntries]);
+
+  // Reconciled accounts for Today OR Current Active Shift (consistent with Turno Activo & Últimas Conciliadas)
+  const validatedSessions = useMemo(() => {
+    const todayString = new Date().toDateString();
+    return allReconciledEntries.filter((entry) => {
+      const ts = entry.payment?.timestamp || entry.completedAt || entry.createdAt || entry.startTime;
+      if (!ts) return false;
+      const d = new Date(ts);
+      if (Number.isNaN(d.getTime())) return false;
+      const isToday = d.toDateString() === todayString;
+      const isInActiveShift = activeShift && activeShiftStartTime > 0 && d.getTime() >= activeShiftStartTime;
+      return isToday || isInActiveShift;
+    });
+  }, [allReconciledEntries, activeShift, activeShiftStartTime]);
+
+  const completedSessions = useMemo(() => {
+    const todayString = new Date().toDateString();
+    return allCompletedSessions.filter((s: any) => {
+      const ts = s.payment?.timestamp || s.completedAt || s.closedAt || s.updatedAt || s.createdAt || s.startTime;
+      if (!ts) return false;
+      const d = new Date(ts);
+      if (Number.isNaN(d.getTime())) return false;
+      const isToday = d.toDateString() === todayString;
+      const isInActiveShift = activeShift && activeShiftStartTime > 0 && d.getTime() >= activeShiftStartTime;
+      return isToday || isInActiveShift;
+    });
+  }, [allCompletedSessions, activeShift, activeShiftStartTime]);
+
   const shiftTransactions = activeShift ? allTransactions.filter(tx => {
     const txTime = new Date(tx.timestamp || 0).getTime();
     return txTime >= activeShiftStartTime;
   }) : [];
 
   const shiftCompletedSessions = activeShift ? validatedSessions.filter(s => {
-    const ts = s.payment?.timestamp || s.startTime;
+    const ts = s.payment?.timestamp || s.completedAt || s.createdAt || s.startTime;
     return ts && new Date(ts).getTime() >= activeShiftStartTime;
   }) : [];
 
@@ -637,6 +768,155 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
   const [viewingCompletedSession, setViewingCompletedSession] = useState<any | null>(null);
   const [completedSessionOrders, setCompletedSessionOrders] = useState<any[]>([]);
   const [isLoadingCompletedOrders, setIsLoadingCompletedOrders] = useState(false);
+  const [viewingTicketData, setViewingTicketData] = useState<ThermalReceiptData | null>(null);
+  const [isLoadingTicket, setIsLoadingTicket] = useState(false);
+
+  const buildThermalReceiptData = (session: any, orders: any[]): ThermalReceiptData => {
+    const isDelivery =
+      session.type === 'delivery' ||
+      session.type === 'takeout' ||
+      session.type === 'pickup' ||
+      session.tableId === 'delivery' ||
+      session.tableId?.startsWith('delivery') ||
+      !!session.deliveryType;
+
+    const matchedTable = tables.find(
+      (t: any) =>
+        t.id === session.tableId ||
+        (session.tableNumber && String(t.number) === String(session.tableNumber))
+    );
+    const tableLabel = isDelivery
+      ? undefined
+      : matchedTable
+        ? `Mesa ${matchedTable.number}`
+        : session.tableName
+          ? session.tableName
+          : session.tableNumber
+            ? `Mesa ${session.tableNumber}`
+            : undefined;
+
+    const isCredit = session.payment?.method === 'credito' || session.paymentMethod === 'credito';
+    const paidAccount = session.accounts?.find(
+      (a: any) => a.id === session.payment?.accountId || a.status === 'paid'
+    );
+    const baseName = isCredit
+      ? session.payment?.creditClient?.nombre
+      : session.customerName || paidAccount?.name || session.accounts?.[0]?.name || '';
+    const customerDisplay = tableLabel
+      ? baseName && !baseName.toLowerCase().includes(tableLabel.toLowerCase())
+        ? `${tableLabel} (${baseName})`
+        : baseName || tableLabel
+      : baseName || 'Consumidor Final';
+
+    const deliveryFee = Number(session.deliveryFee || 0);
+    const totalAmount = Number(
+      session.payment?.totalUSD ??
+      session.pendingPayment?.totalUSD ??
+      session.totalAmount ??
+      0
+    );
+
+    const mappedItems = orders
+      .filter((o: any) => o.status !== 'cancelled' && o.status !== 'rejected')
+      .map((o: any) => {
+        const noteParts: string[] = [];
+        if (o.excludedIngredients && o.excludedIngredients.length > 0) {
+          noteParts.push(`SIN: ${o.excludedIngredients.join(', ')}`);
+        }
+        if (o.extras && o.extras.length > 0) {
+          noteParts.push(`EXTRA: ${o.extras.map((ex: any) => ex.name || ex).join(', ')}`);
+        }
+        if (o.note) noteParts.push(o.note);
+        return {
+          name: o.itemName || o.name || o.menuItem?.name || 'Producto',
+          qty: Number(o.quantity || 1),
+          price: Number(o.price || 0),
+          note: noteParts.length > 0 ? noteParts.join(' | ') : undefined
+        };
+      });
+
+    const itemsSubtotal = mappedItems.reduce((sum, it) => sum + it.price * it.qty, 0);
+    const finalItems =
+      mappedItems.length > 0
+        ? mappedItems
+        : [
+            {
+              name: tableLabel ? `Consumo ${tableLabel}` : 'Consumo Registrado',
+              qty: 1,
+              price: Math.max(0, totalAmount - deliveryFee)
+            }
+          ];
+
+    return {
+      id: session.id,
+      timestamp:
+        session.payment?.timestamp ||
+        session.completedAt ||
+        session.startTime ||
+        new Date().toISOString(),
+      customerName: customerDisplay,
+      customerPhone: session.customerPhone || session.payment?.creditClient?.tlf,
+      customerAddress: session.customerAddress,
+      deliveryType:
+        session.deliveryType ||
+        (isDelivery ? (session.type === 'pickup' || session.type === 'takeout' ? 'pickup' : 'delivery') : 'dinein'),
+      deliveryZoneName: session.deliveryZoneName,
+      deliveryFee: deliveryFee > 0 ? deliveryFee : undefined,
+      deliveryReference: session.deliveryReference,
+      whatsappLocation: session.whatsappLocation || session.locationUrl,
+      waiterName: session.waiterName || session.payment?.approvedBy,
+      tableName: tableLabel,
+      items: finalItems,
+      subtotalAmount: itemsSubtotal > 0 ? itemsSubtotal : Math.max(0, totalAmount - deliveryFee),
+      totalAmount: totalAmount > 0 ? totalAmount : itemsSubtotal + deliveryFee,
+      paymentMethod: session.payment?.method || session.paymentMethod || session.pendingPayment?.method,
+      paymentReference:
+        session.payment?.reference && session.payment.reference !== 'N/A'
+          ? session.payment.reference
+          : session.paymentReference || session.pendingPayment?.reference
+    };
+  };
+
+  const openReceiptTicketForSession = async (session: any, preloadedOrders?: any[]) => {
+    if (!session) return;
+    if (preloadedOrders && preloadedOrders.length > 0) {
+      setViewingTicketData(buildThermalReceiptData(session, preloadedOrders));
+      return;
+    }
+    setIsLoadingTicket(true);
+    try {
+      const targetAccountId = session._accountId || session.payment?.accountId;
+      const allAccounts =
+        session.accounts && session.accounts.length > 0
+          ? session.accounts
+          : [{ id: targetAccountId || 'default', name: 'Única' }];
+      const accountsList =
+        targetAccountId && allAccounts.length > 1
+          ? allAccounts.filter((a: any) => a.id === targetAccountId)
+          : allAccounts;
+      const effectiveAccounts = accountsList.length > 0 ? accountsList : allAccounts;
+      const fetchedOrders: any[] = [];
+      for (const acc of effectiveAccounts) {
+        const accId = acc.id || 'default';
+        const ordersRef = collection(db, 'sessions', session.id, 'accounts', accId, 'orders');
+        const snap = await getDocs(ordersRef);
+        snap.forEach((docSnap) => {
+          fetchedOrders.push({
+            id: docSnap.id,
+            accountId: accId,
+            accountName: acc.name,
+            ...docSnap.data()
+          });
+        });
+      }
+      setViewingTicketData(buildThermalReceiptData(session, fetchedOrders));
+    } catch (err) {
+      console.error('Error loading receipt ticket orders:', err);
+      setViewingTicketData(buildThermalReceiptData(session, []));
+    } finally {
+      setIsLoadingTicket(false);
+    }
+  };
 
   // Listen for global search selection
   useEffect(() => {
@@ -845,20 +1125,14 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
       setIsLoading(false);
     });
 
-    // Also get validated/completed sessions to list recent ones
+    // Also get ALL completed sessions so shift transactions & history always resolve table/customer/order details
     const qComp = query(
       collection(db, 'sessions'),
       where('status', '==', 'completed')
     );
     const unsubComp = onSnapshot(qComp, (snap) => {
-      const todayString = new Date().toDateString();
       const allCompleted = snap.docs.map(d => ({ id: d.id, ...d.data() } as any));
-      const todayCompleted = allCompleted.filter((s: any) => {
-        const ts = s.payment?.timestamp || s.startTime;
-        if (!ts) return false;
-        return new Date(ts).toDateString() === todayString;
-      });
-      setCompletedSessions(todayCompleted);
+      setAllCompletedSessions(allCompleted);
     });
 
     return () => {
@@ -1205,6 +1479,25 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
       setConfirmingSession(null);
       playCashSound();
       showToast('✅ Pago validado con éxito. Transacción guardada.');
+
+      // Open customer printable receipt ticket immediately after validating payment
+      const paidSessionSnapshot = {
+        ...session,
+        status: 'completed',
+        paymentStatus: 'validated',
+        customerName: session.pendingPayment?.creditClient?.nombre || session.pendingPayment?.client?.nombre || session.customerName || 'Cliente',
+        customerPhone: session.pendingPayment?.creditClient?.tlf || session.pendingPayment?.client?.tlf || session.customerPhone || '',
+        totalAmount: session.totalAmount || totalAmount,
+        payment: {
+          method: paymentMethod,
+          reference: paymentRef,
+          totalUSD: session.totalAmount || totalAmount,
+          timestamp: new Date().toISOString(),
+          approvedBy: reviewerName,
+          creditClient: session.pendingPayment?.creditClient || null
+        }
+      };
+      openReceiptTicketForSession(paidSessionSnapshot);
     } catch (err) {
       console.error('Error validating payment:', err);
       playErrorSound();
@@ -1452,12 +1745,33 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
         `Turno: ${shiftName} - Cliente: ${payerName} - Total: ${formatPrice(totalUSD)} ${activeCurrency} (${cajaPaymentMethod.toUpperCase()})`
       );
 
+      const completedPaidSession = {
+        ...cajaPayingSession,
+        status: 'completed',
+        paymentStatus: 'validated',
+        paymentMethod: cajaPaymentMethod,
+        paymentReference: cajaPaymentRef.trim() || null,
+        customerName: payerName,
+        accounts: paidAccounts,
+        totalAmount: totalUSD,
+        payment: {
+          method: cajaPaymentMethod,
+          reference: cajaPaymentRef.trim() || 'N/A',
+          totalUSD: totalUSD,
+          totalBs: totalBs,
+          timestamp: new Date().toISOString(),
+          approvedBy: reviewerName
+        }
+      };
+
       playCashSound();
       showToast(`✅ Pago de ${formatPrice(totalUSD)} procesado y ${isDelivery ? 'pedido entregado' : 'mesa liberada'}.`);
       setCajaPayingSession(null);
       if (viewingDeliveryOrder?.id === cajaPayingSession.id) {
         setViewingDeliveryOrder(null);
       }
+      // Show printable customer receipt ticket immediately after payment
+      openReceiptTicketForSession(completedPaidSession);
     } catch (err) {
       console.error('Error confirming payment in Caja:', err);
       playErrorSound();
@@ -1614,22 +1928,27 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
 
       {/* METRIC CARDS - 2 per line on mobile for high density and visibility */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4 mb-5 sm:mb-8">
-        {/* 1. Total Conciliado Hoy */}
-        <div className="bg-white p-3.5 sm:p-5 rounded-2xl sm:rounded-3xl border border-slate-200/80 shadow-xs flex flex-col justify-between">
+        {/* 1. Total Conciliado Hoy / Turno */}
+        <div
+          onClick={() => setActiveTab('daily_accounts')}
+          className="bg-white p-3.5 sm:p-5 rounded-2xl sm:rounded-3xl border border-slate-200/80 shadow-xs flex flex-col justify-between cursor-pointer hover:border-emerald-300 transition-all"
+        >
           <div>
             <div className="flex items-center justify-between mb-1 gap-1">
               <span className="text-[9px] sm:text-[10px] uppercase tracking-wider text-slate-400 font-extrabold block truncate">
                 Total Conciliado
               </span>
-              <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+              <span className="text-[8px] sm:text-[9px] font-black bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded shrink-0">
+                {validatedSessions.length} {validatedSessions.length === 1 ? 'cta' : 'ctas'}
+              </span>
             </div>
             <div className="text-lg sm:text-2xl lg:text-3xl font-black text-slate-900 tracking-tight truncate">
               {formatPrice(totalReconciled)}
             </div>
           </div>
           <div className="text-[10px] sm:text-xs text-slate-500 font-medium mt-2 pt-1.5 border-t border-slate-100 flex items-center justify-between">
-            <span className="truncate">Pagos procesados</span>
-            <span className="text-emerald-600 font-bold shrink-0 ml-1">✓ Al día</span>
+            <span className="truncate">Ver cuentas y tickets</span>
+            <span className="text-emerald-600 font-bold shrink-0 ml-1">Ver →</span>
           </div>
         </div>
 
@@ -1744,16 +2063,17 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
           { id: 'validation', label: 'Validación de Pagos', icon: <ShieldCheck size={14} />, badge: pendingSessions.length },
           { id: 'tables', label: 'Mesas & Cuentas de Sala', icon: <Receipt size={14} />, badge: dineInSessions.length },
           { id: 'delivery_pickup', label: 'Delivery & Pickup', icon: <ShoppingBag size={14} />, badge: deliveryPickupSessions.length },
+          { id: 'daily_accounts', label: 'Cuentas del Día', icon: <FileText size={14} />, badge: todayInvoicedAccounts.length },
           { id: 'credits', label: 'Aprobación de Créditos (CxC)', icon: <CreditCard size={14} />, badge: creditSessions.length },
           { id: 'shifts', label: 'Turnos & Arqueo Z', icon: <Lock size={14} />, badge: activeShift ? 'Abierto' : 'Cerrado' }
         ]}
       />
 
       {/* TAB RENDERS */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-10">
+      <div className={`grid grid-cols-1 ${activeTab === 'daily_accounts' ? '' : 'lg:grid-cols-3'} gap-10`}>
         
         {/* Left column / core list depending on tab */}
-        <div className="lg:col-span-2 space-y-6">
+        <div className={`${activeTab === 'daily_accounts' ? 'w-full' : 'lg:col-span-2'} space-y-6`}>
           
           {activeTab === 'shifts' && (
             <div className="space-y-8">
@@ -2379,14 +2699,25 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                                 </button>
                               </>
                             ) : (
-                              <button
-                                type="button"
-                                onClick={() => setViewingCompletedSession(session)}
-                                className="w-full bg-slate-100 hover:bg-slate-200 text-slate-700 py-2 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                              >
-                                <Eye size={14} />
-                                <span>Ver Historial de Cobro</span>
-                              </button>
+                              <div className="w-full flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => openReceiptTicketForSession(session)}
+                                  className="flex-1 btn-brand py-2 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                                  title="Ver e imprimir comprobante del cliente"
+                                >
+                                  <Printer size={14} />
+                                  <span>Ver Ticket</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setViewingCompletedSession(session)}
+                                  className="bg-slate-100 hover:bg-slate-200 text-slate-700 py-2 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                                >
+                                  <Eye size={14} />
+                                  <span>Detalle</span>
+                                </button>
+                              </div>
                             )}
                           </div>
                         </div>
@@ -2447,27 +2778,423 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
             </>
           )}
 
+          {activeTab === 'daily_accounts' && (() => {
+            const sourceList = dailyScope === 'all'
+              ? allReconciledEntries
+              : dailyScope === 'shift'
+                ? validatedSessions
+                : todayInvoicedAccounts;
+
+            const filteredDaily = sourceList.filter((session) => {
+              const isDel = isDeliverySession(session);
+              if (dailyTypeFilter === 'dinein' && isDel) return false;
+              if (dailyTypeFilter === 'delivery' && !isDel) return false;
+              if (dailySearch.trim()) {
+                const q = dailySearch.toLowerCase();
+                const matchedTable = tables.find((t: any) => t.id === session.tableId);
+                const haystack = [
+                  session.customerName,
+                  session.waiterName,
+                  session.payment?.method,
+                  session.payment?.reference,
+                  session.payment?.creditClient?.nombre,
+                  matchedTable ? `mesa ${matchedTable.number}` : '',
+                  session.tableNumber ? `mesa ${session.tableNumber}` : '',
+                  session.tableName || '',
+                  session.id
+                ].filter(Boolean).join(' ').toLowerCase();
+                return haystack.includes(q);
+              }
+              return true;
+            });
+
+            // Total Facturado includes ALL invoiced sales (cash, digital, credit, etc.)
+            const filteredInvoicedUSD = filteredDaily.reduce((sum, s) => {
+              return sum + Number(s.payment?.totalUSD ?? s.totalAmount ?? 0);
+            }, 0);
+            const filteredCreditUSD = filteredDaily.reduce((sum, s) => {
+              const m = (s.payment?.method || s.paymentMethod || '').toLowerCase();
+              if (m !== 'credito') return sum;
+              return sum + Number(s.payment?.totalUSD ?? s.totalAmount ?? 0);
+            }, 0);
+
+            return (
+              <div className="space-y-4">
+                {/* Header & Summary */}
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/80 shadow-xs">
+                  <div>
+                    <h3 className="font-black text-lg text-slate-900 flex items-center gap-2">
+                      <FileText size={19} className="text-brand" />
+                      <span>Cuentas Facturadas &amp; Tickets</span>
+                      <span className="text-xs font-extrabold bg-brand-soft text-brand px-2.5 py-0.5 rounded-full">
+                        {filteredDaily.length} {filteredDaily.length === 1 ? 'cuenta' : 'cuentas'}
+                      </span>
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Lo facturado {dailyScope === 'today' ? 'hoy' : dailyScope === 'shift' ? 'en el turno activo' : 'en el historial'}. Haz clic en cualquier fila para abrir su ticket.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-4 bg-slate-50 px-4 py-2.5 rounded-xl border border-slate-200/70">
+                    <div>
+                      <span className="text-[10px] uppercase font-extrabold text-slate-400 block">Total Facturado</span>
+                      <span className="text-lg font-black text-slate-900">{formatPrice(filteredInvoicedUSD)}</span>
+                      {filteredCreditUSD > 0 && (
+                        <span className="text-[10px] font-bold text-purple-600 block">
+                          Incluye {formatPrice(filteredCreditUSD)} a crédito
+                        </span>
+                      )}
+                    </div>
+                    <div className="h-7 w-px bg-slate-200" />
+                    <div>
+                      <span className="text-[10px] uppercase font-extrabold text-slate-400 block">Equivalente Bs.</span>
+                      <span className="text-sm font-bold font-mono text-slate-600">Bs. {(filteredInvoicedUSD * exchangeRate).toFixed(2)}</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Search, Filters & View Toggle (Lista / Tarjetas) */}
+                <div className="flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
+                  <div className="relative flex-1 max-w-md">
+                    <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      value={dailySearch}
+                      onChange={(e) => setDailySearch(e.target.value)}
+                      placeholder="Buscar por cliente, mesa, mesero, método o ref..."
+                      className="w-full pl-9 pr-8 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
+                    />
+                    {dailySearch && (
+                      <button
+                        type="button"
+                        onClick={() => setDailySearch('')}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                      >
+                        <X size={14} />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex bg-slate-100 p-1 rounded-xl">
+                      {[
+                        { id: 'all', label: 'Todas' },
+                        { id: 'dinein', label: 'Mesas' },
+                        { id: 'delivery', label: 'Delivery / Llevar' }
+                      ].map(f => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => setDailyTypeFilter(f.id as any)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                            dailyTypeFilter === f.id ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-800'
+                          }`}
+                        >
+                          {f.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="flex bg-slate-100 p-1 rounded-xl">
+                      {[
+                        { id: 'today', label: 'Hoy' },
+                        { id: 'shift', label: 'Turno Activo' },
+                        { id: 'all', label: 'Historial' }
+                      ].map(sc => (
+                        <button
+                          key={sc.id}
+                          type="button"
+                          onClick={() => setDailyScope(sc.id as any)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                            dailyScope === sc.id ? 'tab-brand-active shadow-xs' : 'text-slate-500 hover:text-slate-800'
+                          }`}
+                        >
+                          {sc.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* View Mode Toggle: Lista / Tarjetas */}
+                    <div className="flex bg-slate-100 p-1 rounded-xl" title="Cambiar vista">
+                      <button
+                        type="button"
+                        onClick={() => setDailyViewMode('list')}
+                        className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 transition-all cursor-pointer ${
+                          dailyViewMode === 'list' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-800'
+                        }`}
+                        title="Vista de Lista"
+                      >
+                        <List size={14} />
+                        <span className="hidden sm:inline">Lista</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDailyViewMode('cards')}
+                        className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 transition-all cursor-pointer ${
+                          dailyViewMode === 'cards' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-800'
+                        }`}
+                        title="Vista de Tarjetas"
+                      >
+                        <LayoutGrid size={14} />
+                        <span className="hidden sm:inline">Tarjetas</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Accounts Display (List or Cards) */}
+                {filteredDaily.length === 0 ? (
+                  <div className="bg-white rounded-3xl p-12 text-center border border-slate-200/80 shadow-xs">
+                    <Receipt size={42} className="mx-auto text-slate-300 mb-3" />
+                    <p className="font-bold text-base text-slate-800">No hay cuentas facturadas en este filtro</p>
+                    <p className="text-xs text-slate-400 mt-1">
+                      Las mesas y pedidos facturados aparecerán aquí con su ticket listo para imprimir.
+                    </p>
+                  </div>
+                ) : dailyViewMode === 'list' ? (
+                  <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="bg-slate-50/90 border-b border-slate-200/80 text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                            <th className="py-3 px-4">Fecha / Hora</th>
+                            <th className="py-3 px-4">Origen</th>
+                            <th className="py-3 px-4">Cliente</th>
+                            <th className="py-3 px-4 hidden md:table-cell">Mesero</th>
+                            <th className="py-3 px-4">Método / Ref</th>
+                            <th className="py-3 px-4 text-right">Facturado</th>
+                            <th className="py-3 px-4 text-right">Ticket</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 text-xs">
+                          {filteredDaily.map((session) => {
+                            const isCredit = (session.payment?.method || session.paymentMethod) === 'credito';
+                            const paidAccount = session.accounts?.find((a: any) => a.id === (session._accountId || session.payment?.accountId) || a.status === 'paid');
+                            const displayName = isCredit
+                              ? session.payment?.creditClient?.nombre || session.customerName || 'Cliente Crédito'
+                              : session.customerName || paidAccount?.name || session.accounts?.[0]?.name || 'Cliente';
+
+                            const isDel = isDeliverySession(session);
+                            const matchedTable = tables.find((t: any) => t.id === session.tableId);
+                            const tableLabel = isDel
+                              ? (session.deliveryType === 'pickup' || session.type === 'pickup' ? 'Para Llevar' : 'Delivery')
+                              : matchedTable
+                                ? `Mesa ${matchedTable.number}`
+                                : session.tableName
+                                  ? session.tableName
+                                  : session.tableNumber
+                                    ? `Mesa ${session.tableNumber}`
+                                    : session.tableId && session.tableId.length < 10
+                                      ? `Mesa ${session.tableId}`
+                                      : 'Mesa';
+
+                            const totalUSD = Number(session.payment?.totalUSD ?? session.totalAmount ?? 0);
+                            const totalBs = totalUSD * exchangeRate;
+                            const payMethod = session.payment?.method || session.paymentMethod || 'Pago';
+                            const ts = session.payment?.timestamp || session.completedAt || session.createdAt || session.startTime;
+                            const dateObj = ts ? new Date(ts) : null;
+                            const timeStr = dateObj && !Number.isNaN(dateObj.getTime())
+                              ? dateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                              : 'N/A';
+                            const dateStr = dateObj && !Number.isNaN(dateObj.getTime())
+                              ? dateObj.toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit' })
+                              : '';
+
+                            return (
+                              <tr
+                                key={session._entryKey || session.id}
+                                onClick={() => {
+                                  playClickSound();
+                                  openReceiptTicketForSession(session);
+                                }}
+                                className="hover:bg-slate-50/90 transition-colors cursor-pointer group"
+                              >
+                                <td className="py-3 px-4 whitespace-nowrap text-slate-600 font-mono text-[11px]">
+                                  <span className="font-bold text-slate-800">{timeStr}</span>
+                                  {dailyScope !== 'today' && dateStr && (
+                                    <span className="text-slate-400 ml-1.5">{dateStr}</span>
+                                  )}
+                                </td>
+                                <td className="py-3 px-4 whitespace-nowrap">
+                                  <span className="inline-flex items-center gap-1 font-bold text-[10px] uppercase bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md">
+                                    {isDel ? (session.deliveryType === 'pickup' || session.type === 'pickup' ? '🛍️' : '🚚') : '🪑'} {tableLabel}
+                                  </span>
+                                  {session._isPartialPayment && (
+                                    <span className="ml-1 font-extrabold text-[9px] uppercase bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded-md">
+                                      Parcial
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="py-3 px-4 font-bold text-slate-900 max-w-[180px] truncate group-hover:text-brand transition-colors">
+                                  {displayName}
+                                </td>
+                                <td className="py-3 px-4 text-slate-500 hidden md:table-cell whitespace-nowrap">
+                                  {session.waiterName || 'N/A'}
+                                </td>
+                                <td className="py-3 px-4 whitespace-nowrap">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className={`px-2 py-0.5 rounded-md font-black text-[9px] uppercase tracking-wider ${
+                                      isCredit ? 'bg-purple-50 text-purple-600' : 'bg-emerald-50 text-emerald-700'
+                                    }`}>
+                                      {payMethod}
+                                    </span>
+                                    {session.payment?.reference && session.payment.reference !== 'N/A' && (
+                                      <span className="text-[10px] font-mono text-slate-400 max-w-[110px] truncate">
+                                        #{session.payment.reference}
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="py-3 px-4 text-right whitespace-nowrap">
+                                  <span className="font-black text-slate-900 text-sm block">{formatPrice(totalUSD)}</span>
+                                  <span className="text-[10px] font-mono text-slate-400">Bs. {totalBs.toFixed(2)}</span>
+                                </td>
+                                <td className="py-3 px-4 text-right whitespace-nowrap">
+                                  <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg btn-brand text-[11px] font-bold">
+                                    <Printer size={12} />
+                                    <span>Ticket</span>
+                                  </span>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                    {filteredDaily.map((session) => {
+                      const isCredit = (session.payment?.method || session.paymentMethod) === 'credito';
+                      const paidAccount = session.accounts?.find((a: any) => a.id === (session._accountId || session.payment?.accountId) || a.status === 'paid');
+                      const displayName = isCredit
+                        ? session.payment?.creditClient?.nombre || session.customerName || 'Cliente Crédito'
+                        : session.customerName || paidAccount?.name || session.accounts?.[0]?.name || 'Cliente';
+
+                      const isDel = isDeliverySession(session);
+                      const matchedTable = tables.find((t: any) => t.id === session.tableId);
+                      const tableLabel = isDel
+                        ? (session.deliveryType === 'pickup' || session.type === 'pickup' ? '🛍️ Para Llevar' : '🚚 Delivery')
+                        : matchedTable
+                          ? `🪑 Mesa ${matchedTable.number}`
+                          : session.tableName
+                            ? `🪑 ${session.tableName}`
+                            : session.tableNumber
+                              ? `🪑 Mesa ${session.tableNumber}`
+                              : session.tableId && session.tableId.length < 10
+                                ? `🪑 Mesa ${session.tableId}`
+                                : '🪑 Mesa';
+
+                      const totalUSD = Number(session.payment?.totalUSD ?? session.totalAmount ?? 0);
+                      const totalBs = totalUSD * exchangeRate;
+                      const payMethod = session.payment?.method || session.paymentMethod || 'Pago';
+                      const ts = session.payment?.timestamp || session.completedAt || session.createdAt || session.startTime;
+                      const dateObj = ts ? new Date(ts) : null;
+                      const timeStr = dateObj && !Number.isNaN(dateObj.getTime())
+                        ? dateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                        : 'N/A';
+                      const dateStr = dateObj && !Number.isNaN(dateObj.getTime())
+                        ? dateObj.toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit' })
+                        : '';
+
+                      return (
+                        <div
+                          key={session._entryKey || session.id}
+                          onClick={() => {
+                            playClickSound();
+                            openReceiptTicketForSession(session);
+                          }}
+                          className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-slate-300 transition-all cursor-pointer flex flex-col justify-between gap-3 group"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="font-extrabold text-[10px] uppercase bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md">
+                                  {tableLabel}
+                                </span>
+                                {session._isPartialPayment && (
+                                  <span className="font-extrabold text-[9px] uppercase bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded-md">
+                                    Pago Parcial
+                                  </span>
+                                )}
+                              </div>
+                              <p className="font-bold text-sm text-slate-900 truncate group-hover:text-brand transition-colors">
+                                {displayName}
+                              </p>
+                              <p className="text-[11px] text-slate-500 truncate">
+                                Mesero: <strong className="text-slate-700">{session.waiterName || 'N/A'}</strong> • {dateStr} {timeStr}
+                              </p>
+                            </div>
+                            <div className="text-right shrink-0">
+                              <span className="text-base font-black text-slate-900 block">
+                                {formatPrice(totalUSD)}
+                              </span>
+                              <span className="text-[10px] font-mono text-slate-400 block">
+                                Bs. {totalBs.toFixed(2)}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className={`px-2 py-0.5 rounded-md font-black text-[9px] uppercase tracking-wider shrink-0 ${
+                                isCredit ? 'bg-purple-50 text-purple-600' : 'bg-emerald-50 text-emerald-700'
+                              }`}>
+                                {payMethod}
+                              </span>
+                              {session.payment?.reference && session.payment.reference !== 'N/A' && (
+                                <span className="text-[10px] font-mono text-slate-400 truncate">
+                                  #{session.payment.reference}
+                                </span>
+                              )}
+                            </div>
+
+                            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl btn-brand text-[11px] font-bold shrink-0">
+                              <Printer size={12} />
+                              <span>Ver Ticket</span>
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
         </div>
 
-        {/* Right column (recent logs) */}
+        {/* Right column (recent logs - hidden on full-width Cuentas del Día tab) */}
+        {activeTab !== 'daily_accounts' && (
         <div className="space-y-6">
-          <h3 className="font-bold text-lg border-b border-slate-100 pb-3 text-slate-800">
-            Últimas Conciliadas (Hoy)
-          </h3>
+          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+            <h3 className="font-bold text-lg text-slate-800">
+              Últimas Conciliadas ({validatedSessions.length})
+            </h3>
+            {validatedSessions.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('daily_accounts')}
+                className="text-xs font-bold text-brand hover:underline cursor-pointer"
+              >
+                Ver todas →
+              </button>
+            )}
+          </div>
 
           {validatedSessions.length === 0 ? (
             <p className="text-xs text-slate-400 italic py-4">No se han cerrado transacciones hoy.</p>
           ) : (
-            <div className="space-y-4">
-              {validatedSessions.slice(0, 10).map(session => {
+            <div className="space-y-3.5">
+              {validatedSessions.slice(0, 15).map(session => {
                 const isCredit = session.payment?.method === 'credito';
-                const paidAccount = session.accounts?.find((a: any) => a.id === session.payment?.accountId || a.status === 'paid');
+                const paidAccount = session.accounts?.find((a: any) => a.id === (session._accountId || session.payment?.accountId) || a.status === 'paid');
                 const accountName = paidAccount ? paidAccount.name : (session.accounts?.[0]?.name || '');
                 const displayName = isCredit 
                   ? session.payment?.creditClient?.nombre 
                   : session.customerName || accountName || 'Cliente';
 
-                const isDelivery = session.type === 'delivery' || session.tableId === 'delivery' || session.tableId?.startsWith('delivery');
+                const isDelivery = isDeliverySession(session);
                 const matchedTable = tables.find((t: any) => t.id === session.tableId);
                 const tableLabel = isDelivery 
                   ? '🚚 Delivery' 
@@ -2487,16 +3214,17 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
 
                 return (
                   <div 
-                    key={session.id} 
-                    onClick={() => setViewingCompletedSession(session)}
-                    className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm hover:border-indigo-200 hover:shadow-md transition-all duration-200 cursor-pointer flex flex-col justify-between gap-2.5 group relative overflow-hidden text-left"
+                    key={session._entryKey || session.id} 
+                    onClick={() => {
+                      playClickSound();
+                      openReceiptTicketForSession(session);
+                    }}
+                    className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm hover:border-slate-300 hover:shadow-md transition-all duration-200 cursor-pointer flex flex-col justify-between gap-2.5 group relative overflow-hidden text-left"
+                    title="Clic para abrir el ticket de esta cuenta"
                   >
-                    {/* Hover indicator strip */}
-                    <div className="absolute top-0 left-0 w-1 h-full bg-indigo-500 opacity-0 group-hover:opacity-100 transition-opacity" />
-
                     <div className="flex justify-between items-start">
                       <div className="space-y-0.5">
-                        <span className="font-bold text-sm block text-slate-900 group-hover:text-indigo-600 transition-colors line-clamp-1">
+                        <span className="font-bold text-sm block text-slate-900 group-hover:text-brand transition-colors line-clamp-1">
                           {displayName}
                         </span>
                         
@@ -2527,25 +3255,42 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                         }`}>
                           {payMethod}
                         </span>
-                        {session.payment?.reference && (
+                        {session.payment?.reference && session.payment.reference !== 'N/A' && (
                           <span className="font-mono text-slate-500">
                             #{session.payment.reference}
                           </span>
                         )}
                       </div>
-                      <span className="font-medium text-slate-400">
-                        {session.payment?.timestamp 
-                          ? new Date(session.payment.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                          : 'N/A'
-                        }
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-medium text-slate-400">
+                          {session.payment?.timestamp 
+                            ? new Date(session.payment.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                            : 'N/A'
+                          }
+                        </span>
+                        <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-brand-soft text-brand font-bold text-[10px]">
+                          <Printer size={11} />
+                          <span>Ticket</span>
+                        </span>
+                      </div>
                     </div>
                   </div>
                 );
               })}
+
+              {validatedSessions.length > 15 && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('daily_accounts')}
+                  className="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors cursor-pointer"
+                >
+                  Ver todas las {validatedSessions.length} cuentas del día →
+                </button>
+              )}
             </div>
           )}
         </div>
+        )}
       </div>
 
       {/* FLOATING TOAST NOTIFICATION */}
@@ -2822,16 +3567,65 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                 </div>
               </div>
 
-              {/* Close button */}
-              <div className="p-8 bg-slate-50 border-t border-slate-100">
+              {/* Footer Actions: Ver Ticket / Imprimir + Cerrar */}
+              <div className="p-6 bg-slate-50 border-t border-slate-100 flex items-center gap-3">
                 <button 
+                  type="button"
                   onClick={() => setViewingCompletedSession(null)}
-                  className="w-full bg-slate-900 hover:bg-slate-800 text-white p-4 rounded-xl font-bold text-sm transition-colors shadow-lg shadow-slate-900/10"
+                  className="px-5 py-3.5 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-xl font-bold text-xs transition-colors cursor-pointer"
                 >
-                  Cerrar Detalles
+                  Cerrar
+                </button>
+                <button 
+                  type="button"
+                  onClick={() => {
+                    const sess = viewingCompletedSession;
+                    const ords = completedSessionOrders;
+                    setViewingCompletedSession(null);
+                    openReceiptTicketForSession(sess, ords);
+                  }}
+                  className="flex-1 btn-brand py-3.5 px-5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Printer size={15} />
+                  <span>Ver Ticket / Imprimir</span>
                 </button>
               </div>
             </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* THERMAL RECEIPT TICKET MODAL (COMPROBANTE DE COMPRA SIN SCROLLBARS) */}
+      <AnimatePresence>
+        {(viewingTicketData || isLoadingTicket) && (
+          <div
+            className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center z-[110] p-3 sm:p-4 overflow-y-auto overflow-x-hidden scrollbar-none"
+            onClick={() => {
+              if (!isLoadingTicket) setViewingTicketData(null);
+            }}
+          >
+            {isLoadingTicket && !viewingTicketData ? (
+              <div className="bg-white rounded-2xl px-6 py-5 shadow-2xl flex items-center gap-3 text-slate-800 text-xs font-bold">
+                <div className="w-5 h-5 border-2 border-slate-900 border-t-transparent rounded-full animate-spin" />
+                <span>Generando ticket...</span>
+              </div>
+            ) : viewingTicketData ? (
+              <motion.div
+                initial={{ scale: 0.94, opacity: 0, y: 10 }}
+                animate={{ scale: 1, opacity: 1, y: 0 }}
+                exit={{ scale: 0.94, opacity: 0, y: 10 }}
+                className="w-full max-w-[400px] my-auto relative z-50 max-h-[92vh] overflow-y-auto overflow-x-hidden scrollbar-none"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <ThermalReceiptTicket
+                  data={viewingTicketData}
+                  settings={settings}
+                  exchangeRate={exchangeRate}
+                  showActions={true}
+                  onClose={() => setViewingTicketData(null)}
+                />
+              </motion.div>
+            ) : null}
           </div>
         )}
       </AnimatePresence>

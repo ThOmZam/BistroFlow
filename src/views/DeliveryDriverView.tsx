@@ -56,7 +56,23 @@ export default function DeliveryDriverView({ currentUser, onViewChange }: Delive
     const unsub = onSnapshot(collection(db, 'sessions'), (snap) => {
       const all: any[] = snap.docs.map(d => ({ id: d.id, ...d.data() }));
       const myDeliveries = all.filter((s: any) => {
-        const isDelivery = s.type === 'delivery' || s.deliveryType === 'delivery' || s.tableId === 'delivery' || (typeof s.tableId === 'string' && s.tableId.startsWith('delivery'));
+        if (s.status === 'cancelled' || s.deliveryStatus === 'cancelled') return false;
+        const dType = String(s.deliveryType || '').toLowerCase();
+        const sType = String(s.type || '').toLowerCase();
+        const addr = String(s.customerAddress || '').toLowerCase();
+        if (
+          dType === 'pickup' ||
+          dType === 'takeout' ||
+          dType === 'dinein' ||
+          sType === 'pickup' ||
+          sType === 'takeout' ||
+          sType === 'dinein' ||
+          addr.includes('retiro en local') ||
+          addr.includes('pick up')
+        ) {
+          return false;
+        }
+        const isDelivery = dType === 'delivery' || sType === 'delivery' || s.tableId === 'delivery' || (typeof s.tableId === 'string' && s.tableId.startsWith('delivery'));
         if (!isDelivery) return false;
 
         // If admin is viewing, show all active deliveries; otherwise filter by current employee/driver ID or name
@@ -81,12 +97,20 @@ export default function DeliveryDriverView({ currentUser, onViewChange }: Delive
 
   // Active runs (not delivered yet)
   const activeRuns = useMemo(() => {
-    return sessions.filter(s => s.deliveryStatus !== 'delivered' && s.status !== 'completed');
+    return sessions.filter(s => s.status === 'active' && s.deliveryStatus !== 'delivered');
   }, [sessions]);
 
-  // Completed deliveries for this shift
+  // Completed deliveries for today
   const completedDeliveries = useMemo(() => {
-    return sessions.filter(s => s.deliveryStatus === 'delivered' || s.status === 'completed');
+    const todayStr = new Date().toDateString();
+    return sessions.filter(s => {
+      const isDone = s.deliveryStatus === 'delivered' || s.status === 'completed';
+      if (!isDone) return false;
+      const ts = s.deliveryDeliveredAt || s.payment?.timestamp || s.completedAt || s.createdAt || s.startTime;
+      if (!ts) return false;
+      const d = new Date(ts);
+      return !Number.isNaN(d.getTime()) && d.toDateString() === todayStr;
+    });
   }, [sessions]);
 
   // Total cash collected by driver currently in wallet/pocket
