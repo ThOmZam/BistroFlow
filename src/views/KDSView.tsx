@@ -4,7 +4,7 @@ import { useOrders } from '../hooks/useOrders';
 import { useRestaurantData } from '../hooks/useRestaurantData';
 import { doc, updateDoc, addDoc, collection } from 'firebase/firestore';
 import { db } from '../lib/firebase';
-import { Clock, CheckCircle2, ChefHat, XCircle, Printer, Tag, Undo2, RotateCcw, AlertTriangle, FileText, Check, Sparkles } from 'lucide-react';
+import { ArrowLeft, Clock, CheckCircle2, ChefHat, XCircle, Printer, Tag, Undo2, RotateCcw, AlertTriangle, FileText, Check, Sparkles } from 'lucide-react';
 import { inventoryService } from '../services/inventoryService';
 import { playNotificationSound } from '../lib/audio';
 
@@ -229,7 +229,8 @@ export default function KDSView({ currentUser }: { currentUser?: any }) {
 
   return (
     <div className="h-full flex flex-col w-full flex-1 min-h-full pb-2">
-      
+      {!selectedTicketForPrint && (
+        <>
       {/* SECTION HEADER: Ultra-compact on mobile to maximize kitchen card space */}
       <header className="mb-2 sm:mb-4 pb-2 sm:pb-3 border-b border-slate-200/80 flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
@@ -635,62 +636,67 @@ export default function KDSView({ currentUser }: { currentUser?: any }) {
           )}
         </div>
       )}
+        </>
+      )}
 
-      {/* PRINT STICKER MODAL */}
-      <AnimatePresence>
-        {selectedTicketForPrint && (
-          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[999] flex items-center justify-center p-4">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-white rounded-3xl max-w-lg w-full overflow-hidden shadow-2xl border border-slate-100 flex flex-col max-h-[90vh]"
+      {/* PRINT STICKER INLINE VIEW */}
+      {selectedTicketForPrint && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-4 max-w-2xl mx-auto w-full pb-8"
+        >
+          {/* Header */}
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3 print:hidden">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setSelectedTicketForPrint(null)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold transition-colors cursor-pointer"
+              >
+                <ArrowLeft size={14} /> Volver a Cocina
+              </button>
+              <div>
+                <h3 className="font-bold text-base text-slate-900 leading-tight">Impresora de Stickers de Cocina</h3>
+                <p className="text-xs text-slate-400">Formato térmico para empaques, vasos y platos</p>
+              </div>
+            </div>
+            <button
+              onClick={triggerDirectPrint}
+              className="px-4 py-2 btn-brand font-bold text-xs rounded-xl flex items-center gap-2 cursor-pointer"
             >
-              {/* Modal Header */}
-              <div className="p-5 bg-slate-900 text-white flex justify-between items-center print:hidden">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 bg-amber-500/20 rounded-xl flex items-center justify-center text-amber-400">
-                    <Printer size={20} />
-                  </div>
-                  <div>
-                    <h3 className="font-bold text-lg leading-tight">Impresora de Stickers de Cocina</h3>
-                    <p className="text-xs text-slate-400">Formato térmico para empaques, vasos y platos</p>
-                  </div>
-                </div>
-                <button
-                  onClick={() => setSelectedTicketForPrint(null)}
-                  className="p-2 text-slate-400 hover:text-white rounded-xl hover:bg-white/10 transition-colors cursor-pointer"
-                >
-                  <XCircle size={20} />
-                </button>
-              </div>
+              <Printer size={15} />
+              <span>Imprimir</span>
+            </button>
+          </div>
 
-              {/* Print Format Selector */}
-              <div className="p-4 bg-slate-50 border-b border-slate-200 flex gap-2 print:hidden">
-                <button
-                  onClick={() => setPrintMode('comanda')}
-                  className={`flex-1 py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                    printMode === 'comanda'
-                      ? 'bg-slate-900 text-white shadow-sm'
-                      : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
-                  }`}
-                >
-                  <FileText size={14} /> Ticket Comanda General
-                </button>
-                <button
-                  onClick={() => setPrintMode('individual_stickers')}
-                  className={`flex-1 py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                    printMode === 'individual_stickers'
-                      ? 'bg-slate-900 text-white shadow-sm'
-                      : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
-                  }`}
-                >
-                  <Tag size={14} /> Stickers Individuales por Ítem
-                </button>
-              </div>
+          <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden">
+            {/* Print Format Selector */}
+            <div className="p-4 bg-slate-50 border-b border-slate-200 flex gap-2 print:hidden">
+              <button
+                onClick={() => setPrintMode('comanda')}
+                className={`flex-1 py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                  printMode === 'comanda'
+                    ? 'bg-slate-900 text-white shadow-sm'
+                    : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                <FileText size={14} /> Ticket Comanda General
+              </button>
+              <button
+                onClick={() => setPrintMode('individual_stickers')}
+                className={`flex-1 py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                  printMode === 'individual_stickers'
+                    ? 'bg-slate-900 text-white shadow-sm'
+                    : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                <Tag size={14} /> Stickers Individuales por Ítem
+              </button>
+            </div>
 
-              {/* Printable Ticket Area */}
-              <div className="p-6 overflow-y-auto flex-1 bg-slate-100 flex justify-center">
+            {/* Printable Ticket Area */}
+            <div className="p-6 bg-slate-100 flex justify-center">
                 <div id="kitchen-sticker-printable" className="bg-white p-5 border border-dashed border-slate-300 w-[280px] font-mono text-slate-900 text-xs shadow-md rounded-lg">
                   
                   {printMode === 'comanda' ? (
@@ -785,27 +791,26 @@ export default function KDSView({ currentUser }: { currentUser?: any }) {
                 </div>
               </div>
 
-              {/* Modal Footer Controls */}
+              {/* Inline Footer Controls */}
               <div className="p-4 bg-white border-t border-slate-200 flex items-center justify-between gap-3 print:hidden">
                 <button
                   onClick={() => setSelectedTicketForPrint(null)}
                   className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition-all cursor-pointer"
                 >
-                  Cerrar
+                  Volver a Cocina
                 </button>
 
                 <button
                   onClick={triggerDirectPrint}
-                  className="px-6 py-2.5 bg-black hover:bg-slate-800 text-white font-bold text-xs rounded-xl flex items-center gap-2 shadow-lg transition-all cursor-pointer"
+                  className="px-6 py-2.5 btn-brand font-bold text-xs rounded-xl flex items-center gap-2 transition-all cursor-pointer"
                 >
                   <Printer size={16} />
                   <span>Imprimir Sticker Ahora</span>
                 </button>
               </div>
-            </motion.div>
           </div>
-        )}
-      </AnimatePresence>
+        </motion.div>
+      )}
 
       {/* Embedded CSS for Thermal Printer standard layout (@media print) */}
       <style>{`

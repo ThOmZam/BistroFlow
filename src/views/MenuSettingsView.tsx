@@ -1112,6 +1112,8 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
 
   return (
     <div className="w-full max-w-6xl mx-auto flex-1 flex flex-col space-y-5 pb-20 min-h-full">
+      {!(isCreatingMethod || editingMethod || itemToDelete || editingTable || isCreatingTable || editingPromo || isCreatingPromo || selectedQRTable || isCreatingZone) && (
+        <>
       <ERPPageHeader
         icon={<Settings size={20} />}
         title="Ajustes del Local"
@@ -3187,200 +3189,6 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
               <Save size={18} /> Guardar Configuración de Métodos de Pago y Crédito
             </button>
           </div>
-
-          {/* Modal para Crear / Editar Método de Pago */}
-          <AnimatePresence>
-            {(isCreatingMethod || editingMethod) && (
-              <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-                <motion.div
-                  initial={{ opacity: 0, scale: 0.95 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.95 }}
-                  className="bg-white rounded-[32px] p-6 sm:p-8 max-w-xl w-full shadow-2xl border border-slate-100 max-h-[90vh] overflow-y-auto space-y-6"
-                >
-                  <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-2xl bg-indigo-50 text-indigo-700 flex items-center justify-center font-bold">
-                        <CreditCard size={20} />
-                      </div>
-                      <div>
-                        <h3 className="text-lg font-black text-slate-900">
-                          {isCreatingMethod ? 'Nuevo Método de Pago' : `Editar: ${editingMethod?.name}`}
-                        </h3>
-                        <p className="text-xs text-slate-400">Configura nombre, moneda y credenciales de recepción.</p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => { setIsCreatingMethod(false); setEditingMethod(null); }}
-                      className="p-2 text-slate-400 hover:text-slate-700 rounded-full hover:bg-slate-100 transition-colors cursor-pointer"
-                    >
-                      <X size={20} />
-                    </button>
-                  </div>
-
-                  <div className="space-y-4 text-xs">
-                    <div>
-                      <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-1.5">
-                        Nombre del Método <span className="text-rose-500">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        value={methodForm.name}
-                        onChange={e => setMethodForm(prev => ({ ...prev, name: e.target.value }))}
-                        placeholder="Ej. Banesco Panamá, Zinli, Binance Pay USDT..."
-                        className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3.5 text-sm font-bold text-slate-900 outline-none focus:border-black"
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-4">
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-1.5">
-                          Moneda de Cobro
-                        </label>
-                        <select
-                          value={methodForm.currency}
-                          onChange={e => setMethodForm(prev => ({ ...prev, currency: e.target.value as any }))}
-                          className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3.5 text-xs font-bold text-slate-800 outline-none focus:border-black"
-                        >
-                          <option value="USD">USD ($ - Dólar)</option>
-                          <option value="Bs">Bs (VES - Bolívares)</option>
-                          <option value="EUR">EUR (€ - Euro)</option>
-                          <option value="USDT">USDT (₮ - Cripto Peg)</option>
-                          <option value="any">Cualquiera / Mixta</option>
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-1.5">
-                          Tipo de Canal
-                        </label>
-                        <select
-                          value={methodForm.type}
-                          onChange={e => setMethodForm(prev => ({ ...prev, type: e.target.value as any }))}
-                          className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3.5 text-xs font-bold text-slate-800 outline-none focus:border-black"
-                        >
-                          <option value="punto">Punto de Venta POS (Tarjeta)</option>
-                          <option value="pago_movil">Pago Móvil</option>
-                          <option value="zelle">Zelle / Transferencia Internacional</option>
-                          <option value="divisa">Efectivo / Divisa</option>
-                          <option value="credito">Crédito a Clientes (CRM)</option>
-                          <option value="custom">Canal Personalizado / Cripto</option>
-                        </select>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-3 bg-slate-50 p-4 rounded-2xl border border-slate-100">
-                      <input
-                        type="checkbox"
-                        id="chk_ref"
-                        checked={methodForm.requiresReference}
-                        onChange={e => setMethodForm(prev => ({ ...prev, requiresReference: e.target.checked }))}
-                        className="w-4 h-4 rounded text-black focus:ring-0 cursor-pointer"
-                      />
-                      <label htmlFor="chk_ref" className="text-xs font-bold text-slate-700 cursor-pointer select-none">
-                        Exigir número de referencia bancaria al procesar cobro
-                      </label>
-                    </div>
-
-                    {/* Additional fields */}
-                    <div className="space-y-3 pt-2">
-                      <h4 className="text-[10px] font-black uppercase tracking-widest text-slate-400">
-                        Datos del Receptor (Opcionales)
-                      </h4>
-
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-[9px] font-bold uppercase text-slate-400 mb-1">Banco / Plataforma</label>
-                          <input
-                            type="text"
-                            value={methodForm.bank}
-                            onChange={e => setMethodForm(prev => ({ ...prev, bank: e.target.value }))}
-                            placeholder="Ej. Banesco, Mercantil, Binance"
-                            className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs font-medium outline-none focus:border-black"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-[9px] font-bold uppercase text-slate-400 mb-1">Teléfono</label>
-                          <input
-                            type="text"
-                            value={methodForm.phone}
-                            onChange={e => setMethodForm(prev => ({ ...prev, phone: e.target.value }))}
-                            placeholder="Ej. 0412-1234567"
-                            className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs font-mono font-medium outline-none focus:border-black"
-                          />
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-[9px] font-bold uppercase text-slate-400 mb-1">Cédula / RIF / ID</label>
-                          <input
-                            type="text"
-                            value={methodForm.idNumber}
-                            onChange={e => setMethodForm(prev => ({ ...prev, idNumber: e.target.value }))}
-                            placeholder="Ej. V-12345678 / J-12345678"
-                            className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs font-mono font-medium outline-none focus:border-black"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-[9px] font-bold uppercase text-slate-400 mb-1">Correo Electrónico</label>
-                          <input
-                            type="text"
-                            value={methodForm.email}
-                            onChange={e => setMethodForm(prev => ({ ...prev, email: e.target.value }))}
-                            placeholder="Ej. pagos@midominio.com"
-                            className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs font-medium outline-none focus:border-black"
-                          />
-                        </div>
-                      </div>
-
-                      <div>
-                        <label className="block text-[9px] font-bold uppercase text-slate-400 mb-1">Nombre del Titular</label>
-                        <input
-                          type="text"
-                          value={methodForm.accountHolder}
-                          onChange={e => setMethodForm(prev => ({ ...prev, accountHolder: e.target.value }))}
-                          placeholder="Ej. Inversiones Bistro C.A."
-                          className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs font-medium outline-none focus:border-black"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-[9px] font-bold uppercase text-slate-400 mb-1">Instrucciones / Notas para el Mesero o Cliente</label>
-                        <textarea
-                          value={methodForm.notes}
-                          onChange={e => setMethodForm(prev => ({ ...prev, notes: e.target.value }))}
-                          rows={2}
-                          placeholder="Ej. Solicitar comprobante digital y verificar titular antes de liberar la cuenta..."
-                          className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs font-medium outline-none focus:border-black resize-none"
-                        />
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100">
-                    <button
-                      type="button"
-                      onClick={() => { setIsCreatingMethod(false); setEditingMethod(null); }}
-                      className="px-5 py-2.5 rounded-2xl text-xs font-bold text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleSaveMethodForm}
-                      className="px-6 py-2.5 rounded-2xl text-xs font-black bg-black hover:bg-slate-800 text-white shadow-md transition-all cursor-pointer"
-                    >
-                      Guardar Método
-                    </button>
-                  </div>
-                </motion.div>
-              </div>
-            )}
-          </AnimatePresence>
         </div>
       )}
 
@@ -3486,8 +3294,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
       )}
 
       {/* EDITOR DE PLATILLO INLINE (SIN MODALS NI ELEMENTOS FLOTANTES) */}
-      <AnimatePresence>
-        {(editingItem || isCreatingMenu) && (
+      {(editingItem || isCreatingMenu) && (
           <div className="w-full bg-white rounded-3xl sm:rounded-[36px] border border-slate-200/90 shadow-sm p-5 sm:p-8 relative flex flex-col space-y-6 my-4 animate-fadeIn">
             {/* Header del Editor */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-100">
@@ -4703,242 +4510,6 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
           </div>
         )}
 
-        {/* Modal de Confirmación para Eliminar Platillo (In-App, sin window.confirm) */}
-        {itemToDelete && (
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-            <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="bg-white rounded-3xl p-6 sm:p-7 w-full max-w-sm shadow-2xl border border-slate-100 text-center">
-              <div className="w-14 h-14 rounded-2xl bg-rose-50 text-rose-500 flex items-center justify-center mb-4 mx-auto shadow-inner">
-                <Trash2 size={28} />
-              </div>
-              <h3 className="text-lg font-black text-slate-900 mb-2">¿Eliminar platillo del menú?</h3>
-              <p className="text-xs text-slate-500 mb-6 leading-relaxed">
-                ¿Estás seguro de que deseas eliminar permanentemente <strong className="text-slate-800">"{itemToDelete.name}"</strong>? Esta acción no se puede deshacer.
-              </p>
-              <div className="grid grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  onClick={() => setItemToDelete(null)}
-                  className="py-3 px-4 rounded-xl border border-slate-200 text-slate-600 font-bold text-xs hover:bg-slate-50 transition-colors cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  disabled={isDeletingItem}
-                  onClick={confirmDeleteItem}
-                  className="py-3 px-4 rounded-xl bg-rose-500 hover:bg-rose-600 text-white font-black text-xs transition-colors flex items-center justify-center gap-1.5 shadow-md shadow-rose-500/25 cursor-pointer disabled:opacity-50"
-                >
-                  {isDeletingItem ? 'Eliminando...' : 'Sí, Eliminar'}
-                </button>
-              </div>
-            </motion.div>
-          </div>
-        )}
-
-        {(editingTable || isCreatingTable) && (
-          <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50 p-6">
-            <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.9, opacity: 0 }} className="bg-white rounded-[40px] p-8 w-full max-w-sm shadow-2xl relative">
-              <button onClick={() => { setEditingTable(null); setIsCreatingTable(false); }} className="absolute top-6 right-6 p-2 bg-slate-50 hover:bg-slate-100 rounded-full text-slate-400"><X size={20} /></button>
-              <h3 className="text-xl font-bold mb-6">{isCreatingTable ? 'Nueva Mesa' : 'Editar Mesa'}</h3>
-              <div className="space-y-4 mb-8">
-                <div>
-                  <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">Nombre/Número (Ej: T1)</label>
-                  <input type="text" value={tableData.number} onChange={e => setTableData({...tableData, number: e.target.value})} className="w-full bg-slate-50 border border-slate-100 rounded-2xl p-4 outline-none focus:border-black font-medium" />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">Capacidad</label>
-                  <input type="number" value={tableData.capacity} onChange={e => setTableData({...tableData, capacity: Number(e.target.value)})} className="w-full bg-slate-50 border border-slate-100 rounded-2xl p-4 outline-none focus:border-black font-medium" />
-                </div>
-              </div>
-              <button onClick={handleSaveTable} className="w-full bg-black text-white p-4 rounded-xl font-bold hover:scale-[1.02] flex justify-center gap-2"><Save size={18}/> Guardar Mesa</button>
-            </motion.div>
-          </div>
-        )}
-
-        {(editingPromo || isCreatingPromo) && (
-          <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50 p-6 overflow-y-auto">
-            <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.9, opacity: 0 }} className="bg-white rounded-[40px] p-8 w-full max-w-lg shadow-2xl relative my-8">
-              <button 
-                onClick={() => { setEditingPromo(null); setIsCreatingPromo(false); }} 
-                className="absolute top-6 right-6 p-2 bg-slate-50 hover:bg-slate-100 rounded-full text-slate-400"
-              >
-                <X size={20} />
-              </button>
-              
-              <h3 className="text-xl font-bold mb-6">
-                {isCreatingPromo ? 'Nueva Promoción' : 'Editar Promoción'}
-              </h3>
-              
-              <div className="space-y-4 mb-8 max-h-[60vh] overflow-y-auto pr-2 scrollbar-thin">
-                <div>
-                  <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">Título de la Promoción</label>
-                  <input 
-                    type="text" 
-                    value={promoData.title} 
-                    onChange={e => setPromoData({...promoData, title: e.target.value})} 
-                    placeholder="Ej: Combo Smash Burger 🍔"
-                    className="w-full bg-slate-50 border border-slate-100 rounded-2xl p-4 outline-none focus:border-black font-medium text-sm" 
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">Subtítulo / Oferta</label>
-                  <input 
-                    type="text" 
-                    value={promoData.subtitle} 
-                    onChange={e => setPromoData({...promoData, subtitle: e.target.value})} 
-                    placeholder="Ej: 2 Burgers Smash Dobles + Papas"
-                    className="w-full bg-slate-50 border border-slate-100 rounded-2xl p-4 outline-none focus:border-black font-medium text-sm" 
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">Descripción Detallada</label>
-                  <textarea 
-                    value={promoData.description} 
-                    onChange={e => setPromoData({...promoData, description: e.target.value})} 
-                    placeholder="Explica detalladamente la promoción para tus clientes..."
-                    rows={2}
-                    className="w-full bg-slate-50 border border-slate-100 rounded-2xl p-4 outline-none focus:border-black font-medium text-sm resize-none" 
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">Texto Etiqueta (Badge)</label>
-                    <input 
-                      type="text" 
-                      value={promoData.badge} 
-                      onChange={e => setPromoData({...promoData, badge: e.target.value})} 
-                      placeholder="Ej: Más Vendido 🔥"
-                      className="w-full bg-slate-50 border border-slate-100 rounded-2xl p-4 outline-none focus:border-black font-medium text-sm" 
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">Estilo Etiqueta</label>
-                    <select 
-                      value={`${promoData.badgeBg}|${promoData.badgeText}`} 
-                      onChange={e => {
-                        const [bg, text] = e.target.value.split('|');
-                        setPromoData({...promoData, badgeBg: bg, badgeText: text});
-                      }}
-                      className="w-full bg-slate-50 border border-slate-100 rounded-2xl p-4 outline-none focus:border-black font-medium text-sm"
-                    >
-                      <option value="bg-amber-100|text-amber-800">Oro / Amarillo 💛</option>
-                      <option value="bg-indigo-100|text-indigo-800">Indigo / Azul 💙</option>
-                      <option value="bg-pink-100|text-pink-800">Rosa / Rojo ❤️</option>
-                      <option value="bg-emerald-100|text-emerald-800">Esmeralda / Verde 💚</option>
-                      <option value="bg-slate-100|text-slate-800">Gris Neutro 🖤</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">Imagen de la Promoción</label>
-                  
-                  <div className="space-y-3">
-                    {/* File Upload Area */}
-                    <div className="border-2 border-dashed border-slate-200 hover:border-black rounded-2xl p-4 transition-colors relative flex flex-col items-center justify-center bg-slate-50">
-                      <input 
-                        type="file" 
-                        accept="image/*" 
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          if (file) {
-                            const reader = new FileReader();
-                            reader.onloadend = () => {
-                              setPromoData({ ...promoData, image: reader.result as string });
-                            };
-                            reader.readAsDataURL(file);
-                          }
-                        }}
-                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10" 
-                      />
-                      {promoData.image ? (
-                        <div className="flex flex-col items-center gap-2">
-                          <img src={promoData.image} alt="Preview" className="w-24 h-16 object-cover rounded-xl border border-slate-200" />
-                          <span className="text-[10px] font-semibold text-slate-500">Imagen seleccionada</span>
-                          <button 
-                            type="button" 
-                            onClick={(e) => { e.stopPropagation(); setPromoData({ ...promoData, image: '' }); }}
-                            className="text-[10px] text-rose-500 hover:underline font-bold z-20 relative"
-                          >
-                            Quitar Imagen
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="text-center">
-                          <span className="text-xs font-bold text-slate-700 block mb-0.5">Subir archivo de imagen</span>
-                          <span className="text-[10px] text-slate-400 block">Arrastra aquí o haz clic para seleccionar</span>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Or URL input */}
-                    <div className="flex items-center gap-2">
-                      <div className="h-px bg-slate-200 flex-1" />
-                      <span className="text-[9px] font-bold uppercase tracking-widest text-slate-400">O ingresa una URL</span>
-                      <div className="h-px bg-slate-200 flex-1" />
-                    </div>
-
-                    <input 
-                      type="text" 
-                      value={promoData.image.startsWith('data:image') ? '' : promoData.image} 
-                      onChange={e => setPromoData({...promoData, image: e.target.value})} 
-                      placeholder="https://images.unsplash.com/photo-..."
-                      className="w-full bg-slate-50 border border-slate-100 rounded-2xl p-4 outline-none focus:border-black font-medium text-xs" 
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">Texto del Botón de Acción</label>
-                  <input 
-                    type="text" 
-                    value={promoData.actionText} 
-                    onChange={e => setPromoData({...promoData, actionText: e.target.value})} 
-                    placeholder="Ej: Pedir Combo - $14.99"
-                    className="w-full bg-slate-50 border border-slate-100 rounded-2xl p-4 outline-none focus:border-black font-medium text-sm" 
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">Filtrar por Categoría</label>
-                    <select 
-                      value={promoData.filterCategory} 
-                      onChange={e => setPromoData({...promoData, filterCategory: e.target.value})}
-                      className="w-full bg-slate-50 border border-slate-100 rounded-2xl p-4 outline-none focus:border-black font-medium text-sm"
-                    >
-                      <option value="All">Todas las Categorías</option>
-                      {Array.from(new Set(menu.map(item => item.category))).map(cat => (
-                        <option key={cat} value={cat}>{cat}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">Buscar Palabra Clave (Filtro)</label>
-                    <input 
-                      type="text" 
-                      value={promoData.filterQuery} 
-                      onChange={e => setPromoData({...promoData, filterQuery: e.target.value})} 
-                      placeholder="Ej: Doble (Opcional)"
-                      className="w-full bg-slate-50 border border-slate-100 rounded-2xl p-4 outline-none focus:border-black font-medium text-sm" 
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <button 
-                onClick={handleSavePromo} 
-                className="w-full bg-black text-white p-4 rounded-xl font-bold hover:scale-[1.02] flex justify-center items-center gap-2"
-              >
-                <Save size={18} /> Guardar Promoción
-              </button>
-            </motion.div>
-          </div>
-        )}
-
       {activeTab === 'notifications' && (
         <div className="w-full max-w-3xl mx-auto bg-white rounded-[32px] p-6 sm:p-10 border border-slate-200/80 shadow-sm space-y-8">
           <h3 className="font-black text-lg mb-2 flex items-center gap-2">🔔 Centro de Alertas y Notificaciones</h3>
@@ -5150,348 +4721,681 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
       {activeTab === 'database' && (
         <FirebaseDatabaseSettings brandColor={brandColor} />
       )}
+        </>
+      )}
 
-        {/* Table QR Detail Modal */}
-        {selectedQRTable && (
-          <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50 p-6 overflow-y-auto">
-            <motion.div 
-              initial={{ scale: 0.9, opacity: 0 }} 
-              animate={{ scale: 1, opacity: 1 }} 
-              exit={{ scale: 0.9, opacity: 0 }} 
-              className="bg-white rounded-[40px] p-8 w-full max-w-md shadow-2xl relative"
-            >
-              <button 
-                onClick={() => { setSelectedQRTable(null); setCopiedTableId(null); }} 
-                className="absolute top-6 right-6 p-2 bg-slate-50 hover:bg-slate-100 rounded-full text-slate-400 transition-colors"
+      {/* INLINE VIEW: Crear / Editar Método de Pago */}
+      {(isCreatingMethod || editingMethod) && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-5 max-w-2xl mx-auto w-full"
+        >
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => { setIsCreatingMethod(false); setEditingMethod(null); }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold transition-colors cursor-pointer"
               >
-                <X size={20} />
+                <ArrowLeft size={14} /> Volver a Pagos
               </button>
-              
-              {/* Quick Toggle for QR Ordering inside Modal */}
-              <div className="mb-6 bg-slate-50 border border-slate-200/80 p-4 rounded-2xl flex items-center justify-between gap-3 text-left">
-                <div className="flex items-center gap-2.5">
-                  <div className={`w-3 h-3 rounded-full shrink-0 ${qrOrderingEnabledInput ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`} />
-                  <div>
-                    <span className="text-xs font-bold text-slate-900 block">
-                      {qrOrderingEnabledInput ? 'Pedidos por QR Activados' : 'Pedidos por QR Desactivados'}
-                    </span>
-                    <span className="text-[10px] text-slate-500 block">
-                      {qrOrderingEnabledInput ? 'Los clientes pueden pedir directo desde la mesa' : 'Menú en modo catálogo informativo'}
-                    </span>
-                  </div>
-                </div>
-                <button
-                  onClick={async () => {
-                    const newValue = !qrOrderingEnabledInput;
-                    setQrOrderingEnabledInput(newValue);
-                    try {
-                      await setDoc(doc(db, 'settings', 'restaurant'), { qrOrderingEnabled: newValue }, { merge: true });
-                      await logAction('system', currentUser?.name || 'Administrador', 'Cambió estado de Pedidos QR', `Nuevos pedidos QR: ${newValue ? 'HABILITADO' : 'DESACTIVADO'}`);
-                      playSuccessSound();
-                    } catch (e) {
-                      console.error('Error updating qrOrderingEnabled:', e);
-                    }
-                  }}
-                  className={`px-3 py-1.5 rounded-xl font-bold text-[10px] uppercase tracking-wider transition-colors shrink-0 cursor-pointer ${
-                    qrOrderingEnabledInput ? 'bg-rose-100 hover:bg-rose-200 text-rose-700' : 'bg-emerald-100 hover:bg-emerald-200 text-emerald-800'
-                  }`}
-                >
-                  {qrOrderingEnabledInput ? 'Desactivar' : 'Activar'}
-                </button>
-              </div>
-
-              {/* QR Code Printable placard preview */}
-              <div id="qr-placard" className="border-2 border-slate-100 bg-slate-50 rounded-[32px] p-6 flex flex-col items-center text-center shadow-inner mb-6">
-                <span className="font-extrabold text-base tracking-tight text-slate-900 mb-1">{settings?.restaurantName || 'BistroFlow'}</span>
-                <span className="text-[9px] font-bold uppercase tracking-widest text-slate-400 mb-4">Menú Digital & Auto-servicio</span>
-                
-                <div className="bg-white p-4 rounded-3xl shadow-sm border border-slate-200/30 mb-4 mix-blend-multiply">
-                  <img 
-                    src={getQRCodeUrl(window.location.origin + '/?table=' + selectedQRTable.id, 250)} 
-                    onError={(e) => {
-                      (e.target as HTMLImageElement).src = getFallbackQRCodeUrl(window.location.origin + '/?table=' + selectedQRTable.id, 250);
-                    }}
-                    alt={`QR Code Mesa ${selectedQRTable.number}`} 
-                    className="w-48 h-48"
-                  />
-                </div>
-
-                <h4 className="font-black text-2xl tracking-tight uppercase">Mesa {selectedQRTable.number}</h4>
-                <p className="text-xs font-semibold text-slate-400 mt-1 mb-4">Capacidad: {selectedQRTable.capacity} comensales</p>
-                
-                <div className="bg-white/80 border border-slate-200/40 p-3.5 rounded-2xl text-left w-full text-[11px] leading-relaxed text-slate-600 font-medium">
-                  <strong className="block text-slate-900 mb-1 font-bold">¿Cómo funciona?</strong>
-                  <ol className="list-decimal list-inside space-y-1">
-                    <li>Abre la cámara de tu teléfono móvil.</li>
-                    <li>Apunta y escanea el código QR.</li>
-                    <li>Selecciona tus platillos, ingresa tu nombre y confirma la orden directo a cocina.</li>
-                  </ol>
-                </div>
-              </div>
-
-              {/* Action Buttons */}
-              <div className="space-y-2">
-                <div className="grid grid-cols-2 gap-2">
-                  <button 
-                    onClick={() => {
-                      const url = `${window.location.origin}/?table=${selectedQRTable.id}`;
-                      navigator.clipboard.writeText(url);
-                      setCopiedTableId(selectedQRTable.id);
-                      setTimeout(() => setCopiedTableId(null), 2000);
-                    }}
-                    className="flex-1 py-3.5 px-4 bg-slate-50 border border-slate-100 hover:bg-slate-100 text-slate-900 rounded-2xl font-bold text-xs flex justify-center items-center gap-2 transition-all active:scale-[0.98]"
-                  >
-                    {copiedTableId === selectedQRTable.id ? (
-                      <>
-                        <Check size={16} className="text-emerald-500" /> Copiado!
-                      </>
-                    ) : (
-                      <>
-                        <Copy size={16} /> Copiar Enlace
-                      </>
-                    )}
-                  </button>
-
-                  <button 
-                    onClick={() => {
-                      const tableUrl = window.location.origin + '/?table=' + selectedQRTable.id;
-                      const qrUrl = getQRCodeUrl(tableUrl, 350);
-                      const printWindow = window.open('', '_blank');
-                      if (printWindow) {
-                        printWindow.document.write(`
-                          <html>
-                            <head>
-                              <title>Mesa ${selectedQRTable.number} - QR BistroFlow</title>
-                              <style>
-                                body {
-                                  font-family: system-ui, -apple-system, sans-serif;
-                                  display: flex;
-                                  flex-direction: column;
-                                  align-items: center;
-                                  justify-content: center;
-                                  min-height: 100vh;
-                                  margin: 0;
-                                  background-color: #ffffff;
-                                  color: #000000;
-                                  text-align: center;
-                                }
-                                .card {
-                                  border: 3px solid #000000;
-                                  border-radius: 32px;
-                                  padding: 40px;
-                                  max-width: 450px;
-                                  box-shadow: 0 10px 30px rgba(0,0,0,0.05);
-                                }
-                                .logo {
-                                  font-weight: 900;
-                                  font-size: 24px;
-                                  letter-spacing: -0.05em;
-                                  margin-bottom: 5px;
-                                  text-transform: uppercase;
-                                }
-                                .tagline {
-                                  font-size: 11px;
-                                  font-weight: 700;
-                                  text-transform: uppercase;
-                                  letter-spacing: 0.1em;
-                                  color: #64748b;
-                                  margin-bottom: 30px;
-                                }
-                                .qr {
-                                  width: 280px;
-                                  height: 280px;
-                                  margin-bottom: 30px;
-                                }
-                                .table-num {
-                                  font-size: 40px;
-                                  font-weight: 950;
-                                  letter-spacing: -0.03em;
-                                  margin: 0;
-                                  text-transform: uppercase;
-                                }
-                                .capacity {
-                                  font-size: 13px;
-                                  font-weight: 600;
-                                  color: #64748b;
-                                  margin-top: 5px;
-                                  margin-bottom: 30px;
-                                }
-                                .steps {
-                                  font-size: 12px;
-                                  font-weight: 500;
-                                  color: #334155;
-                                  text-align: left;
-                                  display: inline-block;
-                                  background: #f8fafc;
-                                  padding: 20px 25px;
-                                  border-radius: 16px;
-                                  border: 1px solid #f1f5f9;
-                                }
-                                .steps ol {
-                                  margin: 0;
-                                  padding-left: 20px;
-                                }
-                                .steps li {
-                                  margin-bottom: 6px;
-                                }
-                                .steps li:last-child {
-                                  margin-bottom: 0;
-                                }
-                                @media print {
-                                  body {
-                                    min-height: auto;
-                                  }
-                                  .card {
-                                    border: 2px solid #000000;
-                                    box-shadow: none;
-                                    page-break-inside: avoid;
-                                  }
-                                }
-                              </style>
-                            </head>
-                            <body>
-                              <div class="card">
-                                <div class="logo">${settings?.restaurantName || 'BistroFlow'}</div>
-                                <div class="tagline">Menú Digital y Auto-servicio QR</div>
-                                <img class="qr" src="${qrUrl}" onerror="this.src='https://quickchart.io/qr?size=350&text=' + encodeURIComponent('${tableUrl}')" alt="QR Code" />
-                                <h1 class="table-num font-weight: 950;">Mesa ${selectedQRTable.number}</h1>
-                                <div class="capacity">Capacidad: ${selectedQRTable.capacity} Personas</div>
-                                <div class="steps">
-                                  <strong>¿Cómo ordenar?</strong>
-                                  <ol>
-                                    <li>Escanea el código QR con la cámara de tu celular.</li>
-                                    <li>Explora nuestro menú interactivo.</li>
-                                    <li>Agrega tus platillos, escribe tu nombre y envía a cocina.</li>
-                                  </ol>
-                                </div>
-                              </div>
-                              <script>
-                                window.onload = function() {
-                                  setTimeout(function() {
-                                    window.print();
-                                  }, 500);
-                                };
-                              </script>
-                            </body>
-                          </html>
-                        `);
-                        printWindow.document.close();
-                      }
-                    }}
-                    className="flex-1 py-3.5 px-4 bg-indigo-50 border border-indigo-100 hover:bg-indigo-100 text-indigo-950 rounded-2xl font-bold text-xs flex justify-center items-center gap-2 transition-all active:scale-[0.98]"
-                  >
-                    <Printer size={16} className="text-indigo-600" /> Imprimir Placard
-                  </button>
-                </div>
-
-                <a 
-                  href={`${window.location.origin}/?table=${selectedQRTable.id}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="w-full py-4 bg-black hover:bg-slate-900 text-white rounded-2xl font-bold text-xs flex justify-center items-center gap-2 transition-all active:scale-[0.98] text-center"
-                >
-                  <ExternalLink size={16} /> Abrir Portal de Clientes
-                </a>
-              </div>
-            </motion.div>
-          </div>
-        )}
-
-        {/* CREATE / EDIT DELIVERY ZONE MODAL */}
-        {isCreatingZone && (
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-            <motion.div 
-              initial={{ scale: 0.95, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              className="bg-white rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-4 border border-slate-100"
-            >
-              <div className="flex justify-between items-center border-b border-slate-100 pb-3">
-                <h3 className="font-extrabold text-base text-slate-900 flex items-center gap-2">
-                  <MapPin size={18} className="text-amber-600" />
-                  {editingZone ? 'Editar Zona de Delivery' : 'Nueva Zona de Delivery'}
+              <div>
+                <h3 className="text-base sm:text-lg font-black text-slate-900">
+                  {isCreatingMethod ? 'Nuevo Método de Pago' : `Editar: ${editingMethod?.name}`}
                 </h3>
-                <button 
-                  onClick={() => setIsCreatingZone(false)}
-                  className="p-1 text-slate-400 hover:text-black rounded-lg transition-colors cursor-pointer"
-                >
-                  <X size={18} />
-                </button>
+                <p className="text-xs text-slate-400">Configura nombre, moneda y credenciales de recepción.</p>
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200/80 space-y-6">
+            <div className="space-y-4 text-xs">
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-1.5">
+                  Nombre del Método <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={methodForm.name}
+                  onChange={e => setMethodForm(prev => ({ ...prev, name: e.target.value }))}
+                  placeholder="Ej. Banesco Panamá, Zinli, Binance Pay USDT..."
+                  className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3.5 text-sm font-bold text-slate-900 outline-none focus:border-black"
+                />
               </div>
 
-              <div className="space-y-3.5">
+              <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Nombre de la Zona / Sector</label>
-                  <input 
-                    type="text" 
-                    placeholder="Ej. Zona Altamira - Chacao"
-                    value={zoneForm.name}
-                    onChange={e => setZoneForm({ ...zoneForm, name: e.target.value })}
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 outline-none focus:border-black transition-colors"
-                  />
+                  <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-1.5">
+                    Moneda de Cobro
+                  </label>
+                  <select
+                    value={methodForm.currency}
+                    onChange={e => setMethodForm(prev => ({ ...prev, currency: e.target.value as any }))}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3.5 text-xs font-bold text-slate-800 outline-none focus:border-black"
+                  >
+                    <option value="USD">USD ($ - Dólar)</option>
+                    <option value="Bs">Bs (VES - Bolívares)</option>
+                    <option value="EUR">EUR (€ - Euro)</option>
+                    <option value="USDT">USDT (₮ - Cripto Peg)</option>
+                    <option value="any">Cualquiera / Mixta</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-1.5">
+                    Tipo de Canal
+                  </label>
+                  <select
+                    value={methodForm.type}
+                    onChange={e => setMethodForm(prev => ({ ...prev, type: e.target.value as any }))}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3.5 text-xs font-bold text-slate-800 outline-none focus:border-black"
+                  >
+                    <option value="punto">Punto de Venta POS (Tarjeta)</option>
+                    <option value="pago_movil">Pago Móvil</option>
+                    <option value="zelle">Zelle / Transferencia Internacional</option>
+                    <option value="divisa">Efectivo / Divisa</option>
+                    <option value="credito">Crédito a Clientes (CRM)</option>
+                    <option value="custom">Canal Personalizado / Cripto</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3 bg-slate-50 p-4 rounded-2xl border border-slate-100">
+                <input
+                  type="checkbox"
+                  id="chk_ref"
+                  checked={methodForm.requiresReference}
+                  onChange={e => setMethodForm(prev => ({ ...prev, requiresReference: e.target.checked }))}
+                  className="w-4 h-4 rounded text-black focus:ring-0 cursor-pointer"
+                />
+                <label htmlFor="chk_ref" className="text-xs font-bold text-slate-700 cursor-pointer select-none">
+                  Exigir número de referencia bancaria al procesar cobro
+                </label>
+              </div>
+
+              <div className="space-y-3 pt-2">
+                <h4 className="text-[10px] font-black uppercase tracking-widest text-slate-400">
+                  Datos del Receptor (Opcionales)
+                </h4>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[9px] font-bold uppercase text-slate-400 mb-1">Banco / Plataforma</label>
+                    <input
+                      type="text"
+                      value={methodForm.bank}
+                      onChange={e => setMethodForm(prev => ({ ...prev, bank: e.target.value }))}
+                      placeholder="Ej. Banesco, Mercantil, Binance"
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs font-medium outline-none focus:border-black"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[9px] font-bold uppercase text-slate-400 mb-1">Teléfono</label>
+                    <input
+                      type="text"
+                      value={methodForm.phone}
+                      onChange={e => setMethodForm(prev => ({ ...prev, phone: e.target.value }))}
+                      placeholder="Ej. 0412-1234567"
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs font-mono font-medium outline-none focus:border-black"
+                    />
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Costo Envío ({activeCurrency})</label>
-                    <input 
-                      type="number" 
-                      step="0.25"
-                      placeholder="2.50"
-                      value={zoneForm.priceUSD}
-                      onChange={e => setZoneForm({ ...zoneForm, priceUSD: e.target.value })}
-                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 outline-none focus:border-black transition-colors"
+                    <label className="block text-[9px] font-bold uppercase text-slate-400 mb-1">Cédula / RIF / ID</label>
+                    <input
+                      type="text"
+                      value={methodForm.idNumber}
+                      onChange={e => setMethodForm(prev => ({ ...prev, idNumber: e.target.value }))}
+                      placeholder="Ej. V-12345678 / J-12345678"
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs font-mono font-medium outline-none focus:border-black"
                     />
-                    <span className="text-[10px] text-slate-400 block mt-1">
-                      Equivalente: ~{formatBs(parseFloat(zoneForm.priceUSD) || 0)}
-                    </span>
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Tiempo Estimado</label>
-                    <input 
-                      type="text" 
-                      placeholder="Ej. 20-35 min"
-                      value={zoneForm.estimatedTime}
-                      onChange={e => setZoneForm({ ...zoneForm, estimatedTime: e.target.value })}
-                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 outline-none focus:border-black transition-colors"
+                    <label className="block text-[9px] font-bold uppercase text-slate-400 mb-1">Correo Electrónico</label>
+                    <input
+                      type="text"
+                      value={methodForm.email}
+                      onChange={e => setMethodForm(prev => ({ ...prev, email: e.target.value }))}
+                      placeholder="Ej. pagos@midominio.com"
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs font-medium outline-none focus:border-black"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Sectores / Referencias Incluidas</label>
-                  <textarea 
+                  <label className="block text-[9px] font-bold uppercase text-slate-400 mb-1">Nombre del Titular</label>
+                  <input
+                    type="text"
+                    value={methodForm.accountHolder}
+                    onChange={e => setMethodForm(prev => ({ ...prev, accountHolder: e.target.value }))}
+                    placeholder="Ej. Inversiones Bistro C.A."
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs font-medium outline-none focus:border-black"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[9px] font-bold uppercase text-slate-400 mb-1">Instrucciones / Notas para el Mesero o Cliente</label>
+                  <textarea
+                    value={methodForm.notes}
+                    onChange={e => setMethodForm(prev => ({ ...prev, notes: e.target.value }))}
                     rows={2}
-                    placeholder="Ej. Plaza Altamira, Los Palos Grandes, La Castellana, Av. Francisco de Miranda"
-                    value={zoneForm.coveredAreas}
-                    onChange={e => setZoneForm({ ...zoneForm, coveredAreas: e.target.value })}
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 outline-none focus:border-black transition-colors resize-none"
+                    placeholder="Ej. Solicitar comprobante digital y verificar titular antes de liberar la cuenta..."
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs font-medium outline-none focus:border-black resize-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => { setIsCreatingMethod(false); setEditingMethod(null); }}
+                className="px-5 py-2.5 rounded-2xl text-xs font-bold text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveMethodForm}
+                className="px-6 py-2.5 rounded-2xl text-xs font-black btn-brand transition-all cursor-pointer"
+              >
+                Guardar Método
+              </button>
+            </div>
+          </div>
+        </motion.div>
+      )}
+
+      {/* INLINE VIEW: Confirmación Eliminar Platillo */}
+      {itemToDelete && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-5 max-w-lg mx-auto w-full"
+        >
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setItemToDelete(null)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold transition-colors cursor-pointer"
+            >
+              <ArrowLeft size={14} /> Volver al Menú
+            </button>
+            <h3 className="text-base font-black text-slate-900">Confirmar Eliminación</h3>
+          </div>
+
+          <div className="bg-white rounded-2xl p-6 sm:p-8 border border-slate-200/80 text-center">
+            <div className="w-14 h-14 rounded-2xl bg-rose-50 text-rose-500 flex items-center justify-center mb-4 mx-auto">
+              <Trash2 size={28} />
+            </div>
+            <h3 className="text-lg font-black text-slate-900 mb-2">¿Eliminar platillo del menú?</h3>
+            <p className="text-xs text-slate-500 mb-6 leading-relaxed">
+              ¿Estás seguro de que deseas eliminar permanentemente <strong className="text-slate-800">"{itemToDelete.name}"</strong>? Esta acción no se puede deshacer.
+            </p>
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => setItemToDelete(null)}
+                className="py-3 px-4 rounded-xl border border-slate-200 text-slate-600 font-bold text-xs hover:bg-slate-50 transition-colors cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingItem}
+                onClick={confirmDeleteItem}
+                className="py-3 px-4 rounded-xl bg-rose-500 hover:bg-rose-600 text-white font-black text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                {isDeletingItem ? 'Eliminando...' : 'Sí, Eliminar'}
+              </button>
+            </div>
+          </div>
+        </motion.div>
+      )}
+
+      {/* INLINE VIEW: Crear / Editar Mesa */}
+      {(editingTable || isCreatingTable) && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-5 max-w-lg mx-auto w-full"
+        >
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => { setEditingTable(null); setIsCreatingTable(false); }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold transition-colors cursor-pointer"
+            >
+              <ArrowLeft size={14} /> Volver a Mesas
+            </button>
+            <h3 className="text-base font-black text-slate-900">{isCreatingTable ? 'Nueva Mesa' : 'Editar Mesa'}</h3>
+          </div>
+
+          <div className="bg-white rounded-2xl p-6 sm:p-8 border border-slate-200/80 space-y-6">
+            <div className="space-y-4">
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">Nombre/Número (Ej: T1)</label>
+                <input type="text" value={tableData.number} onChange={e => setTableData({...tableData, number: e.target.value})} className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-4 outline-none focus:border-black font-medium" />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">Capacidad</label>
+                <input type="number" value={tableData.capacity} onChange={e => setTableData({...tableData, capacity: Number(e.target.value)})} className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-4 outline-none focus:border-black font-medium" />
+              </div>
+            </div>
+            <button onClick={handleSaveTable} className="w-full btn-brand p-4 rounded-xl font-bold flex justify-center gap-2 cursor-pointer"><Save size={18}/> Guardar Mesa</button>
+          </div>
+        </motion.div>
+      )}
+
+      {/* INLINE VIEW: Crear / Editar Promoción */}
+      {(editingPromo || isCreatingPromo) && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-5 max-w-2xl mx-auto w-full"
+        >
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => { setEditingPromo(null); setIsCreatingPromo(false); }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold transition-colors cursor-pointer"
+            >
+              <ArrowLeft size={14} /> Volver a Promociones
+            </button>
+            <h3 className="text-base font-black text-slate-900">
+              {isCreatingPromo ? 'Nueva Promoción' : 'Editar Promoción'}
+            </h3>
+          </div>
+
+          <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200/80 space-y-6">
+            <div className="space-y-4">
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">Título de la Promoción</label>
+                <input 
+                  type="text" 
+                  value={promoData.title} 
+                  onChange={e => setPromoData({...promoData, title: e.target.value})} 
+                  placeholder="Ej: Combo Smash Burger 🍔"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-4 outline-none focus:border-black font-medium text-sm" 
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">Subtítulo / Oferta</label>
+                <input 
+                  type="text" 
+                  value={promoData.subtitle} 
+                  onChange={e => setPromoData({...promoData, subtitle: e.target.value})} 
+                  placeholder="Ej: 2 Burgers Smash Dobles + Papas"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-4 outline-none focus:border-black font-medium text-sm" 
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">Descripción Detallada</label>
+                <textarea 
+                  value={promoData.description} 
+                  onChange={e => setPromoData({...promoData, description: e.target.value})} 
+                  placeholder="Explica detalladamente la promoción para tus clientes..."
+                  rows={2}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-4 outline-none focus:border-black font-medium text-sm resize-none" 
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">Texto Etiqueta (Badge)</label>
+                  <input 
+                    type="text" 
+                    value={promoData.badge} 
+                    onChange={e => setPromoData({...promoData, badge: e.target.value})} 
+                    placeholder="Ej: Más Vendido 🔥"
+                    className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-4 outline-none focus:border-black font-medium text-sm" 
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">Estilo Etiqueta</label>
+                  <select 
+                    value={`${promoData.badgeBg}|${promoData.badgeText}`} 
+                    onChange={e => {
+                      const [bg, text] = e.target.value.split('|');
+                      setPromoData({...promoData, badgeBg: bg, badgeText: text});
+                    }}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-4 outline-none focus:border-black font-medium text-sm"
+                  >
+                    <option value="bg-amber-100|text-amber-800">Oro / Amarillo 💛</option>
+                    <option value="bg-indigo-100|text-indigo-800">Indigo / Azul 💙</option>
+                    <option value="bg-pink-100|text-pink-800">Rosa / Rojo ❤️</option>
+                    <option value="bg-emerald-100|text-emerald-800">Esmeralda / Verde 💚</option>
+                    <option value="bg-slate-100|text-slate-800">Gris Neutro 🖤</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">Imagen de la Promoción</label>
+                <div className="space-y-3">
+                  <div className="border-2 border-dashed border-slate-200 hover:border-black rounded-2xl p-4 transition-colors relative flex flex-col items-center justify-center bg-slate-50">
+                    <input 
+                      type="file" 
+                      accept="image/*" 
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) {
+                          const reader = new FileReader();
+                          reader.onloadend = () => {
+                            setPromoData({ ...promoData, image: reader.result as string });
+                          };
+                          reader.readAsDataURL(file);
+                        }
+                      }}
+                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10" 
+                    />
+                    {promoData.image ? (
+                      <div className="flex flex-col items-center gap-2">
+                        <img src={promoData.image} alt="Preview" className="w-24 h-16 object-cover rounded-xl border border-slate-200" />
+                        <span className="text-[10px] font-semibold text-slate-500">Imagen seleccionada</span>
+                        <button 
+                          type="button" 
+                          onClick={(e) => { e.stopPropagation(); setPromoData({ ...promoData, image: '' }); }}
+                          className="text-[10px] text-rose-500 hover:underline font-bold z-20 relative"
+                        >
+                          Quitar Imagen
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="text-center">
+                        <span className="text-xs font-bold text-slate-700 block mb-0.5">Subir archivo de imagen</span>
+                        <span className="text-[10px] text-slate-400 block">Arrastra aquí o haz clic para seleccionar</span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <div className="h-px bg-slate-200 flex-1" />
+                    <span className="text-[9px] font-bold uppercase tracking-widest text-slate-400">O ingresa una URL</span>
+                    <div className="h-px bg-slate-200 flex-1" />
+                  </div>
+
+                  <input 
+                    type="text" 
+                    value={promoData.image.startsWith('data:image') ? '' : promoData.image} 
+                    onChange={e => setPromoData({...promoData, image: e.target.value})} 
+                    placeholder="https://images.unsplash.com/photo-..."
+                    className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-4 outline-none focus:border-black font-medium text-xs" 
                   />
                 </div>
               </div>
 
-              <div className="flex gap-2.5 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setIsCreatingZone(false)}
-                  className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-xs transition-colors cursor-pointer"
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">Texto del Botón de Acción</label>
+                <input 
+                  type="text" 
+                  value={promoData.actionText} 
+                  onChange={e => setPromoData({...promoData, actionText: e.target.value})} 
+                  placeholder="Ej: Pedir Combo - $14.99"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-4 outline-none focus:border-black font-medium text-sm" 
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">Filtrar por Categoría</label>
+                  <select 
+                    value={promoData.filterCategory} 
+                    onChange={e => setPromoData({...promoData, filterCategory: e.target.value})}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-4 outline-none focus:border-black font-medium text-sm"
+                  >
+                    <option value="All">Todas las Categorías</option>
+                    {Array.from(new Set(menu.map(item => item.category))).map(cat => (
+                      <option key={cat} value={cat}>{cat}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">Buscar Palabra Clave (Filtro)</label>
+                  <input 
+                    type="text" 
+                    value={promoData.filterQuery} 
+                    onChange={e => setPromoData({...promoData, filterQuery: e.target.value})} 
+                    placeholder="Ej: Doble (Opcional)"
+                    className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-4 outline-none focus:border-black font-medium text-sm" 
+                  />
+                </div>
+              </div>
+            </div>
+
+            <button 
+              onClick={handleSavePromo} 
+              className="w-full btn-brand p-4 rounded-xl font-bold flex justify-center items-center gap-2 cursor-pointer"
+            >
+              <Save size={18} /> Guardar Promoción
+            </button>
+          </div>
+        </motion.div>
+      )}
+
+      {/* INLINE VIEW: Detalle QR de Mesa */}
+      {selectedQRTable && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-5 max-w-xl mx-auto w-full"
+        >
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => { setSelectedQRTable(null); setCopiedTableId(null); }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold transition-colors cursor-pointer"
+            >
+              <ArrowLeft size={14} /> Volver a Mesas
+            </button>
+            <h3 className="text-base font-black text-slate-900">QR Mesa {selectedQRTable.number}</h3>
+          </div>
+
+          <div className="bg-white rounded-2xl p-6 sm:p-8 border border-slate-200/80">
+            <div className="mb-6 bg-slate-50 border border-slate-200/80 p-4 rounded-2xl flex items-center justify-between gap-3 text-left">
+              <div className="flex items-center gap-2.5">
+                <div className={`w-3 h-3 rounded-full shrink-0 ${qrOrderingEnabledInput ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`} />
+                <div>
+                  <span className="text-xs font-bold text-slate-900 block">
+                    {qrOrderingEnabledInput ? 'Pedidos por QR Activados' : 'Pedidos por QR Desactivados'}
+                  </span>
+                  <span className="text-[10px] text-slate-500 block">
+                    {qrOrderingEnabledInput ? 'Los clientes pueden pedir directo desde la mesa' : 'Menú en modo catálogo informativo'}
+                  </span>
+                </div>
+              </div>
+              <button
+                onClick={async () => {
+                  const newValue = !qrOrderingEnabledInput;
+                  setQrOrderingEnabledInput(newValue);
+                  try {
+                    await setDoc(doc(db, 'settings', 'restaurant'), { qrOrderingEnabled: newValue }, { merge: true });
+                    await logAction('system', currentUser?.name || 'Administrador', 'Cambió estado de Pedidos QR', `Nuevos pedidos QR: ${newValue ? 'HABILITADO' : 'DESACTIVADO'}`);
+                    playSuccessSound();
+                  } catch (e) {
+                    console.error('Error updating qrOrderingEnabled:', e);
+                  }
+                }}
+                className={`px-3 py-1.5 rounded-xl font-bold text-[10px] uppercase tracking-wider transition-colors shrink-0 cursor-pointer ${
+                  qrOrderingEnabledInput ? 'bg-rose-100 hover:bg-rose-200 text-rose-700' : 'bg-emerald-100 hover:bg-emerald-200 text-emerald-800'
+                }`}
+              >
+                {qrOrderingEnabledInput ? 'Desactivar' : 'Activar'}
+              </button>
+            </div>
+
+            <div id="qr-placard" className="border-2 border-slate-100 bg-slate-50 rounded-[32px] p-6 flex flex-col items-center text-center shadow-inner mb-6">
+              <span className="font-extrabold text-base tracking-tight text-slate-900 mb-1">{settings?.restaurantName || 'BistroFlow'}</span>
+              <span className="text-[9px] font-bold uppercase tracking-widest text-slate-400 mb-4">Menú Digital & Auto-servicio</span>
+
+              <div className="bg-white p-4 rounded-3xl shadow-sm border border-slate-200/30 mb-4 mix-blend-multiply">
+                <img 
+                  src={getQRCodeUrl(window.location.origin + '/?table=' + selectedQRTable.id, 250)} 
+                  onError={(e) => {
+                    (e.target as HTMLImageElement).src = getFallbackQRCodeUrl(window.location.origin + '/?table=' + selectedQRTable.id, 250);
+                  }}
+                  alt={`QR Code Mesa ${selectedQRTable.number}`} 
+                  className="w-48 h-48"
+                />
+              </div>
+
+              <h4 className="font-black text-2xl tracking-tight uppercase">Mesa {selectedQRTable.number}</h4>
+              <p className="text-xs font-semibold text-slate-400 mt-1 mb-4">Capacidad: {selectedQRTable.capacity} comensales</p>
+
+              <div className="bg-white/80 border border-slate-200/40 p-3.5 rounded-2xl text-left w-full text-[11px] leading-relaxed text-slate-600 font-medium">
+                <strong className="block text-slate-900 mb-1 font-bold">¿Cómo funciona?</strong>
+                <ol className="list-decimal list-inside space-y-1">
+                  <li>Abre la cámara de tu teléfono móvil.</li>
+                  <li>Apunta y escanea el código QR.</li>
+                  <li>Selecciona tus platillos, ingresa tu nombre y confirma la orden directo a cocina.</li>
+                </ol>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="grid grid-cols-2 gap-2">
+                <button 
+                  onClick={() => {
+                    const url = `${window.location.origin}/?table=${selectedQRTable.id}`;
+                    navigator.clipboard.writeText(url);
+                    setCopiedTableId(selectedQRTable.id);
+                    setTimeout(() => setCopiedTableId(null), 2000);
+                  }}
+                  className="flex-1 py-3.5 px-4 bg-slate-50 border border-slate-200 hover:bg-slate-100 text-slate-900 rounded-2xl font-bold text-xs flex justify-center items-center gap-2 transition-all cursor-pointer"
                 >
-                  Cancelar
+                  {copiedTableId === selectedQRTable.id ? (
+                    <>
+                      <Check size={16} className="text-emerald-500" /> Copiado!
+                    </>
+                  ) : (
+                    <>
+                      <Copy size={16} /> Copiar Enlace
+                    </>
+                  )}
                 </button>
-                <button
-                  type="button"
-                  onClick={handleSaveZoneModal}
-                  disabled={!zoneForm.name.trim()}
-                  className="flex-1 py-3 bg-black hover:bg-slate-900 text-white rounded-xl font-bold text-xs transition-colors disabled:opacity-40 cursor-pointer"
+
+                <button 
+                  onClick={() => window.print()}
+                  className="flex-1 py-3.5 px-4 bg-indigo-50 border border-indigo-100 hover:bg-indigo-100 text-indigo-950 rounded-2xl font-bold text-xs flex justify-center items-center gap-2 transition-all cursor-pointer"
                 >
-                  Guardar Zona
+                  <Printer size={16} className="text-indigo-600" /> Imprimir Placard
                 </button>
               </div>
-            </motion.div>
+
+              <a 
+                href={`${window.location.origin}/?table=${selectedQRTable.id}`}
+                target="_blank"
+                rel="noreferrer"
+                className="w-full py-4 btn-brand rounded-2xl font-bold text-xs flex justify-center items-center gap-2 transition-all text-center"
+              >
+                <ExternalLink size={16} /> Abrir Portal de Clientes
+              </a>
+            </div>
           </div>
-        )}
-      </AnimatePresence>
+        </motion.div>
+      )}
+
+      {/* INLINE VIEW: Crear / Editar Zona de Delivery */}
+      {isCreatingZone && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-5 max-w-xl mx-auto w-full"
+        >
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setIsCreatingZone(false)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold transition-colors cursor-pointer"
+            >
+              <ArrowLeft size={14} /> Volver a Zonas
+            </button>
+            <h3 className="font-extrabold text-base text-slate-900 flex items-center gap-2">
+              <MapPin size={18} className="text-amber-600" />
+              {editingZone ? 'Editar Zona de Delivery' : 'Nueva Zona de Delivery'}
+            </h3>
+          </div>
+
+          <div className="bg-white rounded-2xl p-5 sm:p-6 space-y-4 border border-slate-200/80">
+            <div className="space-y-3.5">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Nombre de la Zona / Sector</label>
+                <input 
+                  type="text" 
+                  placeholder="Ej. Zona Altamira - Chacao"
+                  value={zoneForm.name}
+                  onChange={e => setZoneForm({ ...zoneForm, name: e.target.value })}
+                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 outline-none focus:border-black transition-colors"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Costo Envío ({activeCurrency})</label>
+                  <input 
+                    type="number" 
+                    step="0.25"
+                    placeholder="2.50"
+                    value={zoneForm.priceUSD}
+                    onChange={e => setZoneForm({ ...zoneForm, priceUSD: e.target.value })}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 outline-none focus:border-black transition-colors"
+                  />
+                  <span className="text-[10px] text-slate-400 block mt-1">
+                    Equivalente: ~{formatBs(parseFloat(zoneForm.priceUSD) || 0)}
+                  </span>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Tiempo Estimado</label>
+                  <input 
+                    type="text" 
+                    placeholder="Ej. 20-35 min"
+                    value={zoneForm.estimatedTime}
+                    onChange={e => setZoneForm({ ...zoneForm, estimatedTime: e.target.value })}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 outline-none focus:border-black transition-colors"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Sectores / Referencias Incluidas</label>
+                <textarea 
+                  rows={2}
+                  placeholder="Ej. Plaza Altamira, Los Palos Grandes, La Castellana, Av. Francisco de Miranda"
+                  value={zoneForm.coveredAreas}
+                  onChange={e => setZoneForm({ ...zoneForm, coveredAreas: e.target.value })}
+                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 outline-none focus:border-black transition-colors resize-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setIsCreatingZone(false)}
+                className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-xs transition-colors cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveZoneModal}
+                disabled={!zoneForm.name.trim()}
+                className="flex-1 py-3 btn-brand rounded-xl font-bold text-xs transition-colors disabled:opacity-40 cursor-pointer"
+              >
+                Guardar Zona
+              </button>
+            </div>
+          </div>
+        </motion.div>
+      )}
     </div>
   );
 }

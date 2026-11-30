@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useCurrency } from '../context/CurrencyContext';
 import { CurrencyCode } from '../types';
-import { RefreshCw, TrendingUp, DollarSign, Euro, ShieldCheck, Check, Edit3, X } from 'lucide-react';
+import { RefreshCw, TrendingUp, DollarSign, Euro, ShieldCheck, Check, Edit3, X, ArrowLeft } from 'lucide-react';
 
 interface CurrencySelectorProps {
   variant?: 'compact' | 'bar' | 'expanded';
@@ -247,7 +247,8 @@ export default function CurrencySelector({
         </div>
       </div>
 
-      {/* 3 Interactive Cards */}
+      {/* 3 Interactive Cards or Inline Manual Rate Editor */}
+      {!isEditModalOpen && (
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
         {currencies.map((code) => {
           const isSelected = activeCurrency === code;
@@ -345,68 +346,68 @@ export default function CurrencySelector({
           );
         })}
       </div>
+      )}
 
-      {/* Manual Rate Edit Modal */}
+      {/* Manual Rate Inline Editor */}
       {isEditModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-slate-100 space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-xl bg-slate-100 flex items-center justify-center">
-                  {getCurrencyIcon(editCurrency)}
-                </div>
-                <div>
-                  <h4 className="text-sm font-black text-slate-900">Ajustar Tasa Manual</h4>
-                  <span className="text-[10px] text-slate-400 uppercase font-bold">{editCurrency} - {rates[editCurrency].name}</span>
-                </div>
-              </div>
-              <button 
+        <div className="bg-slate-50 rounded-2xl max-w-md w-full p-5 border border-slate-200 space-y-4">
+          <div className="flex items-center justify-between border-b border-slate-200/80 pb-3">
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
                 onClick={() => setIsEditModalOpen(false)}
-                className="p-1 hover:bg-slate-100 rounded-lg text-slate-400"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer"
               >
-                <X size={18} />
+                <ArrowLeft size={13} /> Volver
               </button>
+              <div className="w-8 h-8 rounded-xl bg-white border border-slate-200 flex items-center justify-center">
+                {getCurrencyIcon(editCurrency)}
+              </div>
+              <div>
+                <h4 className="text-sm font-black text-slate-900">Ajustar Tasa Manual</h4>
+                <span className="text-[10px] text-slate-400 uppercase font-bold">{editCurrency} - {rates[editCurrency].name}</span>
+              </div>
+            </div>
+          </div>
+
+          <form onSubmit={handleSaveManualRate} className="space-y-4">
+            <div>
+              <label className="text-[11px] font-bold text-slate-600 block mb-1">
+                Tasa en Bolívares (VES por 1 {rates[editCurrency].symbol}):
+              </label>
+              <div className="relative">
+                <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">Bs.</span>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  required
+                  value={manualRateInput}
+                  onChange={(e) => setManualRateInput(e.target.value)}
+                  className="w-full pl-10 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-mono font-bold text-slate-900 focus:border-black outline-hidden"
+                />
+              </div>
+              <p className="text-[10px] text-slate-400 mt-1.5">
+                Puedes sobrescribir la tasa temporalmente si el restaurante maneja un diferencial local o no hay internet.
+              </p>
             </div>
 
-            <form onSubmit={handleSaveManualRate} className="space-y-4">
-              <div>
-                <label className="text-[11px] font-bold text-slate-600 block mb-1">
-                  Tasa en Bolívares (VES por 1 {rates[editCurrency].symbol}):
-                </label>
-                <div className="relative">
-                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">Bs.</span>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0.01"
-                    required
-                    value={manualRateInput}
-                    onChange={(e) => setManualRateInput(e.target.value)}
-                    className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono font-bold text-slate-900 focus:bg-white focus:border-black outline-hidden"
-                  />
-                </div>
-                <p className="text-[10px] text-slate-400 mt-1.5">
-                  Puedes sobrescribir la tasa temporalmente si el restaurante maneja un diferencial local o no hay internet.
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setIsEditModalOpen(false)}
-                  className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-black rounded-xl cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  className="flex-1 py-2.5 bg-black hover:bg-slate-800 text-white text-xs font-black rounded-xl shadow-sm cursor-pointer"
-                >
-                  Guardar Tasa
-                </button>
-              </div>
-            </form>
-          </div>
+            <div className="flex items-center gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setIsEditModalOpen(false)}
+                className="flex-1 py-2.5 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-black rounded-xl cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="flex-1 py-2.5 bg-black hover:bg-slate-800 text-white text-xs font-black rounded-xl shadow-sm cursor-pointer"
+              >
+                Guardar Tasa
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

@@ -30,7 +30,8 @@ import {
   CheckCircle2,
   Users,
   Search,
-  Filter
+  Filter,
+  ArrowLeft
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import ERPPageHeader from '../components/ERPPageHeader';
@@ -362,6 +363,8 @@ export default function MarketingView({ currentUser }: { currentUser?: any }) {
 
   return (
     <div className="w-full flex-1 flex flex-col space-y-5 pb-12 min-h-full">
+      {!(isFlashModalOpen || isCouponModalOpen) && (
+        <>
       <ERPPageHeader
         icon={<Sparkles size={20} />}
         title="Cupones & Promociones"
@@ -838,37 +841,36 @@ export default function MarketingView({ currentUser }: { currentUser?: any }) {
           </div>
         </div>
       )}
+        </>
+      )}
 
-      {/* MODAL: CREAR / EDITAR OFERTA FLASH */}
-      <AnimatePresence>
-        {isFlashModalOpen && (
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-white rounded-[32px] p-6 sm:p-8 max-w-2xl w-full shadow-2xl border border-slate-100 max-h-[90vh] overflow-y-auto space-y-6"
-            >
-              <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center font-bold">
-                    <Zap size={22} />
-                  </div>
-                  <div>
-                    <h3 className="text-lg font-black text-slate-900">
-                      {editingFlashDeal ? 'Editar Descuento Flash' : 'Nueva Oferta por Tiempo Limitado'}
-                    </h3>
-                    <p className="text-xs text-slate-400">Configura la vigencia, porcentaje y temporizador regresivo.</p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setIsFlashModalOpen(false)}
-                  className="p-2 text-slate-400 hover:text-slate-700 rounded-full hover:bg-slate-100 transition-colors cursor-pointer"
-                >
-                  <X size={20} />
-                </button>
+      {/* INLINE FULL-SCREEN VIEW: CREAR / EDITAR OFERTA FLASH */}
+      {isFlashModalOpen && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-5"
+        >
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-4 sm:p-5 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setIsFlashModalOpen(false)}
+                className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+              >
+                <ArrowLeft size={15} />
+                <span>Volver a Marketing</span>
+              </button>
+              <div>
+                <h2 className="text-lg font-black text-slate-900">
+                  {editingFlashDeal ? 'Editar Descuento Flash' : 'Nueva Oferta por Tiempo Limitado'}
+                </h2>
+                <p className="text-xs text-slate-400">Configura la vigencia, porcentaje y temporizador regresivo.</p>
               </div>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl p-6 sm:p-8 max-w-3xl w-full shadow-2xs border border-slate-200/80 space-y-6">
 
               <form onSubmit={handleSaveFlashDeal} className="space-y-4 text-xs">
                 <div>
@@ -1047,41 +1049,37 @@ export default function MarketingView({ currentUser }: { currentUser?: any }) {
                   </button>
                 </div>
               </form>
-            </motion.div>
           </div>
-        )}
-      </AnimatePresence>
+        </motion.div>
+      )}
 
-      {/* MODAL: CREAR / EDITAR CUPÓN */}
-      <AnimatePresence>
-        {isCouponModalOpen && (
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-white rounded-[32px] p-6 sm:p-8 max-w-xl w-full shadow-2xl border border-slate-100 max-h-[90vh] overflow-y-auto space-y-6"
-            >
-              <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center font-bold">
-                    <Ticket size={22} />
-                  </div>
-                  <div>
-                    <h3 className="text-lg font-black text-slate-900">
-                      {editingCoupon ? 'Editar Cupón de Descuento' : 'Nuevo Cupón Promocional'}
-                    </h3>
-                    <p className="text-xs text-slate-400">Define código, porcentaje, monto mínimo y límite de canjes.</p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setIsCouponModalOpen(false)}
-                  className="p-2 text-slate-400 hover:text-slate-700 rounded-full hover:bg-slate-100 transition-colors cursor-pointer"
-                >
-                  <X size={20} />
-                </button>
+      {/* INLINE FULL-SCREEN VIEW: CREAR / EDITAR CUPÓN */}
+      {isCouponModalOpen && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-5"
+        >
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-4 sm:p-5 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setIsCouponModalOpen(false)}
+                className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+              >
+                <ArrowLeft size={15} />
+                <span>Volver a Marketing</span>
+              </button>
+              <div>
+                <h2 className="text-lg font-black text-slate-900">
+                  {editingCoupon ? 'Editar Cupón de Descuento' : 'Nuevo Cupón Promocional'}
+                </h2>
+                <p className="text-xs text-slate-400">Define código, porcentaje, monto mínimo y límite de canjes.</p>
               </div>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl p-6 sm:p-8 max-w-3xl w-full shadow-2xs border border-slate-200/80 space-y-6">
 
               <form onSubmit={handleSaveCoupon} className="space-y-4 text-xs">
                 {/* Coupon Code with generator */}
@@ -1244,10 +1242,9 @@ export default function MarketingView({ currentUser }: { currentUser?: any }) {
                   </button>
                 </div>
               </form>
-            </motion.div>
           </div>
-        )}
-      </AnimatePresence>
+        </motion.div>
+      )}
     </div>
   );
 }

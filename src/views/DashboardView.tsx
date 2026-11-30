@@ -845,28 +845,37 @@ export default function DashboardView({ currentUser, onViewChange }: { currentUs
                 Widgets
               </button>
             )}
-            
-            {showWidgetSettings && isEditingLayout && (
-              <div className="absolute top-full right-0 mt-2 w-64 bg-white rounded-2xl shadow-xl border border-slate-200/80 p-4 z-[100]">
-                <h4 className="font-extrabold text-slate-900 mb-3 text-xs uppercase tracking-wider">Gestionar Widgets</h4>
-                <div className="space-y-1.5 max-h-[60vh] overflow-y-auto">
-                  {Object.keys(WIDGET_CONFIGS).map(id => (
-                    <label key={id} className="flex items-center gap-3 p-2 hover:bg-slate-50 rounded-xl cursor-pointer">
-                      <input 
-                        type="checkbox" 
-                        checked={dashboardLayout.includes(id)}
-                        onChange={() => toggleWidget(id)}
-                        className="w-4 h-4 accent-brand rounded border-slate-300"
-                      />
-                      <span className="text-xs font-semibold text-slate-700">{WIDGET_CONFIGS[id].label}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-            )}
           </div>
         }
       />
+
+      {showWidgetSettings && isEditingLayout && (
+        <div className="bg-white rounded-2xl border border-slate-200/80 p-4 mb-6 shadow-xs">
+          <div className="flex items-center justify-between mb-3">
+            <h4 className="font-extrabold text-slate-900 text-xs uppercase tracking-wider">Gestionar Widgets Visibles</h4>
+            <button
+              type="button"
+              onClick={() => setShowWidgetSettings(false)}
+              className="text-xs font-bold text-slate-500 hover:text-slate-900 px-2.5 py-1 rounded-lg bg-slate-100 cursor-pointer"
+            >
+              Cerrar
+            </button>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+            {Object.keys(WIDGET_CONFIGS).map(id => (
+              <label key={id} className="flex items-center gap-2.5 p-2.5 bg-slate-50/70 hover:bg-slate-100 rounded-xl border border-slate-200/60 cursor-pointer">
+                <input 
+                  type="checkbox" 
+                  checked={dashboardLayout.includes(id)}
+                  onChange={() => toggleWidget(id)}
+                  className="w-4 h-4 accent-brand rounded border-slate-300"
+                />
+                <span className="text-xs font-semibold text-slate-700">{WIDGET_CONFIGS[id].label}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Draggable KPI Grid */}
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>

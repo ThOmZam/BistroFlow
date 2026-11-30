@@ -8,6 +8,7 @@ import {
   User as UserIcon, 
   CheckCircle2, 
   Navigation, 
+  ArrowLeft,
   ArrowRight, 
   Phone, 
   Search, 
@@ -1462,8 +1463,18 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
         ? 'bg-[#FFFFFF] text-slate-900' 
         : 'bg-[#F8F9FA] text-slate-900';
 
+  const hasInlineView = !!(
+    submittedVoucher ||
+    sharingItem ||
+    isStaffLoginOpen ||
+    isOrdering ||
+    isCartOpen ||
+    (isTrackerDrawerOpen && trackedSession) ||
+    selectedItem
+  );
+
   return (
-    <div className={`min-h-screen font-sans pb-32 transition-colors ${clientBgClass}`}>
+    <div className={`min-h-screen font-sans pb-16 transition-colors ${clientBgClass}`}>
       {/* TOP HEADER: Dynamic color according to theme (Brand Color, Minimalist White, or Dark Mode) */}
       <div 
         style={sidebarTheme === 'brand' ? { backgroundColor: brandColor } : undefined}
@@ -1512,6 +1523,20 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
+              {cart.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setIsCartOpen(true)}
+                  style={sidebarTheme !== 'brand' ? { backgroundColor: brandColor, color: '#ffffff' } : undefined}
+                  className={`px-3 py-1.5 rounded-full text-xs font-black flex items-center gap-1.5 shadow-sm hover:opacity-95 active:scale-95 transition-all cursor-pointer ${
+                    sidebarTheme === 'brand' ? 'bg-white text-slate-900 hover:bg-white/90' : 'text-white'
+                  }`}
+                >
+                  <ShoppingBag size={13} />
+                  <span>{cart.reduce((sum, c) => sum + c.qty, 0)}</span>
+                  <span className="hidden xs:inline">• {formatPrice(!qrTable ? grandTotalUSD : cartTotal)}</span>
+                </button>
+              )}
               {trackedSessionId && (
                 <button 
                   onClick={() => setIsTrackerDrawerOpen(true)}
@@ -1587,6 +1612,63 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
       </div>
 
       <main className="max-w-4xl mx-auto px-4 sm:px-6">
+        {!hasInlineView && (
+          <>
+            {(cart.length > 0 || trackedSession) && (
+              <div className="mb-6 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {cart.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setIsCartOpen(true)}
+                    style={{ backgroundColor: brandColor, color: '#ffffff' }}
+                    className="w-full text-white p-4 rounded-2xl flex justify-between items-center shadow-sm hover:opacity-95 transition-all cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="bg-white/25 text-white w-8 h-8 rounded-xl text-xs font-black flex items-center justify-center border border-white/20">
+                        {cart.reduce((sum, c) => sum + c.qty, 0)}
+                      </div>
+                      <div className="text-left">
+                        <span className="text-xs sm:text-sm font-black uppercase tracking-wider block leading-none">Ver Tu Carrito</span>
+                        {!qrTable && deliveryType === 'delivery' && (
+                          <span className="text-[10px] text-white/85 font-medium block mt-0.5">🛵 Envío ({formatPrice(deliveryFeeUSD)})</span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <span className="block font-black text-sm text-white">{formatPrice(!qrTable ? grandTotalUSD : cartTotal)}</span>
+                      <span className="block text-[10px] text-white/85 font-bold">{formatBs(toBolivares(!qrTable ? grandTotalUSD : cartTotal))}</span>
+                    </div>
+                  </button>
+                )}
+
+                {trackedSession && (
+                  <button
+                    type="button"
+                    onClick={() => setIsTrackerDrawerOpen(true)}
+                    className="w-full bg-indigo-600 hover:bg-indigo-700 text-white p-4 rounded-2xl flex justify-between items-center shadow-sm transition-all cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="bg-white/20 p-2 rounded-xl text-xs">
+                        🛵
+                      </div>
+                      <div className="text-left">
+                        <span className="block text-[10px] font-black uppercase tracking-wider text-indigo-200">Seguimiento en Vivo</span>
+                        <span className="block text-sm font-bold text-white">Pedido #{trackedSession.id.slice(-6).toUpperCase()}</span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs bg-white/20 px-2.5 py-1 rounded-full font-bold">
+                        {getTrackerStep() === 1 && 'Validando'}
+                        {getTrackerStep() === 2 && 'Cocinando'}
+                        {getTrackerStep() === 3 && 'Listo/Reparto'}
+                        {getTrackerStep() >= 4 && 'Entregado'}
+                      </span>
+                      <ChevronRight size={16} className="text-white/80" />
+                    </div>
+                  </button>
+                )}
+              </div>
+            )}
         {/* QR WELCOME OR DIGITAL MENU CATALOGUE ONLY BANNERS */}
         {qrTable && (
           settings?.qrOrderingEnabled === false ? (
@@ -1932,162 +2014,37 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
             </div>
           )}
         </footer>
-      </main>
-
-      {/* FLOATING ISLAND BOTTOM NAVIGATION PILL MATCHING SCREENSHOT */}
-      <div className={`fixed bottom-4 left-1/2 -translate-x-1/2 z-40 backdrop-blur-md rounded-full px-3.5 py-2 shadow-2xl flex items-center gap-2 sm:gap-3 max-w-[95vw] sm:max-w-md transition-colors ${
-        isDarkClient 
-          ? 'bg-[#121826]/95 border border-slate-800 text-white' 
-          : 'bg-white/95 border border-slate-200/90 text-slate-800'
-      }`}>
-        {/* Home Button */}
-        <button 
-          onClick={() => {
-            setCategory('All');
-            setSearchQuery('');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          style={{ backgroundColor: brandColor + '20', color: brandColor }}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full font-bold text-xs transition-all shadow-2xs hover:opacity-90 cursor-pointer"
-        >
-          <div 
-            style={{ backgroundColor: brandColor, color: '#ffffff' }}
-            className="w-6 h-6 rounded-full text-white flex items-center justify-center shadow-xs"
-          >
-            <Flame size={14} />
-          </div>
-          <span className="hidden sm:inline">Explorar</span>
-        </button>
-
-        {/* Cart Button */}
-        <button 
-          onClick={() => setIsCartOpen(true)}
-          className={`relative p-2 rounded-full transition-all cursor-pointer ${
-            isDarkClient ? 'hover:bg-slate-800 text-slate-300' : 'hover:bg-slate-100 text-slate-700'
-          }`}
-          title="Ver Carrito"
-        >
-          <ShoppingBag size={20} />
-          {cart.length > 0 && (
-            <span 
-              style={{ backgroundColor: brandColor, color: '#ffffff' }}
-              className="absolute -top-1 -right-1 text-[10px] font-black w-4 h-4 rounded-full flex items-center justify-center border border-white shadow-xs animate-bounce"
-            >
-              {cart.reduce((sum, c) => sum + c.qty, 0)}
-            </span>
-          )}
-        </button>
-
-        {/* Order Tracker Button */}
-        {trackedSessionId && (
-          <button 
-            onClick={() => setIsTrackerDrawerOpen(true)}
-            className={`relative p-2 rounded-full transition-all cursor-pointer ${
-              isDarkClient ? 'hover:bg-slate-800 text-slate-300' : 'hover:bg-slate-100 text-slate-700'
-            }`}
-            title="Seguir Pedido"
-          >
-            <Truck size={20} className="animate-pulse" style={{ color: brandColor }} />
-            <span 
-              style={{ backgroundColor: brandColor }}
-              className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full ring-2 ring-white" 
-            />
-          </button>
+          </>
         )}
 
-        {/* Search Input Focus */}
-        <button 
-          onClick={() => {
-            const input = document.querySelector('input[placeholder*="se te antoja"]') as HTMLInputElement;
-            if (input) {
-              input.focus();
-              input.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            }
-          }}
-          className={`p-2 rounded-full transition-all cursor-pointer ${
-            isDarkClient ? 'hover:bg-slate-800 text-slate-300' : 'hover:bg-slate-100 text-slate-700'
-          }`}
-          title="Buscar"
+      {/* INLINE CART VIEW */}
+      {!submittedVoucher && !sharingItem && !isStaffLoginOpen && !isOrdering && isCartOpen && (
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="max-w-2xl mx-auto space-y-5 pb-10"
         >
-          <Search size={20} />
-        </button>
-
-        {/* Staff Access Button */}
-        <button 
-          onClick={() => {
-            setPin('');
-            setStaffEmail('');
-            setLoginError('');
-            checkLockoutStatus();
-            setIsStaffLoginOpen(true);
-          }}
-          className={`p-2 rounded-full transition-all cursor-pointer ${
-            isDarkClient ? 'hover:bg-slate-800 text-slate-400 hover:text-white' : 'hover:bg-slate-100 text-slate-500 hover:text-slate-900'
-          }`}
-          title="Acceso Staff"
-        >
-          <KeyRound size={20} />
-        </button>
-      </div>
-
-      {/* FLOAT BOTTOM BAR CART PREVIEW */}
-      {cart.length > 0 && (
-        <motion.div 
-          initial={{ y: 50, opacity: 0 }}
-          animate={{ y: 0, opacity: 1 }}
-          exit={{ y: 50, opacity: 0 }}
-          transition={{ type: 'spring', damping: 25, stiffness: 300 }}
-          className="fixed bottom-20 sm:bottom-24 left-1/2 -translate-x-1/2 w-full max-w-md px-4 z-50 pointer-events-auto"
-        >
-          <button 
-            onClick={() => setIsCartOpen(true)}
-            style={{ backgroundColor: brandColor, color: '#ffffff' }}
-            className="w-full text-white p-4 sm:p-4.5 rounded-2xl flex justify-between items-center shadow-[0_12px_35px_rgba(0,0,0,0.3)] backdrop-blur-md border border-white/20 hover:scale-[1.02] transition-all cursor-pointer"
-          >
+          <div className="flex items-center justify-between gap-4 bg-white px-5 py-4 rounded-2xl border border-slate-200/80 shadow-xs text-slate-900">
             <div className="flex items-center gap-3">
-              <div className="bg-white/25 text-white w-7 h-7 rounded-xl text-xs font-black flex items-center justify-center shadow-xs border border-white/20">
-                {cart.reduce((sum, c) => sum + c.qty, 0)}
-              </div>
-              <div className="text-left">
-                <span className="text-xs sm:text-sm font-black uppercase tracking-wider block leading-none">Ver Carrito</span>
-                {!qrTable && deliveryType === 'delivery' && (
-                  <span className="text-[10px] text-white/80 font-medium block mt-0.5">🛵 Envío ({formatPrice(deliveryFeeUSD)})</span>
-                )}
+              <button
+                type="button"
+                onClick={() => setIsCartOpen(false)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
+              >
+                <ArrowLeft size={14} /> Volver
+              </button>
+              <div>
+                <h3 className="text-lg sm:text-xl font-black tracking-tight">Tu Carrito</h3>
+                <p className="text-xs text-slate-400">Revisa tus artículos y opciones de entrega.</p>
               </div>
             </div>
-            <div className="text-right">
-              <span className="block font-black text-sm text-white">{formatPrice(!qrTable ? grandTotalUSD : cartTotal)}</span>
-              <span className="block text-[10px] text-white/80 font-bold">{formatBs(toBolivares(!qrTable ? grandTotalUSD : cartTotal))}</span>
-            </div>
-          </button>
-        </motion.div>
-      )}
+            <span className="text-xs font-black bg-slate-100 text-slate-700 px-3 py-1 rounded-full">
+              {cart.reduce((sum, c) => sum + c.qty, 0)} ítems
+            </span>
+          </div>
 
-      {/* CART SLIDE-OVER MODAL */}
-      <AnimatePresence>
-        {isCartOpen && (
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-stretch md:items-end justify-center z-50 p-0 md:p-4">
-            <motion.div 
-              initial={{ y: '100%' }}
-              animate={{ y: 0 }}
-              exit={{ y: '100%' }}
-              className="w-full h-full md:h-auto md:max-h-[90vh] md:max-w-lg bg-white rounded-none md:rounded-t-[36px] shadow-2xl flex flex-col overflow-hidden"
-            >
-              <div className="flex justify-between items-center p-5 sm:p-6 pb-4 border-b border-slate-100 shrink-0">
-                <div>
-                  <h3 className="text-xl sm:text-2xl font-black tracking-tight">Tu Carrito</h3>
-                  <p className="text-xs text-slate-400 mt-0.5">Revisa tus artículos y opciones de entrega.</p>
-                </div>
-                <button 
-                  onClick={() => setIsCartOpen(false)}
-                  className="text-xs font-bold text-slate-400 hover:text-black uppercase tracking-wider bg-slate-50 px-3 py-1.5 rounded-full border border-slate-100 cursor-pointer"
-                >
-                  Cerrar
-                </button>
-              </div>
-
-              {/* Scrollable Cart Content */}
-              <div className="flex-1 min-h-0 overflow-y-auto p-5 sm:p-6 space-y-4">
+          <div className="bg-white rounded-3xl border border-slate-200/80 text-slate-900 overflow-hidden">
+            <div className="p-5 sm:p-6 space-y-4">
 
               {/* Delivery / Pick Up selector inside Cart Drawer (for non-QR orders) */}
               {!qrTable && ((settings?.deliveryEnabled !== false) || (settings?.pickupEnabled !== false)) && (
@@ -2365,9 +2322,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
 
               </div>
               </div>
-
-              {/* Sticky Bottom Action Footer */}
-              <div className="p-4 sm:p-6 bg-slate-50 border-t border-slate-200 shrink-0 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-3">
+              <div className="p-5 sm:p-6 bg-slate-50 border-t border-slate-200 space-y-3">
                 <div className="flex justify-between items-baseline">
                   <span className="text-xs font-black text-slate-700 uppercase tracking-wider">Total a Pagar:</span>
                   <div className="text-right">
@@ -2395,39 +2350,38 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                       : 'Proceder al Pago'} <ArrowRight size={18} />
                 </button>
               </div>
-            </motion.div>
           </div>
-        )}
-      </AnimatePresence>
+        </motion.div>
+      )}
 
-      {/* CHECKOUT FLOW WIZARD MODAL */}
-      <AnimatePresence>
-        {isOrdering && (
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-stretch md:items-center justify-center z-50 p-0 md:p-4">
-            <motion.div 
-              initial={{ y: '100%' }}
-              animate={{ y: 0 }}
-              exit={{ y: '100%' }}
-              className="w-full h-full md:h-auto md:max-h-[92vh] md:max-w-lg bg-white rounded-none md:rounded-3xl p-4 sm:p-6 flex flex-col shadow-2xl relative overflow-hidden"
-            >
-              <div className="flex justify-between items-center pb-3 border-b border-slate-100 mb-3 shrink-0">
-                <div>
-                  <h3 className="text-xl sm:text-2xl font-black tracking-tight text-slate-900">
-                    {qrTable ? `Mesa ${qrTable.number} - Enviar a Cocina` : 'Formulario de Pago'}
-                  </h3>
-                  <p className="text-xs text-slate-400 mt-0.5">
-                    {qrTable ? 'Ingresa tu nombre para procesar tu orden.' : 'Completa tus datos de envío y pago.'}
-                  </p>
-                </div>
-                <button 
-                  onClick={() => setIsOrdering(false)}
-                  className="text-xs font-bold text-slate-500 hover:text-rose-500 uppercase tracking-wider bg-slate-100 px-3 py-1.5 rounded-full cursor-pointer transition-colors"
-                >
-                  Cerrar
-                </button>
+      {/* CHECKOUT FLOW WIZARD INLINE VIEW */}
+      {!submittedVoucher && !sharingItem && !isStaffLoginOpen && isOrdering && (
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="max-w-2xl mx-auto space-y-5 pb-10"
+        >
+          <div className="flex items-center justify-between gap-4 bg-white px-5 py-4 rounded-2xl border border-slate-200/80 shadow-xs text-slate-900">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setIsOrdering(false)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
+              >
+                <ArrowLeft size={14} /> Volver
+              </button>
+              <div>
+                <h3 className="text-lg sm:text-xl font-black tracking-tight text-slate-900">
+                  {qrTable ? `Mesa ${qrTable.number} - Enviar a Cocina` : 'Formulario de Pago'}
+                </h3>
+                <p className="text-xs text-slate-400">
+                  {qrTable ? 'Ingresa tu nombre para procesar tu orden.' : 'Completa tus datos de envío y pago.'}
+                </p>
               </div>
+            </div>
+          </div>
 
-              <div className="overflow-y-auto pr-1 scrollbar-thin my-1 flex-1 min-h-0 space-y-4 pb-24">
+          <div className="bg-white rounded-3xl border border-slate-200/80 p-5 sm:p-6 space-y-5 text-slate-900">
 
               {qrTable ? (
                 /* Streamlined Dine-in QR Checkout */
@@ -2957,32 +2911,32 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                   </button>
                 </>
               )}
-              </div>
-            </motion.div>
           </div>
-        )}
-      </AnimatePresence>
+        </motion.div>
+      )}
 
-      {/* SECURE ENTERPRISE STAFF PORTAL MODAL */}
-      <AnimatePresence>
-        {isStaffLoginOpen && (
-          <div className="fixed inset-0 bg-white md:bg-black/60 md:backdrop-blur-md flex flex-col md:items-center md:justify-center z-50 p-0 md:p-6 overflow-y-auto">
-            <motion.div 
-              initial={{ opacity: 0, y: 15 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 15 }}
-              className="bg-white rounded-none md:rounded-[40px] p-6 sm:p-8 w-full h-full md:h-auto md:max-w-md shadow-none md:shadow-2xl relative border-0 md:border md:border-slate-100 overflow-y-auto flex flex-col justify-between pb-[max(1.5rem,env(safe-area-inset-bottom))]"
+      {/* SECURE ENTERPRISE STAFF PORTAL INLINE VIEW */}
+      {!submittedVoucher && !sharingItem && isStaffLoginOpen && (
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="max-w-md mx-auto space-y-5 pb-10"
+        >
+          <div className="flex items-center justify-between gap-4 bg-white px-5 py-4 rounded-2xl border border-slate-200/80 shadow-xs text-slate-900">
+            <button
+              type="button"
+              onClick={() => {
+                setIsStaffLoginOpen(false);
+                setLoginError('');
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
             >
-              {/* Header Close */}
-              <button 
-                onClick={() => {
-                  setIsStaffLoginOpen(false);
-                  setLoginError('');
-                }}
-                className="absolute top-5 right-5 sm:top-6 sm:right-6 p-2 bg-slate-50 hover:bg-slate-100 rounded-full text-slate-400 hover:text-black transition-colors cursor-pointer"
-              >
-                <X size={18} />
-              </button>
+              <ArrowLeft size={14} /> Volver al Menú
+            </button>
+            <span className="text-xs font-extrabold uppercase tracking-wider text-slate-400">Acceso Staff</span>
+          </div>
+
+          <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200/80 text-slate-900 flex flex-col justify-between">
 
               <div className="text-center mb-5">
                 <div className="w-12 h-12 bg-slate-100 text-slate-900 rounded-2xl mx-auto flex items-center justify-center mb-2.5 border border-slate-200/80 shadow-xs">
@@ -3232,52 +3186,40 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                 <Lock size={11} className="text-slate-400" />
                 <span>Validado y auditado por RestoFlow Security Kernel</span>
               </div>
-            </motion.div>
           </div>
-        )}
-      </AnimatePresence>
+        </motion.div>
+      )}
 
-      {/* PLATILLO DETAIL MODAL */}
-      <AnimatePresence>
-        {selectedItem && (
-          <div className="fixed inset-0 bg-black/60 md:backdrop-blur-sm flex items-stretch md:items-center justify-center z-50 p-0 md:p-4 overflow-y-auto">
-            {/* Clickable backdrop overlay to close */}
-            <div 
-              className="absolute inset-0 cursor-pointer hidden md:block" 
-              onClick={() => setSelectedItem(null)} 
-            />
-
-            <motion.div 
-              initial={{ opacity: 0, y: 15 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 15 }}
-              transition={{ type: 'spring', damping: 25, stiffness: 350 }}
-              className="bg-white rounded-none md:rounded-[32px] w-full h-full md:h-auto md:max-h-[90vh] md:max-w-lg shadow-2xl relative border-0 md:border md:border-slate-100 overflow-hidden z-10 my-0 flex flex-col"
+      {/* PLATILLO DETAIL INLINE VIEW */}
+      {!submittedVoucher && !sharingItem && !isStaffLoginOpen && !isOrdering && !isCartOpen && !(isTrackerDrawerOpen && trackedSession) && selectedItem && (
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="max-w-2xl mx-auto space-y-5 pb-10"
+        >
+          <div className="flex items-center justify-between gap-4 bg-white px-5 py-4 rounded-2xl border border-slate-200/80 shadow-xs text-slate-900">
+            <button
+              type="button"
+              onClick={() => setSelectedItem(null)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
             >
-              {/* Image & Header Section */}
-              <div className="relative h-[150px] sm:h-[220px] w-full bg-slate-100 shrink-0">
-                <img 
-                  src={selectedItem.image || 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=500'} 
-                  alt={selectedItem.name} 
-                  className="w-full h-full object-cover"
-                />
-                
-                {/* Close Button on top of image */}
-                <button 
-                  onClick={() => setSelectedItem(null)}
-                  className="absolute top-4 right-4 p-2 bg-black/40 hover:bg-black/60 backdrop-blur-md rounded-full text-white transition-all shadow-md hover:scale-105 cursor-pointer"
-                >
-                  <X size={20} />
-                </button>
+              <ArrowLeft size={14} /> Volver al Menú
+            </button>
+            <span className="text-[11px] font-black uppercase tracking-widest text-slate-500">
+              {selectedItem.category}
+            </span>
+          </div>
 
-                {/* Category tag */}
-                <span className="absolute bottom-4 left-4 bg-white/95 backdrop-blur-md text-black text-[10px] font-black px-3 py-1.5 rounded-full uppercase tracking-widest shadow-sm">
-                  {selectedItem.category}
-                </span>
-              </div>
+          <div className="bg-white rounded-3xl border border-slate-200/80 overflow-hidden text-slate-900">
+            <div className="relative h-56 sm:h-72 w-full bg-slate-100">
+              <img 
+                src={selectedItem.image || 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=500'} 
+                alt={selectedItem.name} 
+                className="w-full h-full object-cover"
+              />
+            </div>
 
-              {/* Content Body */}
-              <div className="p-5 sm:p-6 md:p-8 overflow-y-auto flex-1 min-h-0">
+            <div className="p-5 sm:p-8">
                 <div className="mb-4">
                   <h3 className="text-2xl font-black text-slate-900 tracking-tight leading-tight">
                     {selectedItem.name}
@@ -3460,8 +3402,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
 
               </div>
 
-              {/* Quantity selector and checkout action (Sticky Footer) */}
-              <div className="p-3.5 sm:p-5 bg-white border-t border-slate-200 flex flex-row items-center justify-between gap-3 shrink-0 pb-[max(1rem,env(safe-area-inset-bottom))]">
+              <div className="p-4 sm:p-6 bg-slate-50 border-t border-slate-200 flex flex-row items-center justify-between gap-3">
                   {/* Quantity controls */}
                   <div className="flex items-center gap-1.5 sm:gap-2 bg-slate-100 rounded-2xl p-1 shrink-0">
                     <button 
@@ -3532,98 +3473,55 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                     )}
                   </button>
               </div>
-            </motion.div>
           </div>
-        )}
-
-      {/* SHARE DISH MODAL WITH LIVE OPENGRAPH PREVIEW */}
-      <ShareDishModal
-        item={sharingItem}
-        isOpen={!!sharingItem}
-        onClose={() => setSharingItem(null)}
-        restaurantName={settings?.restaurantName}
-        slogan={settings?.slogan}
-        logoUrl={settings?.logoUrl}
-      />
-      </AnimatePresence>
-
-      {/* FLOATING BOTTOM BAR FOR LIVE ORDER TRACKING */}
-      {trackedSession && (
-        <div className={`fixed left-1/2 -translate-x-1/2 w-full max-w-md px-4 z-30 transition-all duration-300 ${cart.length > 0 ? 'bottom-28' : 'bottom-[max(1.5rem,calc(env(safe-area-inset-bottom)+1rem))]'}`}>
-          <button 
-            onClick={() => setIsTrackerDrawerOpen(true)}
-            className="w-full bg-indigo-600 hover:bg-indigo-700 text-white p-4 rounded-2xl flex justify-between items-center shadow-xl shadow-indigo-600/20 hover:scale-[1.02] transition-all"
-          >
-            <div className="flex items-center gap-3">
-              <div className="bg-white/20 p-2 rounded-xl text-xs animate-pulse">
-                🛵
-              </div>
-              <div className="text-left">
-                <span className="block text-xs font-black uppercase tracking-wider text-indigo-200">Seguimiento en Vivo</span>
-                <span className="block text-sm font-bold text-white">Pedido #{trackedSession.id.slice(-6).toUpperCase()}</span>
-              </div>
-            </div>
-            
-            <div className="flex items-center gap-2">
-              <span className="text-xs bg-white/20 px-2.5 py-1 rounded-full font-bold">
-                {getTrackerStep() === 1 && 'Validando'}
-                {getTrackerStep() === 2 && 'Cocinando'}
-                {getTrackerStep() === 3 && 'Listo/Reparto'}
-                {getTrackerStep() >= 4 && 'Entregado'}
-              </span>
-              <ChevronRight size={16} className="text-white/80" />
-            </div>
-          </button>
-        </div>
+        </motion.div>
       )}
 
-      {/* TRACKING DRAWER BOTTOM SHEET */}
-      <AnimatePresence>
-        {isTrackerDrawerOpen && trackedSession && (
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-stretch md:items-end justify-center z-50 p-0 md:p-4">
-            {/* Backdrop click to close */}
-            <div className="absolute inset-0 hidden md:block" onClick={() => {
-              if (trackedSession && (trackedSession.status === 'completed' || trackedSession.status === 'closed')) {
-                localStorage.removeItem('tracked_delivery_session_id');
-                setTrackedSessionId(null);
-                setTrackedSession(null);
-              }
-              setIsTrackerDrawerOpen(false);
-            }} />
-            
-            <motion.div 
-              initial={{ y: '100%' }}
-              animate={{ y: 0 }}
-              exit={{ y: '100%' }}
-              className="w-full h-full md:h-auto md:max-h-[90vh] md:max-w-lg bg-white rounded-none md:rounded-t-[36px] p-5 sm:p-8 overflow-y-auto shadow-2xl z-10 relative flex flex-col justify-between pb-[max(1.5rem,env(safe-area-inset-bottom))]"
-            >
-              {/* Drag indicator bar */}
-              <div className="w-12 h-1.5 bg-slate-200 rounded-full mx-auto mb-6" />
+      {/* SHARE DISH INLINE VIEW */}
+      {!submittedVoucher && sharingItem && (
+        <ShareDishModal
+          item={sharingItem}
+          isOpen={!!sharingItem}
+          onClose={() => setSharingItem(null)}
+          restaurantName={settings?.restaurantName}
+          slogan={settings?.slogan}
+          logoUrl={settings?.logoUrl}
+        />
+      )}
 
-              <div className="flex justify-between items-start mb-6">
-                <div>
-                  <span className="text-[10px] font-bold text-indigo-600 uppercase tracking-widest bg-indigo-50 px-2.5 py-1 rounded-full">
-                    Sincronizado en Vivo
-                  </span>
-                  <h3 className="font-bold text-xl mt-2">Seguimiento de tu Pedido</h3>
-                  <p className="text-xs text-slate-400 mt-1">
-                    Cliente: <span className="font-semibold text-slate-700">{trackedSession.customerName}</span> | Método: <span className="font-bold uppercase text-slate-700">{trackedSession.deliveryType === 'delivery' ? '🛵 Delivery' : '🛍️ Pick Up'}</span>
-                  </p>
-                </div>
-                
-                <button 
-                  onClick={() => {
-                    if (trackedSession && (trackedSession.status === 'completed' || trackedSession.status === 'closed')) {
-                      localStorage.removeItem('tracked_delivery_session_id');
-                      setTrackedSessionId(null);
-                      setTrackedSession(null);
-                    }
-                    setIsTrackerDrawerOpen(false);
-                  }}
-                  className="text-xs font-bold text-slate-400 hover:text-black uppercase tracking-wider bg-slate-50 px-3 py-1.5 rounded-full border border-slate-100"
-                >
-                  Cerrar
-                </button>
+      {/* TRACKING INLINE VIEW */}
+      {!submittedVoucher && !sharingItem && !isStaffLoginOpen && !isOrdering && !isCartOpen && isTrackerDrawerOpen && trackedSession && (
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="max-w-2xl mx-auto space-y-5 pb-10 text-slate-900"
+        >
+          <div className="flex items-center justify-between gap-4 bg-white px-5 py-4 rounded-2xl border border-slate-200/80 shadow-xs">
+            <button
+              type="button"
+              onClick={() => {
+                if (trackedSession && (trackedSession.status === 'completed' || trackedSession.status === 'closed')) {
+                  localStorage.removeItem('tracked_delivery_session_id');
+                  setTrackedSessionId(null);
+                  setTrackedSession(null);
+                }
+                setIsTrackerDrawerOpen(false);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
+            >
+              <ArrowLeft size={14} /> Volver
+            </button>
+            <span className="text-[10px] font-bold text-indigo-600 uppercase tracking-widest bg-indigo-50 px-2.5 py-1 rounded-full">
+              Sincronizado en Vivo
+            </span>
+          </div>
+
+          <div className="bg-white rounded-3xl border border-slate-200/80 p-5 sm:p-8 flex flex-col justify-between">
+              <div className="mb-6">
+                <h3 className="font-bold text-xl">Seguimiento de tu Pedido</h3>
+                <p className="text-xs text-slate-400 mt-1">
+                  Cliente: <span className="font-semibold text-slate-700">{trackedSession.customerName}</span> | Método: <span className="font-bold uppercase text-slate-700">{trackedSession.deliveryType === 'delivery' ? '🛵 Delivery' : '🛍️ Pick Up'}</span>
+                </p>
               </div>
 
               {/* Progress Steps */}
@@ -3766,51 +3664,53 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                   Desvincular
                 </button>
               </div>
-            </motion.div>
           </div>
-        )}
-      </AnimatePresence>
+        </motion.div>
+      )}
 
-      {/* COMPROBANTE / VOUCHER SUCCESS MODAL */}
-      <AnimatePresence>
-        {submittedVoucher && (
-          <div
-            className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center z-50 p-3 sm:p-4 overflow-y-auto overflow-x-hidden scrollbar-none"
-            onClick={() => setSubmittedVoucher(null)}
-          >
-            <motion.div 
-              initial={{ scale: 0.94, opacity: 0, y: 10 }}
-              animate={{ scale: 1, opacity: 1, y: 0 }}
-              exit={{ scale: 0.94, opacity: 0, y: 10 }}
-              className="w-full max-w-[400px] my-auto relative z-50 max-h-[92vh] overflow-y-auto overflow-x-hidden scrollbar-none"
-              onClick={e => e.stopPropagation()}
+      {/* COMPROBANTE / VOUCHER SUCCESS INLINE VIEW */}
+      {submittedVoucher && (
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="max-w-lg mx-auto space-y-5 pb-10"
+        >
+          <div className="flex items-center justify-between gap-4 bg-white px-5 py-3.5 rounded-2xl border border-slate-200/80 shadow-xs text-slate-900 print:hidden">
+            <button
+              type="button"
+              onClick={() => setSubmittedVoucher(null)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
             >
-              <ThermalReceiptTicket
-                data={{
-                  id: submittedVoucher.id,
-                  timestamp: submittedVoucher.timestamp,
-                  customerName: submittedVoucher.customerName,
-                  customerPhone: submittedVoucher.customerPhone,
-                  customerAddress: submittedVoucher.customerAddress,
-                  deliveryType: submittedVoucher.deliveryType,
-                  deliveryZoneName: submittedVoucher.deliveryZoneName,
-                  deliveryFee: submittedVoucher.deliveryFee,
-                  deliveryReference: submittedVoucher.deliveryReference,
-                  whatsappLocation: submittedVoucher.whatsappLocation,
-                  items: submittedVoucher.items,
-                  subtotalAmount: submittedVoucher.subtotalAmount,
-                  totalAmount: submittedVoucher.totalAmount,
-                  paymentMethod: submittedVoucher.paymentMethod,
-                  paymentReference: submittedVoucher.paymentReference
-                }}
-                settings={settings}
-                exchangeRate={currentRateBs}
-                onClose={() => setSubmittedVoucher(null)}
-              />
-            </motion.div>
+              <ArrowLeft size={14} /> Volver al Menú
+            </button>
+            <span className="text-xs font-extrabold uppercase tracking-wider text-emerald-700">Comprobante de Pedido</span>
           </div>
-        )}
-      </AnimatePresence>
+
+          <ThermalReceiptTicket
+            data={{
+              id: submittedVoucher.id,
+              timestamp: submittedVoucher.timestamp,
+              customerName: submittedVoucher.customerName,
+              customerPhone: submittedVoucher.customerPhone,
+              customerAddress: submittedVoucher.customerAddress,
+              deliveryType: submittedVoucher.deliveryType,
+              deliveryZoneName: submittedVoucher.deliveryZoneName,
+              deliveryFee: submittedVoucher.deliveryFee,
+              deliveryReference: submittedVoucher.deliveryReference,
+              whatsappLocation: submittedVoucher.whatsappLocation,
+              items: submittedVoucher.items,
+              subtotalAmount: submittedVoucher.subtotalAmount,
+              totalAmount: submittedVoucher.totalAmount,
+              paymentMethod: submittedVoucher.paymentMethod,
+              paymentReference: submittedVoucher.paymentReference
+            }}
+            settings={settings}
+            exchangeRate={currentRateBs}
+            onClose={() => setSubmittedVoucher(null)}
+          />
+        </motion.div>
+      )}
+      </main>
     </div>
   );
 }

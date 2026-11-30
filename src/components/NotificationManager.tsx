@@ -15,7 +15,8 @@ import {
   BellRing,
   Table as TableIcon,
   ChevronRight,
-  ExternalLink
+  ExternalLink,
+  ArrowLeft
 } from 'lucide-react';
 import { collection, onSnapshot, query, orderBy, limit, addDoc, collectionGroup, where, updateDoc, doc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
@@ -32,6 +33,8 @@ interface NotificationManagerProps {
   };
   onViewChange: (view: string) => void;
   hideFloatingPill?: boolean;
+  panelTab?: 'alerts' | 'bookmarks' | null;
+  onPanelTabChange?: (tab: 'alerts' | 'bookmarks' | null) => void;
 }
 
 interface InAppAlert {
@@ -45,13 +48,32 @@ interface InAppAlert {
   read: boolean;
 }
 
-export default function NotificationManager({ currentUser, onViewChange, hideFloatingPill = false }: NotificationManagerProps) {
+export default function NotificationManager({ currentUser, onViewChange, hideFloatingPill = false, panelTab, onPanelTabChange }: NotificationManagerProps) {
   const isAdmin = currentUser?.role === 'admin';
   const { tables, menu, activeSessions } = useRestaurantData();
   const { formatPrice } = useCurrency();
-  const [isOpen, setIsOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<'alerts' | 'bookmarks'>('alerts');
-  
+  const [internalIsOpen, setInternalIsOpen] = useState(false);
+  const [internalActiveTab, setInternalActiveTab] = useState<'alerts' | 'bookmarks'>('alerts');
+
+  const isControlled = panelTab !== undefined;
+  const isOpen = isControlled ? panelTab !== null : internalIsOpen;
+  const activeTab: 'alerts' | 'bookmarks' = (isControlled && panelTab) ? panelTab : internalActiveTab;
+
+  const setIsOpen = (val: boolean) => {
+    if (isControlled && onPanelTabChange) {
+      onPanelTabChange(val ? activeTab : null);
+    } else {
+      setInternalIsOpen(val);
+    }
+  };
+
+  const setActiveTab = (tab: 'alerts' | 'bookmarks') => {
+    setInternalActiveTab(tab);
+    if (isControlled && onPanelTabChange) {
+      onPanelTabChange(tab);
+    }
+  };
+
   // Settings & Toggles (Local overrides sync with establishment preferences)
   const [soundEnabled, setSoundEnabled] = useState(() => localStorage.getItem('notif_sound_enabled') !== 'false');
   const [pushEnabled, setPushEnabled] = useState(() => localStorage.getItem('notif_push_enabled') === 'true');
@@ -67,12 +89,14 @@ export default function NotificationManager({ currentUser, onViewChange, hideFlo
   // Listen to open requests from TopBar or keyboard shortcuts
   useEffect(() => {
     const handleOpenAlerts = () => {
-      setIsOpen(true);
-      setActiveTab('alerts');
+      setInternalActiveTab('alerts');
+      if (isControlled && onPanelTabChange) onPanelTabChange('alerts');
+      else setInternalIsOpen(true);
     };
     const handleOpenBookmarks = () => {
-      setIsOpen(true);
-      setActiveTab('bookmarks');
+      setInternalActiveTab('bookmarks');
+      if (isControlled && onPanelTabChange) onPanelTabChange('bookmarks');
+      else setInternalIsOpen(true);
     };
     window.addEventListener('open_notifications_drawer', handleOpenAlerts);
     window.addEventListener('open_cases_drawer', handleOpenBookmarks);
@@ -80,7 +104,7 @@ export default function NotificationManager({ currentUser, onViewChange, hideFlo
       window.removeEventListener('open_notifications_drawer', handleOpenAlerts);
       window.removeEventListener('open_cases_drawer', handleOpenBookmarks);
     };
-  }, []);
+  }, [isControlled, onPanelTabChange]);
 
   // Sync Ready Orders for Waiters/Staff Alerts
   useEffect(() => {
@@ -274,74 +298,20 @@ export default function NotificationManager({ currentUser, onViewChange, hideFlo
 
   return (
     <>
-      {/* Floating Control Pill */}
-      {!hideFloatingPill && (
-        <div className="fixed top-4 right-4 md:top-6 md:right-8 z-50 flex items-center gap-2">
-          <motion.div 
-            initial={{ opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-lg hover:shadow-xl transition-all rounded-full p-1.5 px-3.5 flex items-center gap-2.5"
-          >
-            {/* Star bookmarks stats (ADMIN ONLY) */}
-            {isAdmin && (
-            <>
-              <button 
-                onClick={() => { setIsOpen(true); setActiveTab('bookmarks'); }}
-                className="flex items-center gap-1.5 text-slate-500 hover:text-amber-500 transition-colors relative py-1 px-2 rounded-lg hover:bg-amber-50/80"
-                title="Seguimiento de Casos y Favoritos (Admin)"
-              >
-                <Star size={16} className={bookmarks.length > 0 ? 'fill-amber-400 text-amber-500' : 'text-slate-400'} />
-                <span className="text-[11px] font-bold text-slate-700 hidden sm:inline">Casos</span>
-                {bookmarks.length > 0 && (
-                  <span className="text-[10px] font-black bg-amber-500 text-white px-1.5 py-0.2 rounded-full min-w-[18px] text-center">
-                    {bookmarks.length}
-                  </span>
-                )}
-              </button>
-
-              <div className="w-[1px] h-4 bg-slate-200" />
-            </>
-          )}
-
-          {/* Bell notification stats */}
-          <button 
-            onClick={() => { setIsOpen(true); setActiveTab('alerts'); }}
-            className="flex items-center gap-1.5 text-slate-600 hover:text-slate-900 transition-colors relative py-1 px-2 rounded-lg hover:bg-slate-100/80"
-            title="Centro de Alertas y Notificaciones"
-          >
-            <div className="relative">
-              <Bell size={16} className={unreadCount > 0 ? 'animate-bounce text-emerald-500' : ''} />
-              {unreadCount > 0 && (
-                <span className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-rose-500 rounded-full border border-white animate-pulse" />
-              )}
-            </div>
-            {unreadCount > 0 && (
-              <span className="text-[10px] font-extrabold text-rose-500 hidden sm:inline">
-                {unreadCount}
-              </span>
-            )}
-          </button>
-        </motion.div>
-      </div>
-      )}
-
-      {/* Floating Toast Notification Stack (Fades in, auto-fades out) */}
-      <div className="fixed bottom-24 right-4 md:bottom-8 md:right-8 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none">
-        <AnimatePresence>
-          {toasts.map((toast) => (
-            <motion.div
+      {/* Inline Compact Alert Strip (replaces floating pills & floating toast stacks) */}
+      {!isOpen && toasts.length > 0 && (
+        <div className="mb-4 space-y-2">
+          {toasts.slice(-2).map((toast) => (
+            <div
               key={toast.id}
-              initial={{ opacity: 0, y: 50, scale: 0.9 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.85, transition: { duration: 0.2 } }}
-              className="bg-slate-900 border border-slate-800 text-white p-4 rounded-2xl shadow-2xl flex items-start gap-3 pointer-events-auto cursor-pointer hover:bg-slate-850 transition-colors"
               onClick={() => {
-                setIsOpen(true);
-                setActiveTab('alerts');
-                // Mark as read
+                setInternalActiveTab('alerts');
+                if (isControlled && onPanelTabChange) onPanelTabChange('alerts');
+                else setInternalIsOpen(true);
                 setAlerts(prev => prev.map(a => a.id === toast.id ? { ...a, read: true } : a));
                 setToasts(prev => prev.filter(t => t.id !== toast.id));
               }}
+              className="bg-slate-900 border border-slate-800 text-white px-4 py-3 rounded-2xl flex items-center gap-3 cursor-pointer hover:bg-slate-800 transition-colors"
             >
               <div className="w-8 h-8 bg-slate-800 rounded-lg flex items-center justify-center shrink-0">
                 {getAlertIcon(toast.type)}
@@ -349,63 +319,60 @@ export default function NotificationManager({ currentUser, onViewChange, hideFlo
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-black text-slate-100">{toast.action}</span>
-                  <span className="text-[9px] text-slate-500 font-mono ml-auto">
-                    {new Date(toast.timestamp).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' })}
-                  </span>
+                  <span className="text-[10px] text-slate-400 truncate">{toast.details}</span>
                 </div>
-                <p className="text-[11px] text-slate-400 mt-1 truncate">{toast.details}</p>
-                <p className="text-[9px] text-slate-500 font-bold uppercase tracking-wider mt-0.5">Por: {toast.actorName}</p>
+                <p className="text-[9px] text-slate-400 font-bold uppercase tracking-wider mt-0.5">
+                  Por: {toast.actorName} • {new Date(toast.timestamp).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' })}
+                </p>
               </div>
-              <button 
+              <button
+                type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   setToasts(prev => prev.filter(t => t.id !== toast.id));
                 }}
-                className="text-slate-500 hover:text-white shrink-0 p-0.5 rounded"
+                className="text-slate-400 hover:text-white shrink-0 p-1 rounded cursor-pointer"
               >
                 <X size={14} />
               </button>
-            </motion.div>
+            </div>
           ))}
-        </AnimatePresence>
-      </div>
+        </div>
+      )}
 
-      {/* Main Slide-over Drawer Panel */}
-      <AnimatePresence>
-        {isOpen && (
-          <>
-            {/* Backdrop overlay */}
-            <motion.div 
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 0.4 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setIsOpen(false)}
-              className="fixed inset-0 bg-black z-[9998] cursor-pointer"
-            />
-
-            {/* Sliding Panel Container */}
-            <motion.div 
-              initial={{ x: '100%' }}
-              animate={{ x: 0 }}
-              exit={{ x: '100%' }}
-              transition={{ type: 'spring', damping: 25, stiffness: 220 }}
-              className="fixed right-0 top-0 bottom-0 max-w-md w-full bg-slate-50 border-l border-slate-200 shadow-2xl z-[9999] flex flex-col h-full"
-            >
-              {/* Header */}
-              <div className="p-6 bg-white border-b border-slate-100 flex items-center justify-between">
-                <div>
-                  <h2 className="font-extrabold text-slate-900 text-base flex items-center gap-2">
-                    <BellRing size={20} className="text-emerald-500" /> Control y Monitoreo
-                  </h2>
-                  <p className="text-[11px] text-slate-400 mt-0.5">Alertas de sistema y marcadores favoritos en tiempo real</p>
-                </div>
-                <button 
-                  onClick={() => setIsOpen(false)}
-                  className="w-8 h-8 rounded-full bg-slate-50 hover:bg-slate-100 flex items-center justify-center text-slate-500 hover:text-slate-900 transition-colors"
-                >
-                  <X size={18} />
-                </button>
+      {/* Full Inline Workspace Panel (replaces fixed slide-over drawer) */}
+      {isOpen && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="max-w-4xl w-full mx-auto space-y-5 pb-10"
+        >
+          <div className="p-5 bg-white rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setIsOpen(false)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
+              >
+                <ArrowLeft size={14} /> Volver
+              </button>
+              <div>
+                <h2 className="font-extrabold text-slate-900 text-base flex items-center gap-2">
+                  <BellRing size={18} className="text-emerald-500" /> Control y Monitoreo
+                </h2>
+                <p className="text-[11px] text-slate-400 mt-0.5">Alertas de sistema y marcadores favoritos en tiempo real</p>
               </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsOpen(false)}
+              className="px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 transition-colors cursor-pointer"
+            >
+              Cerrar
+            </button>
+          </div>
+
+          <div className="bg-white rounded-3xl border border-slate-200/80 overflow-hidden flex flex-col">
 
               {/* Tab Selector */}
               <div className="px-6 bg-white flex border-b border-slate-100">
@@ -727,10 +694,9 @@ export default function NotificationManager({ currentUser, onViewChange, hideFlo
                   </>
                 )}
               </div>
-            </motion.div>
-          </>
-        )}
-      </AnimatePresence>
+          </div>
+        </motion.div>
+      )}
     </>
   );
 }

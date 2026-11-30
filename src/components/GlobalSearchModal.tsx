@@ -14,7 +14,8 @@ import {
   ArrowRight,
   Sparkles,
   Command,
-  DollarSign
+  DollarSign,
+  ArrowLeft
 } from 'lucide-react';
 import { useRestaurantData } from '../hooks/useRestaurantData';
 import { useCurrency } from '../context/CurrencyContext';
@@ -302,56 +303,60 @@ export default function GlobalSearchModal({ isOpen, onClose, onViewChange }: Glo
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, results, selectedIndex]);
 
+  if (!isOpen) return null;
+
   return (
-    <AnimatePresence>
-      {isOpen && (
-        <div className="fixed inset-0 z-[100] flex items-start justify-center pt-16 sm:pt-24 px-4 bg-slate-950/60 backdrop-blur-md">
-          {/* Backdrop Click */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
+    <motion.div
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      className="max-w-4xl w-full mx-auto space-y-5 pb-10"
+    >
+      <div className="flex items-center justify-between gap-4 bg-white px-5 py-4 rounded-2xl border border-slate-200/80 shadow-xs">
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
             onClick={onClose}
-            className="absolute inset-0"
-          />
-
-          {/* Modal Container */}
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95, y: -20 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: -20 }}
-            transition={{ duration: 0.15 }}
-            className="relative w-full max-w-2xl bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden z-10 flex flex-col max-h-[80vh]"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
           >
-            {/* Search Input Bar */}
-            <div className="flex items-center gap-3 px-6 py-4 border-b border-slate-200/80 bg-slate-50/50">
-              <Search className="w-5 h-5 text-indigo-600 shrink-0" />
-              <input
-                ref={inputRef}
-                type="text"
-                value={searchTerm}
-                onChange={(e) => {
-                  setSearchTerm(e.target.value);
-                  setSelectedIndex(0);
-                }}
-                placeholder="Busca platillos, clientes, personal, CxC, CxP, ajustes..."
-                className="w-full bg-transparent text-base sm:text-lg font-medium text-slate-900 placeholder:text-slate-400 outline-none"
-              />
-              {searchTerm && (
-                <button
-                  onClick={() => setSearchTerm('')}
-                  className="p-1 hover:bg-slate-200 rounded-full text-slate-400 hover:text-slate-600 transition-colors"
-                >
-                  <X size={18} />
-                </button>
-              )}
-              <kbd className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-[10px] font-mono font-bold text-slate-400 shadow-2xs">
-                ESC
-              </kbd>
-            </div>
+            <ArrowLeft size={14} /> Volver
+          </button>
+          <div>
+            <h2 className="text-base font-black text-slate-900">Buscador Global</h2>
+            <p className="text-[11px] text-slate-400">Encuentra platos, clientes, personal, facturas y ajustes al instante.</p>
+          </div>
+        </div>
+        <kbd className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 bg-slate-50 border border-slate-200 rounded-lg text-[10px] font-mono font-bold text-slate-400">
+          ESC
+        </kbd>
+      </div>
 
-            {/* Results Content */}
-            <div className="overflow-y-auto p-3 space-y-1 divide-y divide-slate-100 flex-1 min-h-[220px]">
+      <div className="w-full bg-white rounded-3xl border border-slate-200/80 overflow-hidden flex flex-col">
+        {/* Search Input Bar */}
+        <div className="flex items-center gap-3 px-6 py-4 border-b border-slate-200/80 bg-slate-50/50">
+          <Search className="w-5 h-5 text-indigo-600 shrink-0" />
+          <input
+            ref={inputRef}
+            type="text"
+            value={searchTerm}
+            onChange={(e) => {
+              setSearchTerm(e.target.value);
+              setSelectedIndex(0);
+            }}
+            placeholder="Busca platillos, clientes, personal, CxC, CxP, ajustes..."
+            className="w-full bg-transparent text-base sm:text-lg font-medium text-slate-900 placeholder:text-slate-400 outline-none"
+          />
+          {searchTerm && (
+            <button
+              onClick={() => setSearchTerm('')}
+              className="p-1 hover:bg-slate-200 rounded-full text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
+            >
+              <X size={18} />
+            </button>
+          )}
+        </div>
+
+        {/* Results Content */}
+        <div className="p-3 sm:p-4 space-y-1 divide-y divide-slate-100 min-h-[260px]">
               {q.length === 0 ? (
                 <div className="py-12 text-center space-y-3">
                   <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto border border-indigo-100 shadow-2xs">
@@ -432,25 +437,23 @@ export default function GlobalSearchModal({ isOpen, onClose, onViewChange }: Glo
                   );
                 })
               )}
-            </div>
-
-            {/* Footer Bar */}
-            <div className="px-6 py-3 bg-slate-50 border-t border-slate-200/80 flex items-center justify-between text-[11px] font-medium text-slate-500">
-              <div className="flex items-center gap-4">
-                <span className="flex items-center gap-1">
-                  <kbd className="px-1.5 py-0.5 bg-white border border-slate-200 rounded font-mono font-bold text-slate-600 shadow-2xs">↑↓</kbd> Navegar
-                </span>
-                <span className="flex items-center gap-1">
-                  <kbd className="px-1.5 py-0.5 bg-white border border-slate-200 rounded font-mono font-bold text-slate-600 shadow-2xs">↵</kbd> Seleccionar
-                </span>
-              </div>
-              <div>
-                <span className="text-slate-400 font-semibold">{results.length} resultados</span>
-              </div>
-            </div>
-          </motion.div>
         </div>
-      )}
-    </AnimatePresence>
+
+        {/* Footer Bar */}
+        <div className="px-6 py-3 bg-slate-50 border-t border-slate-200/80 flex items-center justify-between text-[11px] font-medium text-slate-500">
+          <div className="flex items-center gap-4">
+            <span className="flex items-center gap-1">
+              <kbd className="px-1.5 py-0.5 bg-white border border-slate-200 rounded font-mono font-bold text-slate-600 shadow-2xs">↑↓</kbd> Navegar
+            </span>
+            <span className="flex items-center gap-1">
+              <kbd className="px-1.5 py-0.5 bg-white border border-slate-200 rounded font-mono font-bold text-slate-600 shadow-2xs">↵</kbd> Seleccionar
+            </span>
+          </div>
+          <div>
+            <span className="text-slate-400 font-semibold">{results.length} resultados</span>
+          </div>
+        </div>
+      </div>
+    </motion.div>
   );
 }

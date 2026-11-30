@@ -5739,73 +5739,71 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
         )}
       </AnimatePresence>
 
-      {/* Full Resolution Receipt Image Modal */}
-      <AnimatePresence>
-        {viewingReceiptModal && (
-          <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-[100] p-4">
-            <motion.div 
-              initial={{ scale: 0.9, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.9, opacity: 0 }}
-              className="bg-white rounded-3xl p-4 max-w-lg w-full relative shadow-2xl space-y-3"
-            >
-              <div className="flex justify-between items-center border-b border-slate-100 pb-2">
-                <h3 className="font-bold text-sm text-slate-800 flex items-center gap-1.5">
-                  🧾 Comprobante de Pago
-                </h3>
-                <button 
+      {/* Full Resolution Receipt Image Inline View */}
+      {viewingReceiptModal && (
+        <div className="absolute inset-0 z-[100] bg-[#F8F9FA] flex flex-col overflow-y-auto p-4 sm:p-8">
+          <div className="max-w-3xl w-full mx-auto space-y-5">
+            <div className="flex items-center justify-between gap-4 bg-white px-5 py-4 rounded-2xl border border-slate-200/80 shadow-xs">
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
                   onClick={() => setViewingReceiptModal(null)}
-                  className="p-1 rounded-full hover:bg-slate-100 text-slate-400 hover:text-slate-700 transition-colors"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
                 >
-                  <X size={18} />
+                  <ArrowLeft size={14} /> Volver
                 </button>
+                <h3 className="font-bold text-sm text-slate-800 flex items-center gap-1.5">
+                  Comprobante de Pago
+                </h3>
               </div>
-              <div className="max-h-[75vh] overflow-auto rounded-2xl border border-slate-200 bg-slate-950 flex items-center justify-center p-2">
-                <img src={viewingReceiptModal} alt="Comprobante de Pago" className="max-w-full max-h-[70vh] object-contain rounded-xl" />
-              </div>
-              <button 
+              <button
+                type="button"
                 onClick={() => setViewingReceiptModal(null)}
-                className="w-full bg-black text-white font-bold py-2.5 rounded-xl text-xs cursor-pointer"
+                className="bg-black text-white font-bold px-4 py-2 rounded-xl text-xs cursor-pointer"
               >
                 Cerrar
               </button>
-            </motion.div>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-slate-950 flex items-center justify-center p-4">
+              <img src={viewingReceiptModal} alt="Comprobante de Pago" className="max-w-full max-h-[75vh] object-contain rounded-xl" />
+            </div>
           </div>
-        )}
-      </AnimatePresence>
-      {/* Thermal Receipt Ticket Modal (POS) */}
-      <AnimatePresence>
-        {(viewingTicketData || isLoadingTicket) && (
-          <div
-            className="fixed inset-0 bg-slate-950/75 backdrop-blur-sm z-[250] overflow-y-auto overflow-x-hidden scrollbar-none p-3 sm:p-6 flex items-start justify-center"
-            onClick={() => {
-              if (!isLoadingTicket) setViewingTicketData(null);
-            }}
-          >
-            <motion.div
-              initial={{ opacity: 0, scale: 0.96, y: 12 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: 12 }}
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md my-auto"
-            >
-              {isLoadingTicket && !viewingTicketData ? (
-                <div className="bg-white rounded-3xl p-8 text-center shadow-2xl border border-slate-100">
-                  <div className="w-9 h-9 border-4 border-slate-200 border-t-slate-900 rounded-full animate-spin mx-auto mb-3" />
-                  <p className="text-sm font-bold text-slate-700">Generando ticket de la cuenta...</p>
-                </div>
-              ) : viewingTicketData ? (
-                <ThermalReceiptTicket
-                  data={viewingTicketData}
-                  settings={settings}
-                  exchangeRate={exchangeRate}
-                  onClose={() => setViewingTicketData(null)}
-                />
-              ) : null}
-            </motion.div>
+        </div>
+      )}
+
+      {/* Thermal Receipt Ticket Inline View (POS) */}
+      {(viewingTicketData || isLoadingTicket) && (
+        <div className="absolute inset-0 z-[110] bg-[#F8F9FA] overflow-y-auto overflow-x-hidden p-4 sm:p-8">
+          <div className="max-w-lg w-full mx-auto space-y-5 pb-10">
+            <div className="flex items-center justify-between gap-4 bg-white px-5 py-3.5 rounded-2xl border border-slate-200/80 shadow-xs print:hidden">
+              <button
+                type="button"
+                onClick={() => {
+                  if (!isLoadingTicket) setViewingTicketData(null);
+                }}
+                disabled={isLoadingTicket}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
+              >
+                <ArrowLeft size={14} /> Volver
+              </button>
+              <span className="text-xs font-extrabold uppercase tracking-wider text-slate-500">Ticket de Venta POS</span>
+            </div>
+            {isLoadingTicket && !viewingTicketData ? (
+              <div className="bg-white rounded-3xl p-8 text-center border border-slate-200/80">
+                <div className="w-9 h-9 border-4 border-slate-200 border-t-slate-900 rounded-full animate-spin mx-auto mb-3" />
+                <p className="text-sm font-bold text-slate-700">Generando ticket de la cuenta...</p>
+              </div>
+            ) : viewingTicketData ? (
+              <ThermalReceiptTicket
+                data={viewingTicketData}
+                settings={settings}
+                exchangeRate={exchangeRate}
+                onClose={() => setViewingTicketData(null)}
+              />
+            ) : null}
           </div>
-        )}
-      </AnimatePresence>
+        </div>
+      )}
     </div>
   );
 }

@@ -25,7 +25,8 @@ import {
   Sparkles,
   ArrowRight,
   ShieldCheck,
-  LogOut
+  LogOut,
+  ArrowLeft
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { playClickSound, playCashSound, playSuccessSound, playErrorSound } from '../lib/audio';
@@ -225,6 +226,8 @@ export default function DeliveryDriverView({ currentUser, onViewChange }: Delive
         </div>
       </div>
 
+      {!confirmingPaymentSession && (
+        <>
       {/* Primary Toggle Tabs (Large Touch Hitboxes) */}
       <div className="grid grid-cols-2 gap-2 bg-slate-100 p-1.5 rounded-2xl border border-slate-200/80">
         <button
@@ -503,107 +506,107 @@ export default function DeliveryDriverView({ currentUser, onViewChange }: Delive
           </div>
         </div>
       )}
+        </>
+      )}
 
-      {/* MODAL / BOTTOM SHEET: DECLARAR COBRO AL ENTREGAR */}
-      <AnimatePresence>
-        {confirmingPaymentSession && (
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-            <motion.div
-              initial={{ y: '100%', opacity: 0 }}
-              animate={{ y: 0, opacity: 1 }}
-              exit={{ y: '100%', opacity: 0 }}
-              transition={{ type: 'spring', damping: 28, stiffness: 300 }}
-              className="bg-white rounded-t-[32px] sm:rounded-[32px] p-6 w-full max-w-md shadow-2xl space-y-5 border border-slate-100"
-            >
-              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                <div>
-                  <span className="text-[10px] font-black uppercase text-amber-700 bg-amber-50 px-2.5 py-0.5 rounded-full">
-                    Cobro en Calle
-                  </span>
-                  <h3 className="font-black text-lg text-slate-900 mt-1">Declarar Cobro de Pedido</h3>
-                </div>
-                <button
-                  onClick={() => setConfirmingPaymentSession(null)}
-                  className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center cursor-pointer"
-                >
-                  <X size={16} />
-                </button>
-              </div>
-
-              {/* Amount to collect display */}
-              <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200/80 text-center">
-                <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">Monto a Cobrar</span>
-                <div className="text-3xl font-black text-slate-900 font-mono mt-0.5">
-                  {formatPrice(Number(confirmingPaymentSession.totalAmount || 0))}
-                </div>
-                <div className="text-xs font-bold text-slate-500 font-mono mt-1">
-                  {formatBs(toBolivares(Number(confirmingPaymentSession.totalAmount || 0)))}
-                </div>
-              </div>
-
-              {/* Payment Method Selector */}
-              <div className="space-y-2">
-                <label className="text-[10px] font-black uppercase text-slate-400 block tracking-wider">
-                  ¿Cómo te pagó el cliente?
-                </label>
-                <div className="grid grid-cols-3 gap-2">
-                  {[
-                    { id: 'cash_usd', label: `Efectivo ${activeCurrency}`, icon: '💵' },
-                    { id: 'cash_bs', label: 'Efectivo Bs.', icon: '🇻🇪' },
-                    { id: 'pago_movil', label: 'Pago Móvil', icon: '📱' }
-                  ].map(m => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => setCollectedMethod(m.id as any)}
-                      className={`p-3 rounded-2xl text-xs font-bold border transition-all text-center flex flex-col items-center gap-1 cursor-pointer ${
-                        collectedMethod === m.id
-                          ? 'bg-slate-900 text-white border-slate-900 shadow-md'
-                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                      }`}
-                    >
-                      <span className="text-base">{m.icon}</span>
-                      <span className="text-[10px] leading-tight">{m.label}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Reference input if pago móvil */}
-              {collectedMethod === 'pago_movil' && (
-                <div>
-                  <label className="text-[10px] font-black uppercase text-slate-400 block mb-1">
-                    Últimos 4 o 6 dígitos de Referencia:
-                  </label>
-                  <input
-                    type="text"
-                    value={collectedRefInput}
-                    onChange={(e) => setCollectedRefInput(e.target.value)}
-                    placeholder="Ej. 849201"
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-xs font-bold outline-none focus:border-black font-mono"
-                  />
-                </div>
-              )}
-
-              {/* Submit Button */}
+      {/* INLINE FULL-SCREEN VIEW: DECLARAR COBRO AL ENTREGAR */}
+      {confirmingPaymentSession && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="bg-white rounded-3xl p-5 sm:p-6 w-full shadow-xs space-y-5 border border-slate-200/80"
+        >
+          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+            <div className="flex items-center gap-3">
               <button
                 type="button"
-                onClick={() => executeCompleteDelivery(
-                  confirmingPaymentSession, 
-                  collectedMethod, 
-                  Number(collectedAmountInput) || confirmingPaymentSession.totalAmount || 0, 
-                  collectedRefInput
-                )}
-                disabled={isSubmittingDelivery}
-                className="w-full py-4 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-2xl text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/30 transition-all cursor-pointer disabled:opacity-50 min-h-[50px]"
+                onClick={() => setConfirmingPaymentSession(null)}
+                className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors cursor-pointer"
               >
-                <CheckCircle2 size={18} />
-                <span>{isSubmittingDelivery ? 'Registrando...' : 'Confirmar Cobro y Entrega'}</span>
+                <ArrowLeft size={15} />
+                <span>Volver</span>
               </button>
-            </motion.div>
+              <div>
+                <span className="text-[10px] font-black uppercase text-amber-700 bg-amber-50 px-2.5 py-0.5 rounded-full">
+                  Cobro en Calle
+                </span>
+                <h3 className="font-black text-lg text-slate-900 mt-0.5">Declarar Cobro de Pedido</h3>
+              </div>
+            </div>
           </div>
-        )}
-      </AnimatePresence>
+
+          {/* Amount to collect display */}
+          <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200/80 text-center">
+            <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">Monto a Cobrar</span>
+            <div className="text-3xl font-black text-slate-900 font-mono mt-0.5">
+              {formatPrice(Number(confirmingPaymentSession.totalAmount || 0))}
+            </div>
+            <div className="text-xs font-bold text-slate-500 font-mono mt-1">
+              {formatBs(toBolivares(Number(confirmingPaymentSession.totalAmount || 0)))}
+            </div>
+          </div>
+
+          {/* Payment Method Selector */}
+          <div className="space-y-2">
+            <label className="text-[10px] font-black uppercase text-slate-400 block tracking-wider">
+              ¿Cómo te pagó el cliente?
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              {[
+                { id: 'cash_usd', label: `Efectivo ${activeCurrency}`, icon: '💵' },
+                { id: 'cash_bs', label: 'Efectivo Bs.', icon: '🇻🇪' },
+                { id: 'pago_movil', label: 'Pago Móvil', icon: '📱' }
+              ].map(m => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setCollectedMethod(m.id as any)}
+                  className={`p-3 rounded-2xl text-xs font-bold border transition-all text-center flex flex-col items-center gap-1 cursor-pointer ${
+                    collectedMethod === m.id
+                      ? 'bg-slate-900 text-white border-slate-900 shadow-md'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  <span className="text-base">{m.icon}</span>
+                  <span className="text-[10px] leading-tight">{m.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Reference input if pago móvil */}
+          {collectedMethod === 'pago_movil' && (
+            <div>
+              <label className="text-[10px] font-black uppercase text-slate-400 block mb-1">
+                Últimos 4 o 6 dígitos de Referencia:
+              </label>
+              <input
+                type="text"
+                value={collectedRefInput}
+                onChange={(e) => setCollectedRefInput(e.target.value)}
+                placeholder="Ej. 849201"
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-xs font-bold outline-none focus:border-black font-mono"
+              />
+            </div>
+          )}
+
+          {/* Submit Button */}
+          <button
+            type="button"
+            onClick={() => executeCompleteDelivery(
+              confirmingPaymentSession, 
+              collectedMethod, 
+              Number(collectedAmountInput) || confirmingPaymentSession.totalAmount || 0, 
+              collectedRefInput
+            )}
+            disabled={isSubmittingDelivery}
+            className="w-full py-4 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-2xl text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/30 transition-all cursor-pointer disabled:opacity-50 min-h-[50px]"
+          >
+            <CheckCircle2 size={18} />
+            <span>{isSubmittingDelivery ? 'Registrando...' : 'Confirmar Cobro y Entrega'}</span>
+          </button>
+        </motion.div>
+      )}
     </div>
   );
 }

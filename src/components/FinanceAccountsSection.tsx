@@ -21,6 +21,7 @@ import {
   getPaymentMethodDisplayName
 } from '../lib/financeAccounts';
 import {
+  ArrowLeft,
   ArrowLeftRight,
   ArrowRight,
   ArrowUpRight,
@@ -390,6 +391,8 @@ export default function FinanceAccountsSection({
         )}
       </AnimatePresence>
 
+      {!(isTransferOpen || isAccountModalOpen || inspectingAccount) && (
+        <>
       {/* Treasury Header & Primary Actions (Reference Frame 005 light white card) */}
       <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-2xs space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -750,38 +753,35 @@ export default function FinanceAccountsSection({
           </div>
         )}
       </div>
+        </>
+      )}
 
-      {/* MODAL 1: TRANSFER BETWEEN ACCOUNTS */}
-      <AnimatePresence>
-        {isTransferOpen && (
-          <div
-            className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto"
-            onClick={() => setIsTransferOpen(false)}
-          >
-            <motion.div
-              initial={{ opacity: 0, scale: 0.96 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.96 }}
-              transition={{ duration: 0.16 }}
-              onClick={e => e.stopPropagation()}
-              className="bg-white rounded-[28px] max-w-lg w-full p-6 sm:p-7 shadow-2xl border border-slate-200 space-y-5 my-auto"
-            >
-              <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-4">
-                <div>
-                  <h3 className="text-lg font-black text-slate-950">
-                    Transferir entre Cuentas
-                  </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Mueve fondos entre cajas, bancos o billeteras sin duplicar ventas ni gastos.
-                  </p>
-                </div>
-                <button
-                  onClick={() => setIsTransferOpen(false)}
-                  className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl cursor-pointer"
-                >
-                  <X size={16} />
-                </button>
+      {/* TRANSFER BETWEEN ACCOUNTS INLINE VIEW */}
+      {isTransferOpen && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-5 max-w-2xl mx-auto w-full"
+        >
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setIsTransferOpen(false)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold transition-colors cursor-pointer"
+              >
+                <ArrowLeft size={14} /> Volver
+              </button>
+              <div>
+                <h3 className="text-base sm:text-lg font-black text-slate-950">Transferir entre Cuentas</h3>
+                <p className="text-xs text-slate-500">
+                  Mueve fondos entre cajas, bancos o billeteras sin duplicar ventas ni gastos.
+                </p>
               </div>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-6 space-y-5">
 
               <form onSubmit={handleSubmitTransfer} className="space-y-4">
                 {/* Origin & Destination Selectors with Swap */}
@@ -986,42 +986,38 @@ export default function FinanceAccountsSection({
                   </button>
                 </div>
               </form>
-            </motion.div>
           </div>
-        )}
-      </AnimatePresence>
+        </motion.div>
+      )}
 
-      {/* MODAL 2: CREATE / EDIT ACCOUNT */}
-      <AnimatePresence>
-        {isAccountModalOpen && (
-          <div
-            className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto"
-            onClick={() => setIsAccountModalOpen(false)}
-          >
-            <motion.div
-              initial={{ opacity: 0, scale: 0.96 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.96 }}
-              transition={{ duration: 0.16 }}
-              onClick={e => e.stopPropagation()}
-              className="bg-white rounded-[28px] max-w-lg w-full p-6 sm:p-7 shadow-2xl border border-slate-200 space-y-5 my-auto"
-            >
-              <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-4">
-                <div>
-                  <h3 className="text-lg font-black text-slate-950">
-                    {editingAccount ? 'Editar Cuenta de Tesorería' : 'Nueva Cuenta de Tesorería'}
-                  </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Asocia uno o varios métodos de pago para acumular cobros automáticamente, o déjala libre como bóveda/banco receptor.
-                  </p>
-                </div>
-                <button
-                  onClick={() => setIsAccountModalOpen(false)}
-                  className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl cursor-pointer"
-                >
-                  <X size={16} />
-                </button>
+      {/* CREATE / EDIT ACCOUNT INLINE VIEW */}
+      {isAccountModalOpen && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-5 max-w-2xl mx-auto w-full"
+        >
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setIsAccountModalOpen(false)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold transition-colors cursor-pointer"
+              >
+                <ArrowLeft size={14} /> Volver
+              </button>
+              <div>
+                <h3 className="text-base sm:text-lg font-black text-slate-950">
+                  {editingAccount ? 'Editar Cuenta de Tesorería' : 'Nueva Cuenta de Tesorería'}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Asocia métodos de pago para acumular cobros automáticamente o úsala como bóveda/banco receptor.
+                </p>
               </div>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-6 space-y-5">
 
               <form onSubmit={handleSaveAccount} className="space-y-4">
                 <div>
@@ -1178,72 +1174,66 @@ export default function FinanceAccountsSection({
                   </button>
                 </div>
               </form>
-            </motion.div>
           </div>
-        )}
-      </AnimatePresence>
+        </motion.div>
+      )}
 
-      {/* MODAL 3: ACCOUNT MOVEMENTS LEDGER */}
-      <AnimatePresence>
-        {inspectingAccount && (
-          <div
-            className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto"
-            onClick={() => setInspectingAccountId(null)}
-          >
-            <motion.div
-              initial={{ opacity: 0, scale: 0.96 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.96 }}
-              transition={{ duration: 0.16 }}
-              onClick={e => e.stopPropagation()}
-              className="bg-white rounded-[28px] max-w-2xl w-full p-6 sm:p-7 shadow-2xl border border-slate-200 space-y-5 max-h-[88vh] flex flex-col"
-            >
-              <div className="flex items-start justify-between gap-4 border-b border-slate-100 pb-4 shrink-0">
-                <div>
-                  <div className="text-xs font-semibold text-slate-500">
-                    Extracto de Cuenta · {inspectingAccount.bankOrDetail || ACCOUNT_TYPE_META[inspectingAccount.type]?.label}
-                  </div>
-                  <h3 className="text-xl font-black text-slate-950 mt-0.5">
-                    {inspectingAccount.name}
-                  </h3>
-                  <div className="flex items-baseline gap-3 mt-2 font-mono tabular-nums">
-                    <span className="text-xl font-black text-emerald-700">
-                      {inspectingAccount.displayCurrency === 'VES'
-                        ? formatBs(toBolivares(inspectingAccount.realBalance))
-                        : formatPrice(inspectingAccount.realBalance)}
-                    </span>
-                    <span className="text-xs text-slate-500">
-                      (
-                      {inspectingAccount.displayCurrency === 'VES'
-                        ? formatPrice(inspectingAccount.realBalance)
-                        : formatBs(toBolivares(inspectingAccount.realBalance))}
-                      )
-                    </span>
-                  </div>
+      {/* ACCOUNT MOVEMENTS LEDGER INLINE VIEW */}
+      {inspectingAccount && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-5 w-full"
+        >
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setInspectingAccountId(null)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold transition-colors cursor-pointer"
+              >
+                <ArrowLeft size={14} /> Volver
+              </button>
+              <div>
+                <div className="text-xs font-semibold text-slate-500">
+                  Extracto de Cuenta · {inspectingAccount.bankOrDetail || ACCOUNT_TYPE_META[inspectingAccount.type]?.label}
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    onClick={() => {
-                      const id = inspectingAccount.id;
-                      setInspectingAccountId(null);
-                      openTransferModal(id);
-                    }}
-                    disabled={computedAccounts.length < 2}
-                    className="px-3.5 py-2 bg-slate-950 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
-                  >
-                    <ArrowLeftRight size={13} />
-                    <span>Transferir</span>
-                  </button>
-                  <button
-                    onClick={() => setInspectingAccountId(null)}
-                    className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl cursor-pointer"
-                  >
-                    <X size={16} />
-                  </button>
-                </div>
+                <h3 className="text-lg sm:text-xl font-black text-slate-950">
+                  {inspectingAccount.name}
+                </h3>
               </div>
+            </div>
 
-              <div className="overflow-y-auto flex-1 pr-1">
+            <div className="flex items-center gap-4">
+              <div className="text-right font-mono tabular-nums">
+                <span className="text-lg sm:text-xl font-black text-emerald-700 block">
+                  {inspectingAccount.displayCurrency === 'VES'
+                    ? formatBs(toBolivares(inspectingAccount.realBalance))
+                    : formatPrice(inspectingAccount.realBalance)}
+                </span>
+                <span className="text-xs text-slate-500">
+                  {inspectingAccount.displayCurrency === 'VES'
+                    ? formatPrice(inspectingAccount.realBalance)
+                    : formatBs(toBolivares(inspectingAccount.realBalance))}
+                </span>
+              </div>
+              <button
+                onClick={() => {
+                  const id = inspectingAccount.id;
+                  setInspectingAccountId(null);
+                  openTransferModal(id);
+                }}
+                disabled={computedAccounts.length < 2}
+                className="px-3.5 py-2 btn-brand rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+              >
+                <ArrowLeftRight size={13} />
+                <span>Transferir</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-6">
+              <div>
                 {inspectingAccount.movements.length === 0 ? (
                   <div className="py-12 text-center text-xs text-slate-500">
                     Esta cuenta todavía no registra movimientos (saldo actual = saldo inicial de{' '}
@@ -1319,10 +1309,9 @@ export default function FinanceAccountsSection({
                   </div>
                 )}
               </div>
-            </motion.div>
           </div>
-        )}
-      </AnimatePresence>
+        </motion.div>
+      )}
     </div>
   );
 }

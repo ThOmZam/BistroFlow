@@ -672,6 +672,8 @@ export default function PersonalView() {
 
   return (
     <div className="w-full space-y-5 pb-20" id="personal-dashboard-view">
+      {!(adminPreviewPhoto || isAddingEmployee || isEditing || (isAddingBonus && selectedEmployee) || isAddingSchedule || isEditingSchedule) && (
+        <>
       <ERPPageHeader
         icon={<Users size={20} />}
         title="Personal & Nómina"
@@ -1215,41 +1217,6 @@ export default function PersonalView() {
                     </table>
                   </div>
                 </div>
-
-                {/* Lightbox Photo Preview Modal for Admins */}
-                {adminPreviewPhoto && (
-                  <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm">
-                    <motion.div 
-                      initial={{ scale: 0.95, opacity: 0 }}
-                      animate={{ scale: 1, opacity: 1 }}
-                      className="bg-white rounded-3xl overflow-hidden max-w-sm w-full border border-slate-100 shadow-2xl"
-                    >
-                      <div className="p-4 border-b border-slate-100 flex justify-between items-center bg-slate-50">
-                        <h5 className="font-extrabold text-xs text-slate-900 tracking-tight leading-none">
-                          {adminPreviewPhoto.title}
-                        </h5>
-                        <button 
-                          onClick={() => setAdminPreviewPhoto(null)}
-                          className="text-xs bg-slate-200 hover:bg-slate-300 text-slate-700 font-black px-2.5 py-1 rounded-xl transition-all"
-                        >
-                          Cerrar
-                        </button>
-                      </div>
-                      
-                      <div className="aspect-[4/3] w-full bg-slate-950 overflow-hidden relative">
-                        <img src={adminPreviewPhoto.url} alt="Foto de Verificación" className="w-full h-full object-cover" />
-                        <div className="absolute bottom-3 right-3 bg-black/65 backdrop-blur-sm px-2.5 py-1 rounded-lg text-[9px] font-bold text-emerald-400 uppercase tracking-widest">
-                          Captura Biométrica OK
-                        </div>
-                      </div>
-                      
-                      <div className="p-4 bg-slate-50 text-[10px] text-slate-500 font-semibold flex items-center gap-2">
-                        <CheckCircle2 size={14} className="text-emerald-500" />
-                        <span>Validación de seguridad correcta para evitar suplantaciones.</span>
-                      </div>
-                    </motion.div>
-                  </div>
-                )}
               </motion.div>
             )}
           </>
@@ -1699,48 +1666,72 @@ export default function PersonalView() {
           </motion.div>
         )}
       </div>
+        </>
+      )}
 
-      {/* REGISTRATION MODAL OVERLAY */}
-      <AnimatePresence>
-        {isAddingEmployee && (
-          <div className="fixed inset-0 z-50 flex items-stretch md:items-center justify-center p-0 md:p-4">
-            {/* Backdrop */}
-            <motion.div 
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setIsAddingEmployee(false)}
-              className="absolute inset-0 bg-black/60 backdrop-blur-sm hidden md:block"
-            />
+      {/* ADMIN PHOTO VERIFICATION INLINE VIEW */}
+      {adminPreviewPhoto && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-5 max-w-xl mx-auto w-full"
+        >
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setAdminPreviewPhoto(null)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold transition-colors cursor-pointer"
+              >
+                <ArrowLeft size={14} /> Volver a Asistencia
+              </button>
+              <h5 className="font-extrabold text-sm text-slate-900 tracking-tight">
+                {adminPreviewPhoto.title}
+              </h5>
+            </div>
+          </div>
 
-            {/* Modal Box */}
-            <motion.div 
-              initial={{ opacity: 0, y: 15 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 15 }}
-              className="bg-white rounded-none md:rounded-[32px] border-0 md:border md:border-slate-100 shadow-2xl w-full h-full md:h-auto md:max-w-lg overflow-hidden z-10 flex flex-col md:max-h-[90vh]"
-            >
-              {/* Header */}
-              <div className="bg-slate-900 text-white p-6 flex justify-between items-center shrink-0">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 bg-white/10 rounded-2xl flex items-center justify-center">
-                    <UserPlus size={18} className="text-white" />
-                  </div>
-                  <div>
-                    <h3 className="font-black text-base text-white">Registrar Ficha de Personal</h3>
-                    <p className="text-slate-400 text-[11px]">Agrega un nuevo colaborador y genera sus credenciales PIN</p>
-                  </div>
-                </div>
-                <button 
-                  onClick={() => setIsAddingEmployee(false)}
-                  className="p-1.5 hover:bg-white/10 rounded-xl transition-colors text-slate-300"
-                >
-                  <X size={18} />
-                </button>
+          <div className="bg-white rounded-2xl overflow-hidden border border-slate-200/80">
+            <div className="aspect-[4/3] w-full bg-slate-950 overflow-hidden relative">
+              <img src={adminPreviewPhoto.url} alt="Foto de Verificación" className="w-full h-full object-cover" />
+              <div className="absolute bottom-3 right-3 bg-black/65 backdrop-blur-sm px-2.5 py-1 rounded-lg text-[9px] font-bold text-emerald-400 uppercase tracking-widest">
+                Captura Biométrica OK
               </div>
+            </div>
+            <div className="p-4 bg-slate-50 text-xs text-slate-600 font-semibold flex items-center gap-2">
+              <CheckCircle2 size={14} className="text-emerald-500" />
+              <span>Validación de seguridad correcta para evitar suplantaciones.</span>
+            </div>
+          </div>
+        </motion.div>
+      )}
 
+      {/* REGISTRATION INLINE VIEW */}
+      {isAddingEmployee && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-5 max-w-2xl mx-auto w-full"
+        >
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setIsAddingEmployee(false)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold transition-colors cursor-pointer"
+              >
+                <ArrowLeft size={14} /> Volver a Personal
+              </button>
+              <div>
+                <h3 className="font-black text-base text-slate-900">Registrar Ficha de Personal</h3>
+                <p className="text-slate-400 text-xs">Agrega un nuevo colaborador y genera sus credenciales PIN</p>
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden">
               {/* Form Body */}
-              <form onSubmit={handleAddEmployee} className="p-6 overflow-y-auto space-y-4 flex-1 pb-16">
+              <form onSubmit={handleAddEmployee} className="p-5 sm:p-6 space-y-4">
                 
                 <div>
                   <label className="block text-[10px] uppercase font-black text-slate-400 mb-1.5">Nombre Completo *</label>
@@ -1897,52 +1888,36 @@ export default function PersonalView() {
                 </button>
 
               </form>
-            </motion.div>
           </div>
-        )}
-      </AnimatePresence>
+        </motion.div>
+      )}
 
-      {/* EDITING MODAL OVERLAY */}
-      <AnimatePresence>
-        {isEditing && (
-          <div className="fixed inset-0 z-50 flex items-stretch md:items-center justify-center p-0 md:p-4">
-            {/* Backdrop */}
-            <motion.div 
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setIsEditing(false)}
-              className="absolute inset-0 bg-black/60 backdrop-blur-sm hidden md:block"
-            />
-
-            {/* Modal Box */}
-            <motion.div 
-              initial={{ opacity: 0, y: 15 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 15 }}
-              className="bg-white rounded-none md:rounded-[32px] border-0 md:border md:border-slate-100 shadow-2xl w-full h-full md:h-auto md:max-w-lg overflow-hidden z-10 flex flex-col md:max-h-[90vh]"
-            >
-              {/* Header */}
-              <div className="bg-slate-900 text-white p-6 flex justify-between items-center shrink-0">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 bg-white/10 rounded-2xl flex items-center justify-center">
-                    <Edit size={18} className="text-white" />
-                  </div>
-                  <div>
-                    <h3 className="font-black text-base text-white">Editar Ficha del Colaborador</h3>
-                    <p className="text-slate-400 text-[11px]">Modifica los datos profesionales y salariales registrados</p>
-                  </div>
-                </div>
-                <button 
-                  onClick={() => setIsEditing(false)}
-                  className="p-1.5 hover:bg-white/10 rounded-xl transition-colors text-slate-300"
-                >
-                  <X size={18} />
-                </button>
+      {/* EDITING INLINE VIEW */}
+      {isEditing && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-5 max-w-2xl mx-auto w-full"
+        >
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setIsEditing(false)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold transition-colors cursor-pointer"
+              >
+                <ArrowLeft size={14} /> Volver a Ficha
+              </button>
+              <div>
+                <h3 className="font-black text-base text-slate-900">Editar Ficha del Colaborador</h3>
+                <p className="text-slate-400 text-xs">Modifica los datos profesionales y salariales registrados</p>
               </div>
+            </div>
+          </div>
 
+          <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden">
               {/* Form Body */}
-              <form onSubmit={handleUpdateEmployee} className="p-6 overflow-y-auto space-y-4 flex-1 pb-16">
+              <form onSubmit={handleUpdateEmployee} className="p-5 sm:p-6 space-y-4">
                 
                 <div>
                   <label className="block text-[10px] uppercase font-black text-slate-400 mb-1.5">Nombre Completo *</label>
@@ -2086,52 +2061,36 @@ export default function PersonalView() {
                 </button>
 
               </form>
-            </motion.div>
           </div>
-        )}
-      </AnimatePresence>
+        </motion.div>
+      )}
 
-      {/* EXTRA BONUS REGISTRATION MODAL */}
-      <AnimatePresence>
-        {isAddingBonus && selectedEmployee && (
-          <div className="fixed inset-0 z-50 flex items-stretch md:items-center justify-center p-0 md:p-4">
-            {/* Backdrop */}
-            <motion.div 
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setIsAddingBonus(false)}
-              className="absolute inset-0 bg-black/60 backdrop-blur-sm hidden md:block"
-            />
-
-            {/* Modal Box */}
-            <motion.div 
-              initial={{ opacity: 0, y: 15 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 15 }}
-              className="bg-white rounded-none md:rounded-[32px] border-0 md:border md:border-slate-100 shadow-2xl max-w-md w-full h-full md:h-auto overflow-y-auto z-10 flex flex-col justify-between pb-[max(1.5rem,env(safe-area-inset-bottom))]"
-            >
-              {/* Header */}
-              <div className="bg-slate-900 text-white p-6 flex justify-between items-center shrink-0">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 bg-emerald-500/10 rounded-2xl flex items-center justify-center text-emerald-400">
-                    <DollarSign size={18} />
-                  </div>
-                  <div>
-                    <h3 className="font-black text-base text-white">Registrar Bono Extra</h3>
-                    <p className="text-slate-400 text-[11px]">Asignar compensación extraordinaria a {selectedEmployee.name}</p>
-                  </div>
-                </div>
-                <button 
-                  onClick={() => setIsAddingBonus(false)}
-                  className="p-1.5 hover:bg-white/10 rounded-xl transition-colors text-slate-300"
-                >
-                  <X size={18} />
-                </button>
+      {/* EXTRA BONUS REGISTRATION INLINE VIEW */}
+      {isAddingBonus && selectedEmployee && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-5 max-w-xl mx-auto w-full"
+        >
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setIsAddingBonus(false)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold transition-colors cursor-pointer"
+              >
+                <ArrowLeft size={14} /> Volver a Ficha
+              </button>
+              <div>
+                <h3 className="font-black text-base text-slate-900">Registrar Bono Extra</h3>
+                <p className="text-slate-400 text-xs">Asignar compensación extraordinaria a {selectedEmployee.name}</p>
               </div>
+            </div>
+          </div>
 
+          <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden">
               {/* Form Body */}
-              <form onSubmit={handleRegisterBonus} className="p-6 space-y-4">
+              <form onSubmit={handleRegisterBonus} className="p-5 sm:p-6 space-y-4">
                 
                 <div>
                   <label className="block text-[10px] uppercase font-black text-slate-400 mb-1.5">Monto del Bono ({currencySymbol} {activeCurrency}) *</label>
@@ -2171,48 +2130,35 @@ export default function PersonalView() {
                 </button>
 
               </form>
-            </motion.div>
           </div>
-        )}
-      </AnimatePresence>
+        </motion.div>
+      )}
 
-      {/* ADD SCHEDULE MODAL OVERLAY */}
-      <AnimatePresence>
-        {isAddingSchedule && (
-          <div className="fixed inset-0 z-50 flex items-stretch md:items-center justify-center p-0 md:p-4">
-            <motion.div 
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setIsAddingSchedule(false)}
-              className="absolute inset-0 bg-black/60 backdrop-blur-sm hidden md:block"
-            />
-
-            <motion.div 
-              initial={{ opacity: 0, y: 15 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 15 }}
-              className="bg-white rounded-none md:rounded-[32px] border-0 md:border md:border-slate-100 shadow-2xl max-w-md w-full h-full md:h-auto overflow-y-auto z-10 flex flex-col justify-between pb-[max(1.5rem,env(safe-area-inset-bottom))]"
-            >
-              <div className="bg-slate-900 text-white p-6 flex justify-between items-center shrink-0">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 bg-white/10 rounded-2xl flex items-center justify-center">
-                    <Clock size={18} className="text-white" />
-                  </div>
-                  <div>
-                    <h3 className="font-black text-base text-white">Crear Plantilla de Horario</h3>
-                    <p className="text-slate-400 text-[11px]">Define un nuevo turno de trabajo para el personal</p>
-                  </div>
-                </div>
-                <button 
-                  onClick={() => setIsAddingSchedule(false)}
-                  className="p-1.5 hover:bg-white/10 rounded-xl transition-colors text-slate-300"
-                >
-                  <X size={18} />
-                </button>
+      {/* ADD SCHEDULE INLINE VIEW */}
+      {isAddingSchedule && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-5 max-w-xl mx-auto w-full"
+        >
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setIsAddingSchedule(false)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold transition-colors cursor-pointer"
+              >
+                <ArrowLeft size={14} /> Volver a Horarios
+              </button>
+              <div>
+                <h3 className="font-black text-base text-slate-900">Crear Plantilla de Horario</h3>
+                <p className="text-slate-400 text-xs">Define un nuevo turno de trabajo para el personal</p>
               </div>
+            </div>
+          </div>
 
-              <form onSubmit={handleAddSchedule} className="p-6 space-y-4">
+          <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden">
+              <form onSubmit={handleAddSchedule} className="p-5 sm:p-6 space-y-4">
                 <div>
                   <label className="block text-[10px] uppercase font-black text-slate-400 mb-1.5">Nombre del Turno *</label>
                   <input 
@@ -2280,48 +2226,35 @@ export default function PersonalView() {
                   Guardar Horario
                 </button>
               </form>
-            </motion.div>
           </div>
-        )}
-      </AnimatePresence>
+        </motion.div>
+      )}
 
-      {/* EDIT SCHEDULE MODAL OVERLAY */}
-      <AnimatePresence>
-        {isEditingSchedule && (
-          <div className="fixed inset-0 z-50 flex items-stretch md:items-center justify-center p-0 md:p-4">
-            <motion.div 
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setIsEditingSchedule(null)}
-              className="absolute inset-0 bg-black/60 backdrop-blur-sm hidden md:block"
-            />
-
-            <motion.div 
-              initial={{ opacity: 0, y: 15 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 15 }}
-              className="bg-white rounded-none md:rounded-[32px] border-0 md:border md:border-slate-100 shadow-2xl max-w-md w-full h-full md:h-auto overflow-y-auto z-10 flex flex-col justify-between pb-[max(1.5rem,env(safe-area-inset-bottom))]"
-            >
-              <div className="bg-slate-900 text-white p-6 flex justify-between items-center shrink-0">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 bg-white/10 rounded-2xl flex items-center justify-center">
-                    <Edit size={18} className="text-white" />
-                  </div>
-                  <div>
-                    <h3 className="font-black text-base text-white">Editar Plantilla de Horario</h3>
-                    <p className="text-slate-400 text-[11px]">Modifica los días u horas del turno operativo</p>
-                  </div>
-                </div>
-                <button 
-                  onClick={() => setIsEditingSchedule(null)}
-                  className="p-1.5 hover:bg-white/10 rounded-xl transition-colors text-slate-300"
-                >
-                  <X size={18} />
-                </button>
+      {/* EDIT SCHEDULE INLINE VIEW */}
+      {isEditingSchedule && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-5 max-w-xl mx-auto w-full"
+        >
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setIsEditingSchedule(null)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold transition-colors cursor-pointer"
+              >
+                <ArrowLeft size={14} /> Volver a Horarios
+              </button>
+              <div>
+                <h3 className="font-black text-base text-slate-900">Editar Plantilla de Horario</h3>
+                <p className="text-slate-400 text-xs">Modifica los días u horas del turno operativo</p>
               </div>
+            </div>
+          </div>
 
-              <form onSubmit={handleUpdateSchedule} className="p-6 space-y-4">
+          <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden">
+              <form onSubmit={handleUpdateSchedule} className="p-5 sm:p-6 space-y-4">
                 <div>
                   <label className="block text-[10px] uppercase font-black text-slate-400 mb-1.5">Nombre del Turno *</label>
                   <input 
@@ -2389,10 +2322,9 @@ export default function PersonalView() {
                   Guardar Cambios
                 </button>
               </form>
-            </motion.div>
           </div>
-        )}
-      </AnimatePresence>
+        </motion.div>
+      )}
 
     </div>
   );

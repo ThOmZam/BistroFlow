@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
-import { Star, X, Check, Heart, Sparkles, MessageSquare } from 'lucide-react';
+import { motion } from 'motion/react';
+import { Star, ArrowLeft, Heart, Sparkles } from 'lucide-react';
 import { addDoc, collection } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { playSuccessSound } from '../lib/audio';
@@ -70,20 +70,25 @@ export default function FeedbackModal({ isOpen, onClose, tableName, customerName
   };
 
   return (
-    <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
-      <motion.div
-        initial={{ opacity: 0, scale: 0.9, y: 20 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.9, y: 20 }}
-        className="bg-white rounded-[32px] max-w-md w-full p-6 sm:p-8 shadow-2xl border border-slate-100 relative overflow-hidden my-6"
-      >
+    <motion.div
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      className="max-w-lg mx-auto space-y-5 pb-10"
+    >
+      <div className="flex items-center justify-between gap-4 bg-white px-5 py-4 rounded-2xl border border-slate-200/80 shadow-xs">
         <button
+          type="button"
           onClick={onClose}
-          className="absolute top-5 right-5 p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-full transition-all cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
         >
-          <X size={18} />
+          <ArrowLeft size={14} /> Volver
         </button>
+        <span className="text-[10px] font-black uppercase tracking-widest text-amber-600 bg-amber-50 px-3 py-1 rounded-full border border-amber-100">
+          Encuesta de Satisfacción Express
+        </span>
+      </div>
 
+      <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200/80">
         {isSubmitted ? (
           <div className="py-8 text-center space-y-3">
             <div className="w-16 h-16 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto shadow-md animate-bounce">
@@ -96,18 +101,13 @@ export default function FeedbackModal({ isOpen, onClose, tableName, customerName
           </div>
         ) : (
           <div className="space-y-6">
-            {/* Header */}
             <div>
-              <span className="text-[10px] font-black uppercase tracking-widest text-amber-600 bg-amber-50 px-3 py-1 rounded-full border border-amber-100 inline-block mb-2">
-                Encuesta de Satisfacción Express
-              </span>
               <h3 className="text-2xl font-black text-slate-900 tracking-tight">¿Cómo estuvo tu experiencia?</h3>
               <p className="text-xs text-slate-500 mt-1">
                 Califica nuestro servicio y comida en menos de 10 segundos.
               </p>
             </div>
 
-            {/* Star Rating Bar */}
             <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100 flex flex-col items-center gap-2">
               <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                 {rating === 5 ? '⭐ ¡Excelente / Espectacular!' :
@@ -141,7 +141,6 @@ export default function FeedbackModal({ isOpen, onClose, tableName, customerName
               </div>
             </div>
 
-            {/* Quick Feedback Tag Pills */}
             <div className="space-y-2">
               <label className="text-xs font-bold text-slate-800 block">
                 Lo más destacado de tu visita:
@@ -167,7 +166,6 @@ export default function FeedbackModal({ isOpen, onClose, tableName, customerName
               </div>
             </div>
 
-            {/* Comment Area */}
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-slate-800 block">
                 Comentario adicional (Opcional):
@@ -175,12 +173,11 @@ export default function FeedbackModal({ isOpen, onClose, tableName, customerName
               <textarea
                 value={comment}
                 onChange={(e) => setComment(e.target.value)}
-                placeholder="Escribe un mensaje directamente para la gerencia de BistroFlow..."
+                placeholder="Escribe un mensaje directamente para la gerencia..."
                 className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3 text-xs font-medium outline-none focus:bg-white focus:ring-2 focus:ring-slate-900 resize-none h-20 transition-all"
               />
             </div>
 
-            {/* Action Buttons */}
             <div className="flex gap-3 pt-2">
               <button
                 type="button"
@@ -201,7 +198,7 @@ export default function FeedbackModal({ isOpen, onClose, tableName, customerName
             </div>
           </div>
         )}
-      </motion.div>
-    </div>
+      </div>
+    </motion.div>
   );
 }

@@ -20,6 +20,7 @@ import {
   Calendar, 
   ArrowUpRight, 
   ArrowDownRight,
+  ArrowLeft,
   ArrowLeftRight,
   CheckCircle2,
   Filter,
@@ -1214,6 +1215,8 @@ Referencia:  ${reference}
 
   return (
     <div className="w-full flex-1 flex flex-col space-y-5 pb-16 min-h-full">
+      {!(isAddingBill || isAddingEntry || selectedDetailEntry || isExportModalOpen) && (
+        <>
       <ERPPageHeader
         icon={<Wallet size={20} />}
         title="Finanzas & Flujo de Caja"
@@ -2465,23 +2468,37 @@ Referencia:  ${reference}
           )}
         </motion.div>
       </AnimatePresence>
+        </>
+      )}
 
-      {/* CREATE SUPPLIER BILL MODAL */}
-      <AnimatePresence>
-        {isAddingBill && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-            <motion.div 
-              initial={{ scale: 0.95, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              className="bg-white rounded-[32px] w-full max-w-lg p-6 sm:p-8 shadow-2xl relative overflow-hidden max-h-[90vh] overflow-y-auto"
-            >
-              <h3 className="text-xl font-extrabold text-slate-900 mb-2">
-                📦 Nueva Factura por Pagar (Proveedor)
-              </h3>
-              <p className="text-xs text-slate-400 mb-6">
-                Registre un pasivo o compromiso de pago a crédito con un proveedor. Cuando sea liquidado se registrará el gasto automáticamente en tu caja diaria.
-              </p>
+      {/* CREATE SUPPLIER BILL INLINE VIEW */}
+      {isAddingBill && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-5 max-w-2xl mx-auto w-full"
+        >
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setIsAddingBill(false)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold transition-colors cursor-pointer"
+              >
+                <ArrowLeft size={14} /> Volver
+              </button>
+              <div>
+                <h3 className="text-base sm:text-lg font-extrabold text-slate-900">
+                  📦 Nueva Factura por Pagar (Proveedor)
+                </h3>
+                <p className="text-xs text-slate-400">
+                  Registre un pasivo o compromiso de pago a crédito con un proveedor.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-6">
 
               <form onSubmit={handleSubmitBill} className="space-y-4">
                 {/* Supplier Name */}
@@ -2599,27 +2616,38 @@ Referencia:  ${reference}
                   </button>
                 </div>
               </form>
-            </motion.div>
           </div>
-        )}
-      </AnimatePresence>
+        </motion.div>
+      )}
 
-      {/* CREATE & EDIT MANUEL ENTRY MODAL */}
-      <AnimatePresence>
-        {isAddingEntry && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-            <motion.div 
-              initial={{ scale: 0.95, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              className="bg-white rounded-[32px] w-full max-w-lg p-6 sm:p-8 shadow-2xl relative overflow-hidden max-h-[90vh] overflow-y-auto"
-            >
-              <h3 className="text-xl font-extrabold text-slate-900 mb-2">
-                {editingEntry ? '✏️ Editar Registro Financiero' : '💰 Registrar Movimiento de Caja'}
-              </h3>
-              <p className="text-xs text-slate-400 mb-6">
-                Ingrese los detalles del ingreso o egreso manual. Todos los campos de impuestos se calcularán automáticamente.
-              </p>
+      {/* CREATE & EDIT MANUAL ENTRY INLINE VIEW */}
+      {isAddingEntry && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-5 max-w-2xl mx-auto w-full"
+        >
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setIsAddingEntry(false)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold transition-colors cursor-pointer"
+              >
+                <ArrowLeft size={14} /> Volver
+              </button>
+              <div>
+                <h3 className="text-base sm:text-lg font-extrabold text-slate-900">
+                  {editingEntry ? '✏️ Editar Registro Financiero' : '💰 Registrar Movimiento de Caja'}
+                </h3>
+                <p className="text-xs text-slate-400">
+                  Ingrese los detalles del ingreso o egreso manual. Todos los impuestos se calculan automáticamente.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-6">
 
               <form onSubmit={handleSubmitEntry} className="space-y-4">
                 {/* Type toggle */}
@@ -2906,38 +2934,46 @@ Referencia:  ${reference}
                   </button>
                 </div>
               </form>
-            </motion.div>
           </div>
-        )}
-      </AnimatePresence>
+        </motion.div>
+      )}
 
-      {/* TRANSACTION DETAIL MODAL */}
-      {/* TRANSACTION DETAIL TICKET MODAL */}
-      <AnimatePresence>
-        {selectedDetailEntry && (
-          <div 
-            className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center z-50 p-3 sm:p-4 overflow-y-auto overflow-x-hidden scrollbar-none"
-            onClick={() => { setSelectedDetailEntry(null); setCurrentDetailOrders([]); }}
-          >
-            {/* Hidden Order Loader for Session Line Items */}
-            {selectedDetailEntry.sessionId && (
-              <div className="hidden">
-                <RestaurantOrderDetails 
-                  sessionId={selectedDetailEntry.sessionId} 
-                  accountId={selectedDetailEntry.accountId || 'default'} 
-                  exchangeRate={exchangeRate} 
-                  onOrdersLoaded={(orders) => setCurrentDetailOrders(orders)}
-                />
+      {/* TRANSACTION DETAIL TICKET INLINE VIEW */}
+      {selectedDetailEntry && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-5 w-full"
+        >
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => { setSelectedDetailEntry(null); setCurrentDetailOrders([]); }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold transition-colors cursor-pointer"
+              >
+                <ArrowLeft size={14} /> Volver a Finanzas
+              </button>
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900">Detalle del Ticket</h3>
+                <p className="text-xs text-slate-400">{selectedDetailEntry.description}</p>
               </div>
-            )}
+            </div>
+          </div>
 
-            <motion.div 
-              initial={{ scale: 0.94, opacity: 0, y: 10 }}
-              animate={{ scale: 1, opacity: 1, y: 0 }}
-              exit={{ scale: 0.94, opacity: 0, y: 10 }}
-              className="w-full max-w-[400px] my-auto relative z-50 max-h-[92vh] overflow-y-auto overflow-x-hidden scrollbar-none"
-              onClick={e => e.stopPropagation()}
-            >
+          {/* Hidden Order Loader for Session Line Items */}
+          {selectedDetailEntry.sessionId && (
+            <div className="hidden">
+              <RestaurantOrderDetails 
+                sessionId={selectedDetailEntry.sessionId} 
+                accountId={selectedDetailEntry.accountId || 'default'} 
+                exchangeRate={exchangeRate} 
+                onOrdersLoaded={(orders) => setCurrentDetailOrders(orders)}
+              />
+            </div>
+          )}
+
+          <div className="max-w-md mx-auto pb-8">
               <ThermalReceiptTicket
                 data={{
                   id: selectedDetailEntry.id,
@@ -2975,38 +3011,39 @@ Referencia:  ${reference}
                   setCurrentDetailOrders([]);
                 }}
               />
-            </motion.div>
           </div>
-        )}
-      </AnimatePresence>
+        </motion.div>
+      )}
 
-      {/* MODAL 3: Exportación Contable (Excel / CSV / PDF) */}
-      <AnimatePresence>
-        {isExportModalOpen && (
-          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
-            <motion.div 
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-white rounded-[32px] max-w-xl w-full p-6 sm:p-8 shadow-2xl border border-slate-100 space-y-6 relative overflow-hidden my-8"
-            >
-              <div className="flex justify-between items-start border-b border-slate-100 pb-4">
-                <div>
-                  <span className="text-[10px] font-black uppercase tracking-widest text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-100 inline-block mb-1">
-                    Centro de Reportes Contables
-                  </span>
-                  <h3 className="text-xl font-black text-slate-900">Exportación Contable Oficial</h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Genera el paquete de información financiera estructurado listo para tu firma contable o contador.
-                  </p>
-                </div>
-                <button 
-                  onClick={() => setIsExportModalOpen(false)}
-                  className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-full transition-all cursor-pointer"
-                >
-                  <X size={18} />
-                </button>
+      {/* EXPORTACIÓN CONTABLE INLINE VIEW */}
+      {isExportModalOpen && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-5 max-w-2xl mx-auto w-full"
+        >
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setIsExportModalOpen(false)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold transition-colors cursor-pointer"
+              >
+                <ArrowLeft size={14} /> Volver
+              </button>
+              <div>
+                <span className="text-[10px] font-black uppercase tracking-widest text-emerald-600">
+                  Centro de Reportes Contables
+                </span>
+                <h3 className="text-base sm:text-lg font-black text-slate-900">Exportación Contable Oficial</h3>
               </div>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-6 space-y-6">
+              <p className="text-xs text-slate-500">
+                Genera el paquete de información financiera estructurado listo para tu firma contable o contador.
+              </p>
 
               {/* Step 1: Format Selector (The 3 required formats) */}
               <div className="space-y-2">
@@ -3238,10 +3275,9 @@ Referencia:  ${reference}
                   </span>
                 </button>
               </div>
-            </motion.div>
           </div>
-        )}
-      </AnimatePresence>
+        </motion.div>
+      )}
     </div>
   );
 }

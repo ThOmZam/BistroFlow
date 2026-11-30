@@ -1813,6 +1813,27 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
 
   return (
     <div className="relative w-full flex-1 flex flex-col space-y-5 pb-16 min-h-full">
+      {/* INLINE FEEDBACK BANNER */}
+      {toastMessage && (
+        <div className="bg-slate-900 text-white px-5 py-3.5 rounded-2xl flex items-center justify-between gap-3 border border-slate-800 text-xs sm:text-sm font-semibold">
+          <span>{toastMessage}</span>
+        </div>
+      )}
+
+      {!(
+        viewingReceiptImage ||
+        viewingCompletedSession ||
+        viewingTicketData ||
+        isLoadingTicket ||
+        confirmingSession ||
+        viewingDeliveryOrder ||
+        cajaPayingSession ||
+        isOpeningShiftModalOpen ||
+        isCashMovementModalOpen ||
+        (isClosingShiftModalOpen && activeShift) ||
+        viewingShiftDetails
+      ) && (
+        <>
       <ERPPageHeader
         icon={<Receipt size={20} />}
         title="Caja y Tesorería"
@@ -3292,79 +3313,61 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
         </div>
         )}
       </div>
+        </>
+      )}
 
-      {/* FLOATING TOAST NOTIFICATION */}
-      <AnimatePresence>
-        {toastMessage && (
-          <motion.div 
-            initial={{ opacity: 0, y: 50, scale: 0.9 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 20, scale: 0.9 }}
-            className="fixed bottom-6 right-6 z-50 bg-slate-900 text-white px-6 py-4 rounded-2xl shadow-xl flex items-center gap-3 border border-slate-800 text-sm font-semibold max-w-sm"
-          >
-            <span>{toastMessage}</span>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* RECEIPT IMAGE LIGHTBOX MODAL */}
-      <AnimatePresence>
-        {viewingReceiptImage && (
-          <div 
-            className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center z-[100] p-4 cursor-pointer"
-            onClick={() => setViewingReceiptImage(null)}
-          >
-            <motion.div 
-              initial={{ scale: 0.95, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              className="relative max-w-md w-full bg-white rounded-3xl p-4 shadow-2xl cursor-default"
-              onClick={e => e.stopPropagation()}
-            >
-              <div className="flex justify-between items-center mb-3">
-                <span className="font-bold text-xs text-slate-800">Comprobante de Pago Subido</span>
-                <button 
-                  onClick={() => setViewingReceiptImage(null)}
-                  className="p-1.5 bg-slate-100 hover:bg-slate-200 rounded-full"
-                >
-                  <X size={16} />
-                </button>
-              </div>
-              <div className="aspect-square bg-slate-100 rounded-2xl overflow-hidden border border-slate-100">
-                <img 
-                  src={viewingReceiptImage} 
-                  alt="Voucher Zoomed" 
-                  className="w-full h-full object-contain" 
-                />
-              </div>
-            </motion.div>
+      {/* RECEIPT IMAGE INLINE VIEW */}
+      {viewingReceiptImage && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-5 max-w-xl mx-auto w-full"
+        >
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setViewingReceiptImage(null)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold transition-colors cursor-pointer"
+              >
+                <ArrowLeft size={14} /> Volver
+              </button>
+              <span className="font-extrabold text-sm text-slate-900">Comprobante de Pago Subido</span>
+            </div>
           </div>
-        )}
-      </AnimatePresence>
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-4">
+            <div className="aspect-square bg-slate-100 rounded-2xl overflow-hidden border border-slate-100">
+              <img 
+                src={viewingReceiptImage} 
+                alt="Voucher Zoomed" 
+                className="w-full h-full object-contain" 
+              />
+            </div>
+          </div>
+        </motion.div>
+      )}
 
-      {/* COMPLETED SESSION DETAILS MODAL */}
-      <AnimatePresence>
-        {viewingCompletedSession && (
-          <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50 p-6 overflow-y-auto">
-            <motion.div 
-              initial={{ scale: 0.95, opacity: 0, y: 20 }}
-              animate={{ scale: 1, opacity: 1, y: 0 }}
-              exit={{ scale: 0.95, opacity: 0, y: 20 }}
-              className="bg-white rounded-[40px] w-full max-w-lg shadow-2xl overflow-hidden relative border border-slate-100 text-slate-800 text-left"
-            >
-              {/* Banner header */}
-              <div className="bg-indigo-600 text-white p-8 relative">
-                <button 
-                  onClick={() => setViewingCompletedSession(null)}
-                  className="absolute top-6 right-6 p-2 bg-white/20 hover:bg-white/30 text-white rounded-full transition-colors"
-                  title="Cerrar"
-                >
-                  <X size={18} />
-                </button>
-                <span className="text-[10px] bg-white/20 text-white font-black px-2.5 py-1 rounded-full uppercase tracking-wider">
+      {/* COMPLETED SESSION DETAILS INLINE VIEW */}
+      {viewingCompletedSession && !viewingReceiptImage && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-5 max-w-3xl mx-auto w-full"
+        >
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setViewingCompletedSession(null)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold transition-colors cursor-pointer"
+              >
+                <ArrowLeft size={14} /> Volver a Caja
+              </button>
+              <div>
+                <span className="text-[10px] bg-indigo-50 text-indigo-700 font-black px-2 py-0.5 rounded uppercase tracking-wider">
                   Transacción Conciliada
                 </span>
-                <h3 className="text-2xl font-black mt-3 leading-tight truncate">
+                <h3 className="text-lg font-black text-slate-900 leading-tight mt-0.5">
                   {(() => {
                     const isCredit = viewingCompletedSession.payment?.method === 'credito';
                     const paidAccount = viewingCompletedSession.accounts?.find((a: any) => a.id === viewingCompletedSession.payment?.accountId || a.status === 'paid');
@@ -3374,11 +3377,26 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                       : viewingCompletedSession.customerName || accountName || 'Cliente';
                   })()}
                 </h3>
-                <p className="text-white/80 text-xs mt-1">Historial y desglose completo del consumo</p>
               </div>
+            </div>
+            <button 
+              type="button"
+              onClick={() => {
+                const sess = viewingCompletedSession;
+                const ords = completedSessionOrders;
+                setViewingCompletedSession(null);
+                openReceiptTicketForSession(sess, ords);
+              }}
+              className="btn-brand py-2.5 px-4 rounded-xl font-bold text-xs flex items-center gap-2 cursor-pointer"
+            >
+              <Printer size={14} />
+              <span>Ver Ticket / Imprimir</span>
+            </button>
+          </div>
 
-              {/* Body */}
-              <div className="p-8 space-y-6 max-h-[60vh] overflow-y-auto">
+          <div className="bg-white rounded-2xl border border-slate-200/80 text-slate-800 text-left overflow-hidden">
+            {/* Body */}
+            <div className="p-5 sm:p-6 space-y-6">
                 {/* General Session Info */}
                 <div className="grid grid-cols-2 gap-4">
                   <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100">
@@ -3568,13 +3586,13 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
               </div>
 
               {/* Footer Actions: Ver Ticket / Imprimir + Cerrar */}
-              <div className="p-6 bg-slate-50 border-t border-slate-100 flex items-center gap-3">
+              <div className="p-5 bg-slate-50 border-t border-slate-100 flex items-center gap-3">
                 <button 
                   type="button"
                   onClick={() => setViewingCompletedSession(null)}
-                  className="px-5 py-3.5 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-xl font-bold text-xs transition-colors cursor-pointer"
+                  className="px-5 py-3 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-xl font-bold text-xs transition-colors cursor-pointer"
                 >
-                  Cerrar
+                  Volver a Caja
                 </button>
                 <button 
                   type="button"
@@ -3584,39 +3602,49 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                     setViewingCompletedSession(null);
                     openReceiptTicketForSession(sess, ords);
                   }}
-                  className="flex-1 btn-brand py-3.5 px-5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 cursor-pointer"
+                  className="flex-1 btn-brand py-3 px-5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Printer size={15} />
                   <span>Ver Ticket / Imprimir</span>
                 </button>
               </div>
-            </motion.div>
           </div>
-        )}
-      </AnimatePresence>
+        </motion.div>
+      )}
 
-      {/* THERMAL RECEIPT TICKET MODAL (COMPROBANTE DE COMPRA SIN SCROLLBARS) */}
-      <AnimatePresence>
-        {(viewingTicketData || isLoadingTicket) && (
-          <div
-            className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center z-[110] p-3 sm:p-4 overflow-y-auto overflow-x-hidden scrollbar-none"
-            onClick={() => {
-              if (!isLoadingTicket) setViewingTicketData(null);
-            }}
-          >
+      {/* THERMAL RECEIPT TICKET INLINE VIEW (SIN MODALS NI SCROLLBARS) */}
+      {(viewingTicketData || isLoadingTicket) && !viewingReceiptImage && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-5 w-full"
+        >
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  if (!isLoadingTicket) setViewingTicketData(null);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold transition-colors cursor-pointer"
+              >
+                <ArrowLeft size={14} /> Volver a Caja
+              </button>
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900">Ticket / Comprobante de Compra</h3>
+                <p className="text-xs text-slate-400">Vista térmica lista para imprimir o compartir</p>
+              </div>
+            </div>
+          </div>
+
+          <div className="max-w-md mx-auto pb-8 flex justify-center">
             {isLoadingTicket && !viewingTicketData ? (
-              <div className="bg-white rounded-2xl px-6 py-5 shadow-2xl flex items-center gap-3 text-slate-800 text-xs font-bold">
+              <div className="bg-white rounded-2xl border border-slate-200 px-6 py-5 flex items-center gap-3 text-slate-800 text-xs font-bold">
                 <div className="w-5 h-5 border-2 border-slate-900 border-t-transparent rounded-full animate-spin" />
                 <span>Generando ticket...</span>
               </div>
             ) : viewingTicketData ? (
-              <motion.div
-                initial={{ scale: 0.94, opacity: 0, y: 10 }}
-                animate={{ scale: 1, opacity: 1, y: 0 }}
-                exit={{ scale: 0.94, opacity: 0, y: 10 }}
-                className="w-full max-w-[400px] my-auto relative z-50 max-h-[92vh] overflow-y-auto overflow-x-hidden scrollbar-none"
-                onClick={(e) => e.stopPropagation()}
-              >
+              <div className="w-full">
                 <ThermalReceiptTicket
                   data={viewingTicketData}
                   settings={settings}
@@ -3624,34 +3652,36 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                   showActions={true}
                   onClose={() => setViewingTicketData(null)}
                 />
-              </motion.div>
+              </div>
             ) : null}
           </div>
-        )}
-      </AnimatePresence>
+        </motion.div>
+      )}
 
-      {/* CONFIRMATION APPROVED/REJECTED MODALS */}
-      <AnimatePresence>
-        {confirmingSession && (
-          <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-[100] flex items-center justify-center p-4 overflow-y-auto">
-            <motion.div 
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-white rounded-[32px] p-6 sm:p-8 max-w-lg w-full shadow-2xl border border-slate-100 flex flex-col relative text-left"
-            >
-              <div className="flex items-center justify-between mb-4 shrink-0 pb-3 border-b border-slate-100">
-                <h3 className="text-base font-black text-slate-900">
-                  {confirmingSession.type === 'approve' ? 'Validación de Pago' : 'Rechazar Transacción'}
-                </h3>
-                <button 
-                  onClick={() => setConfirmingSession(null)}
-                  className="p-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-full cursor-pointer transition-colors"
-                  disabled={isProcessing}
-                >
-                  <X size={16} />
-                </button>
-              </div>
+      {/* CONFIRMATION APPROVED/REJECTED INLINE VIEW */}
+      {confirmingSession && !viewingReceiptImage && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-5 max-w-xl mx-auto w-full"
+        >
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setConfirmingSession(null)}
+                disabled={isProcessing}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold transition-colors cursor-pointer"
+              >
+                <ArrowLeft size={14} /> Volver a Caja
+              </button>
+              <h3 className="text-base font-black text-slate-900">
+                {confirmingSession.type === 'approve' ? 'Validación de Pago' : 'Rechazar Transacción'}
+              </h3>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl p-6 sm:p-8 border border-slate-200/80 flex flex-col text-left">
 
               {confirmingSession.type === 'approve' ? (
                 <>
@@ -3747,41 +3777,40 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                   </div>
                 </>
               )}
-            </motion.div>
           </div>
-        )}
-      </AnimatePresence>
+        </motion.div>
+      )}
 
-      {/* VIEW DELIVERY DETAILS MODAL */}
-      <AnimatePresence>
-        {viewingDeliveryOrder && (
-          <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50 p-6 overflow-y-auto">
-            <motion.div 
-              initial={{ scale: 0.95, opacity: 0, y: 20 }}
-              animate={{ scale: 1, opacity: 1, y: 0 }}
-              exit={{ scale: 0.95, opacity: 0, y: 20 }}
-              className="bg-white rounded-[40px] w-full max-w-lg shadow-2xl overflow-hidden relative border border-slate-100 text-slate-800 text-left"
-            >
-              {/* Banner header */}
-              <div className="bg-amber-500 text-white p-8 relative">
-                <button 
-                  onClick={() => setViewingDeliveryOrder(null)}
-                  className="absolute top-6 right-6 p-2 bg-white/20 hover:bg-white/30 text-white rounded-full transition-colors"
-                  title="Cerrar"
-                >
-                  <X size={18} />
-                </button>
-                <span className="text-[10px] bg-white/20 text-white font-black px-2.5 py-1 rounded-full uppercase tracking-wider">
+      {/* VIEW DELIVERY DETAILS INLINE VIEW */}
+      {viewingDeliveryOrder && !viewingReceiptImage && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-5 max-w-3xl mx-auto w-full"
+        >
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setViewingDeliveryOrder(null)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold transition-colors cursor-pointer"
+              >
+                <ArrowLeft size={14} /> Volver a Caja
+              </button>
+              <div>
+                <span className="text-[10px] bg-amber-50 text-amber-800 font-black px-2 py-0.5 rounded uppercase tracking-wider">
                   {viewingDeliveryOrder.deliveryType === 'pickup' ? 'Retiro en Local' : 'Envío a Domicilio'}
                 </span>
-                <h3 className="text-2xl font-black mt-3 leading-tight truncate">
+                <h3 className="text-lg font-black text-slate-900 leading-tight mt-0.5">
                   {viewingDeliveryOrder.customerName}
                 </h3>
-                <p className="text-white/80 text-xs mt-1">Detalles del pedido en curso</p>
               </div>
+            </div>
+          </div>
 
-              {/* Body */}
-              <div className="p-8 space-y-6 max-h-[60vh] overflow-y-auto">
+          <div className="bg-white rounded-2xl border border-slate-200/80 text-slate-800 text-left overflow-hidden">
+            {/* Body */}
+            <div className="p-5 sm:p-6 space-y-6">
                 {/* Status Indicator banner */}
                 <div className="flex items-center justify-between p-4 bg-slate-50 rounded-2xl border border-slate-100">
                   <div className="flex items-center gap-2">
@@ -3954,21 +3983,17 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                   </button>
                 )}
               </div>
-            </motion.div>
           </div>
-        )}
-      </AnimatePresence>
+        </motion.div>
+      )}
 
-      {/* CAJA COMPREHENSIVE PAYMENT & CONFIRMATION PANEL (MATCHES POS GATEWAY IMAGE) */}
-      <AnimatePresence>
-        {cajaPayingSession && (
-          <div className="absolute inset-0 -m-4 sm:-m-6 md:-m-8 -mb-28 md:-mb-8 z-40 bg-[#F8F9FA] flex flex-col overflow-y-auto min-h-full">
-            <motion.div 
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="bg-[#F8F9FA] w-full min-h-full flex flex-col relative text-left"
-            >
+      {/* CAJA COMPREHENSIVE PAYMENT & CONFIRMATION INLINE VIEW */}
+      {cajaPayingSession && !viewingReceiptImage && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="w-full flex flex-col relative text-left space-y-5"
+        >
               {/* Header bar */}
               <div className="bg-white px-6 sm:px-8 py-5 border-b border-slate-200/80 flex items-center justify-between gap-4 shrink-0 flex-wrap shadow-xs">
                 <div className="flex items-center gap-3">
@@ -4496,21 +4521,17 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                   </div>
                 </div>
               </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
+        </motion.div>
+      )}
 
-      {/* OPEN SHIFT PANEL */}
-      <AnimatePresence>
-        {isOpeningShiftModalOpen && (
-          <div className="absolute inset-0 -m-4 sm:-m-6 md:-m-8 -mb-28 md:-mb-8 z-50 bg-[#F8F9FA] flex flex-col overflow-hidden">
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="bg-[#F8F9FA] w-full h-full overflow-hidden flex flex-col relative"
-            >
+      {/* OPEN SHIFT INLINE VIEW */}
+      {isOpeningShiftModalOpen && !viewingReceiptImage && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="w-full max-w-3xl mx-auto flex flex-col space-y-5"
+        >
+          <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden flex flex-col">
               <div className="p-6 bg-slate-900 text-white flex items-center gap-4">
                 <button 
                   onClick={() => setIsOpeningShiftModalOpen(false)} 
@@ -4624,37 +4645,40 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                   Confirmar Apertura
                 </button>
               </div>
-            </motion.div>
           </div>
-        )}
-      </AnimatePresence>
+        </motion.div>
+      )}
 
-      {/* ADVANCED CASH & FINANCE MOVEMENT MODAL */}
-      <AnimatePresence>
-        {isCashMovementModalOpen && (
-          <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-50 flex items-center justify-center p-4 overflow-y-auto">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-white rounded-[36px] max-w-lg w-full overflow-hidden shadow-2xl border border-slate-100 flex flex-col my-auto max-h-[90vh]"
-            >
-              <div className="p-6 bg-slate-900 text-white flex items-center justify-between shrink-0">
-                <div className="flex items-center gap-3">
-                  <div className={`w-11 h-11 rounded-2xl flex items-center justify-center text-white shadow-md ${movementType === 'in' ? 'bg-emerald-500' : 'bg-rose-500'}`}>
-                    {movementType === 'in' ? <PlusCircle size={22} /> : <MinusCircle size={22} />}
-                  </div>
-                  <div>
-                    <h3 className="font-black text-lg">Registrar Movimiento Financiero</h3>
-                    <p className="text-xs text-slate-400">Sincronización instantánea con Caja Turno y Finanzas</p>
-                  </div>
+      {/* ADVANCED CASH & FINANCE MOVEMENT INLINE VIEW */}
+      {isCashMovementModalOpen && !viewingReceiptImage && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-5 max-w-2xl mx-auto w-full"
+        >
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setIsCashMovementModalOpen(false)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold transition-colors cursor-pointer"
+              >
+                <ArrowLeft size={14} /> Volver a Caja
+              </button>
+              <div className="flex items-center gap-3">
+                <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-white ${movementType === 'in' ? 'bg-emerald-500' : 'bg-rose-500'}`}>
+                  {movementType === 'in' ? <PlusCircle size={20} /> : <MinusCircle size={20} />}
                 </div>
-                <button onClick={() => setIsCashMovementModalOpen(false)} className="text-slate-400 hover:text-white p-2 rounded-xl transition-colors cursor-pointer">
-                  <X size={20} />
-                </button>
+                <div>
+                  <h3 className="font-black text-base text-slate-900">Registrar Movimiento Financiero</h3>
+                  <p className="text-xs text-slate-400">Sincronización instantánea con Caja Turno y Finanzas</p>
+                </div>
               </div>
+            </div>
+          </div>
 
-              <div className="p-6 space-y-4 overflow-y-auto flex-1">
+          <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden flex flex-col">
+            <div className="p-5 sm:p-6 space-y-4">
                 {/* Type toggle */}
                 <div className="grid grid-cols-2 gap-2 p-1.5 bg-slate-100 rounded-2xl">
                   <button
@@ -4892,21 +4916,18 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                   {isSubmittingMovement ? 'Procesando...' : 'Guardar y Sincronizar'}
                 </button>
               </div>
-            </motion.div>
           </div>
-        )}
-      </AnimatePresence>
+        </motion.div>
+      )}
 
-      {/* CLOSE SHIFT & ARQUEO PANEL */}
-      <AnimatePresence>
-        {isClosingShiftModalOpen && activeShift && (
-          <div className="absolute inset-0 -m-4 sm:-m-6 md:-m-8 -mb-28 md:-mb-8 z-50 bg-[#F8F9FA] flex flex-col overflow-hidden">
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="bg-[#F8F9FA] w-full h-full overflow-hidden flex flex-col relative"
-            >
+      {/* CLOSE SHIFT & ARQUEO INLINE VIEW */}
+      {isClosingShiftModalOpen && activeShift && !viewingReceiptImage && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="w-full max-w-4xl mx-auto flex flex-col space-y-5"
+        >
+          <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden flex flex-col">
               <div className="p-6 bg-slate-900 text-white flex items-center gap-4 shrink-0">
                 <button 
                   onClick={() => setIsClosingShiftModalOpen(false)} 
@@ -4926,7 +4947,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                 </div>
               </div>
 
-              <div className="p-6 space-y-6 overflow-y-auto scrollbar-thin flex-1 min-h-0">
+              <div className="p-5 sm:p-6 space-y-6">
                 {/* Blocking banner if open unclosed accounts exist */}
                 {openUnclosedSessions.length > 0 && (
                   <div className="bg-rose-50 border-2 border-rose-300 rounded-2xl p-5 space-y-3 shadow-xs">
@@ -5124,33 +5145,37 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                   <span>{openUnclosedSessions.length > 0 ? `⛔ Bloqueado (${openUnclosedSessions.length} Cuentas)` : 'Confirmar Cierre Z'}</span>
                 </button>
               </div>
-            </motion.div>
           </div>
-        )}
-      </AnimatePresence>
+        </motion.div>
+      )}
 
-      {/* SHIFT REPORT Z DETAILS MODAL */}
-      <AnimatePresence>
-        {viewingShiftDetails && (
-          <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-50 flex items-center justify-center p-4 overflow-y-auto">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-white rounded-[32px] max-w-xl w-full my-8 overflow-hidden shadow-2xl border border-slate-100 flex flex-col"
-            >
-              <div className="p-6 bg-black text-white flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <Receipt size={24} className="text-emerald-400" />
-                  <div>
-                    <h3 className="font-black text-lg">Reporte Z de Cierre de Turno</h3>
-                    <p className="text-xs text-slate-400">{viewingShiftDetails.shiftName}</p>
-                  </div>
+      {/* SHIFT REPORT Z DETAILS INLINE VIEW */}
+      {viewingShiftDetails && !viewingReceiptImage && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-5 max-w-2xl mx-auto w-full"
+        >
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setViewingShiftDetails(null)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold transition-colors cursor-pointer"
+              >
+                <ArrowLeft size={14} /> Volver a Caja
+              </button>
+              <div className="flex items-center gap-2.5">
+                <Receipt size={20} className="text-emerald-600" />
+                <div>
+                  <h3 className="font-black text-base text-slate-900">Reporte Z de Cierre de Turno</h3>
+                  <p className="text-xs text-slate-400">{viewingShiftDetails.shiftName}</p>
                 </div>
-                <button onClick={() => setViewingShiftDetails(null)} className="text-slate-400 hover:text-white p-2">
-                  <X size={20} />
-                </button>
               </div>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden flex flex-col">
 
               <div className="p-6 space-y-6 font-mono text-xs text-slate-800">
                 <div className="border-b border-dashed border-slate-300 pb-4 space-y-1">
@@ -5244,10 +5269,9 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                   Cerrar
                 </button>
               </div>
-            </motion.div>
           </div>
-        )}
-      </AnimatePresence>
+        </motion.div>
+      )}
     </div>
   );
 }

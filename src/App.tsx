@@ -45,7 +45,15 @@ export default function App() {
   const [fallbackRole, setFallbackRole] = useState<string | null>(localStorage.getItem('demo_fallback_role'));
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
+  const [activeNotifTab, setActiveNotifTab] = useState<'alerts' | 'bookmarks' | null>(null);
   const [hasActiveClockIn, setHasActiveClockIn] = useState<boolean>(true);
+
+  const handleSelectView = (view: string) => {
+    setIsSearchOpen(false);
+    setIsShortcutsOpen(false);
+    setActiveNotifTab(null);
+    setActiveView(view);
+  };
 
   const { settings } = useRestaurantData();
   const [isInsideTable, setIsInsideTable] = useState(false);
@@ -240,9 +248,17 @@ export default function App() {
   }, [isDarkApp]);
 
   useKeyboardShortcuts({
-    onOpenSearch: () => setIsSearchOpen(true),
-    onOpenShortcuts: () => setIsShortcutsOpen(true),
-    onViewChange: setActiveView,
+    onOpenSearch: () => {
+      setIsShortcutsOpen(false);
+      setActiveNotifTab(null);
+      setIsSearchOpen(true);
+    },
+    onOpenShortcuts: () => {
+      setIsSearchOpen(false);
+      setActiveNotifTab(null);
+      setIsShortcutsOpen(true);
+    },
+    onViewChange: handleSelectView,
     currentUserRole: currentUser?.role
   });
 
@@ -276,7 +292,7 @@ export default function App() {
         role={currentUser.role} 
         onLogout={handleLogout} 
         activeView={activeView}
-        onViewChange={setActiveView}
+        onViewChange={handleSelectView}
         restaurantName={settings?.restaurantName || 'Mi Restaurante'}
         logoUrl={(settings as any)?.logoUrl || ''}
         slogan={(settings as any)?.slogan || (settings as any)?.tagline || 'ADMIN ERP · POS'}
@@ -287,26 +303,57 @@ export default function App() {
       <div className={`flex-1 flex flex-col min-w-0 h-full overflow-hidden transition-colors ${appBgClass}`}>
         {/* Global Superior Top Bar - Flush Edge to Edge */}
         <TopBar 
-          onOpenSearch={() => setIsSearchOpen(true)} 
-          onOpenShortcuts={() => setIsShortcutsOpen(true)}
+          onOpenSearch={() => {
+            setIsShortcutsOpen(false);
+            setActiveNotifTab(null);
+            setIsSearchOpen(true);
+          }} 
+          onOpenShortcuts={() => {
+            setIsSearchOpen(false);
+            setActiveNotifTab(null);
+            setIsShortcutsOpen(true);
+          }}
           currentUser={currentUser}
           activeView={activeView}
-          onViewChange={setActiveView}
+          onViewChange={handleSelectView}
           restaurantName={settings?.restaurantName || 'Mi Restaurante'}
           logoUrl={(settings as any)?.logoUrl || ''}
         />
-
-        <NotificationManager currentUser={currentUser} onViewChange={setActiveView} hideFloatingPill={true} />
         
         <main className={`flex-1 flex flex-col min-w-0 w-full relative ${
-          isInsideTable 
+          isInsideTable && !isSearchOpen && !isShortcutsOpen && !activeNotifTab
             ? 'p-0 overflow-hidden' 
-            : activeView === 'kds'
-              ? 'overflow-auto p-2 sm:p-4 md:p-5 pb-20 md:pb-6'
-              : 'overflow-auto p-4 sm:p-6 md:p-7 pb-28 md:pb-8'
+            : activeView === 'kds' && !isSearchOpen && !isShortcutsOpen && !activeNotifTab
+              ? 'overflow-auto p-2 sm:p-4 md:p-5 pb-6'
+              : 'overflow-auto p-4 sm:p-6 md:p-7 pb-8'
         }`}>
+        <NotificationManager
+          currentUser={currentUser}
+          onViewChange={handleSelectView}
+          hideFloatingPill={true}
+          panelTab={activeNotifTab}
+          onPanelTabChange={(tab) => {
+            if (tab) {
+              setIsSearchOpen(false);
+              setIsShortcutsOpen(false);
+            }
+            setActiveNotifTab(tab);
+          }}
+        />
 
-        {isBlockedByClockIn ? (
+        {isSearchOpen ? (
+          <GlobalSearchModal 
+            isOpen={isSearchOpen} 
+            onClose={() => setIsSearchOpen(false)} 
+            onViewChange={handleSelectView} 
+          />
+        ) : isShortcutsOpen ? (
+          <KeyboardShortcutsModal 
+            isOpen={isShortcutsOpen} 
+            onClose={() => setIsShortcutsOpen(false)} 
+            onViewChange={handleSelectView} 
+          />
+        ) : activeNotifTab ? null : isBlockedByClockIn ? (
           <div className="flex-1 flex items-center justify-center p-4 md:p-8">
             <div className="bg-white rounded-[32px] p-8 max-w-md w-full border border-slate-200 shadow-xl text-center space-y-6">
               <div className="w-16 h-16 bg-rose-100 text-rose-600 rounded-2xl flex items-center justify-center mx-auto shadow-sm">
@@ -381,19 +428,6 @@ export default function App() {
         )}
       </main>
       </div>
-
-      {/* Global Modals for Search and Shortcuts */}
-      <GlobalSearchModal 
-        isOpen={isSearchOpen} 
-        onClose={() => setIsSearchOpen(false)} 
-        onViewChange={setActiveView} 
-      />
-      
-      <KeyboardShortcutsModal 
-        isOpen={isShortcutsOpen} 
-        onClose={() => setIsShortcutsOpen(false)} 
-        onViewChange={setActiveView} 
-      />
     </div>
   );
 }

@@ -751,14 +751,12 @@ export default function Sidebar({
         </div>
       </motion.aside>
 
-      {/* Mobile Suspended Floating Pill Navigation Dock (Menú Flotante Píldora - Exact match from reference) */}
+      {/* Mobile In-Flow Navigation Bar & Inline More Tools (no fixed floating dock or modal sheet) */}
       {!isInsideTable && (
-        <>
-          <nav 
+        <div className="md:hidden w-full bg-white border-b border-slate-200 shrink-0 z-20">
+          <nav
             aria-label="Navegación Móvil"
-            className={`md:hidden fixed bottom-2.5 sm:bottom-3 left-1/2 -translate-x-1/2 z-50 bg-white border border-slate-200/90 shadow-[0_8px_20px_rgba(0,0,0,0.1),0_2px_6px_rgba(0,0,0,0.04)] rounded-full p-1 grid ${
-              mobilePrimaryTabs.length === 3 ? 'grid-cols-4' : 'grid-cols-5'
-            } items-center w-[88vw] max-w-[345px] select-none ring-1 ring-black/[0.04]`}
+            className="px-2.5 py-2 flex items-center gap-1.5 overflow-x-auto scrollbar-none"
           >
             {mobilePrimaryTabs.map((item) => {
               const isSelected = activeView === item.id && !isMobileMoreOpen;
@@ -773,157 +771,117 @@ export default function Sidebar({
                     onViewChange(item.id);
                   }}
                   style={isSelected ? { backgroundColor: safeBrandColor, color: '#ffffff' } : undefined}
-                  className={`relative flex flex-col items-center justify-center h-[38px] rounded-full transition-all duration-200 cursor-pointer ${
-                    isSelected 
-                      ? 'bg-[#2563EB] text-white shadow-xs shadow-blue-500/25' 
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                  className={`relative flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs whitespace-nowrap transition-all cursor-pointer shrink-0 ${
+                    isSelected
+                      ? 'bg-[#2563EB] text-white font-bold shadow-xs'
+                      : 'bg-slate-50 text-slate-600 hover:text-slate-900 hover:bg-slate-100 font-semibold'
                   }`}
                 >
-                  <div className="relative flex items-center justify-center">
-                    <IconComponent 
-                      size={16} 
-                      className={isSelected ? 'text-white stroke-[2.2]' : 'text-slate-600 stroke-[1.9]'} 
-                    />
-                    {hasBadge && (
-                      <span className="absolute -top-1 -right-2 text-[8px] min-w-[14px] h-[14px] px-0.5 bg-rose-500 text-white rounded-full flex items-center justify-center font-bold ring-1.5 ring-white shadow-xs">
-                        {typeof item.badge === 'number' && item.badge > 99 ? '99+' : item.badge}
-                      </span>
-                    )}
-                  </div>
-                  <span className={`text-[9px] tracking-tight mt-0.5 leading-none ${
-                    isSelected ? 'text-white font-bold' : 'text-slate-600 font-semibold'
-                  }`}>
-                    {item.label}
-                  </span>
+                  <IconComponent
+                    size={15}
+                    className={isSelected ? 'text-white stroke-[2.2]' : 'text-slate-600 stroke-[1.9]'}
+                  />
+                  <span>{item.label}</span>
+                  {hasBadge && (
+                    <span className="text-[9px] min-w-[16px] h-[16px] px-1 bg-rose-500 text-white rounded-full flex items-center justify-center font-bold">
+                      {typeof item.badge === 'number' && item.badge > 99 ? '99+' : item.badge}
+                    </span>
+                  )}
                 </button>
               );
             })}
 
-            {/* 5th Pill button: "Más" */}
             <button
               onClick={() => setIsMobileMoreOpen(prev => !prev)}
               style={isMoreSelected || isMobileMoreOpen ? { backgroundColor: safeBrandColor, color: '#ffffff' } : undefined}
-              className={`relative flex flex-col items-center justify-center h-[38px] rounded-full transition-all duration-200 cursor-pointer ${
+              className={`relative flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs whitespace-nowrap transition-all cursor-pointer shrink-0 ml-auto ${
                 isMoreSelected || isMobileMoreOpen
-                  ? 'bg-[#2563EB] text-white shadow-xs shadow-blue-500/25' 
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                  ? 'bg-[#2563EB] text-white font-bold shadow-xs'
+                  : 'bg-slate-50 text-slate-600 hover:text-slate-900 hover:bg-slate-100 font-semibold'
               }`}
             >
-              <div className="relative flex items-center justify-center">
-                <Sparkles 
-                  size={16} 
-                  className={isMoreSelected || isMobileMoreOpen ? 'text-white stroke-[2.2]' : 'text-slate-600 stroke-[1.9]'} 
-                />
-                {moreHasBadge && (
-                  <span className="absolute -top-0.5 -right-1 w-1.5 h-1.5 rounded-full bg-rose-500 ring-1 ring-white shadow-xs" />
-                )}
-              </div>
-              <span className={`text-[9px] tracking-tight mt-0.5 leading-none ${
-                isMoreSelected || isMobileMoreOpen ? 'text-white font-bold' : 'text-slate-600 font-semibold'
-              }`}>
-                Más
-              </span>
+              <Sparkles
+                size={15}
+                className={isMoreSelected || isMobileMoreOpen ? 'text-white stroke-[2.2]' : 'text-slate-600 stroke-[1.9]'}
+              />
+              <span>Más</span>
+              {moreHasBadge && (
+                <span className="w-2 h-2 rounded-full bg-rose-500" />
+              )}
             </button>
           </nav>
 
-          {/* Slide-up Sheet for "Más Herramientas" matching Screenshot 2 */}
-          <AnimatePresence>
-            {isMobileMoreOpen && (
-              <>
-                <motion.div
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
+          {isMobileMoreOpen && (
+            <div className="border-t border-slate-100 bg-slate-50/70 p-3.5 space-y-3 max-h-[65vh] overflow-y-auto">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="font-bold text-slate-900 text-sm">Más Herramientas</h3>
+                  <p className="text-[11px] text-slate-400">Gestión avanzada del negocio</p>
+                </div>
+                <button
                   onClick={() => setIsMobileMoreOpen(false)}
-                  className="md:hidden fixed inset-0 bg-black/60 backdrop-blur-xs z-50 cursor-pointer"
-                />
-                <motion.div
-                  initial={{ y: '100%' }}
-                  animate={{ y: 0 }}
-                  exit={{ y: '100%' }}
-                  transition={{ type: 'spring', damping: 28, stiffness: 320 }}
-                  className="md:hidden fixed bottom-0 left-0 right-0 bg-white rounded-t-[32px] border-t border-slate-100 z-50 p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl max-h-[85vh] flex flex-col"
+                  className="px-3 py-1 rounded-xl bg-white border border-slate-200 text-slate-600 text-xs font-bold cursor-pointer"
                 >
-                  {/* Sheet Header matching Screenshot 2 */}
-                  <div className="flex items-center justify-between pb-3.5 border-b border-slate-100 mb-3.5 shrink-0">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-2xl bg-brand-soft text-brand flex items-center justify-center shrink-0">
-                        <Sparkles size={20} className="stroke-[2.2]" />
-                      </div>
-                      <div>
-                        <h3 className="font-bold text-slate-900 text-base leading-tight">Más Herramientas</h3>
-                        <p className="text-xs text-slate-400 font-normal mt-0.5">Gestión avanzada del negocio</p>
-                      </div>
+                  Cerrar
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2">
+                {moreToolsList.map((tool) => (
+                  <button
+                    key={tool.id}
+                    onClick={tool.action}
+                    className={`w-full bg-white hover:bg-slate-50 border rounded-xl p-3 flex items-center gap-3 transition-all text-left cursor-pointer ${
+                      activeView === tool.id ? 'border-brand bg-brand-soft' : 'border-slate-200/80'
+                    }`}
+                  >
+                    <div className="w-9 h-9 rounded-lg bg-slate-50 border border-slate-100 flex items-center justify-center text-slate-700 shrink-0">
+                      <tool.icon size={18} className={activeView === tool.id ? 'text-brand' : 'text-slate-700 stroke-[1.8]'} />
                     </div>
-                    <button
-                      onClick={() => setIsMobileMoreOpen(false)}
-                      className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition-colors cursor-pointer"
-                      title="Cerrar"
-                    >
-                      <X size={18} />
-                    </button>
-                  </div>
+                    <div className="flex-1 overflow-hidden">
+                      <h4 className="text-xs font-bold text-slate-900 truncate">{tool.title}</h4>
+                      <p className="text-[11px] text-slate-400 truncate">{tool.subtitle}</p>
+                    </div>
+                    {tool.badge ? (
+                      <span className="text-[9px] font-black px-2 py-0.5 rounded-full bg-rose-500 text-white shrink-0">
+                        {tool.badge}
+                      </span>
+                    ) : null}
+                  </button>
+                ))}
+              </div>
 
-                  {/* Single column tool card list matching Screenshot 2 */}
-                  <div className="space-y-2.5 overflow-y-auto pr-1 flex-1 scrollbar-thin">
-                    {moreToolsList.map((tool) => (
-                      <button
-                        key={tool.id}
-                        onClick={tool.action}
-                        className={`w-full bg-slate-50/70 hover:bg-slate-100/90 border rounded-2xl p-3.5 flex items-center gap-3.5 transition-all text-left cursor-pointer group ${
-                          activeView === tool.id ? 'border-brand bg-brand-soft shadow-2xs' : 'border-slate-100/90'
-                        }`}
-                      >
-                        <div className="w-11 h-11 rounded-xl bg-white shadow-2xs border border-slate-100/90 flex items-center justify-center text-slate-700 shrink-0 group-hover:scale-105 transition-transform">
-                          <tool.icon size={22} className={activeView === tool.id ? 'text-brand' : 'text-slate-700 stroke-[1.8]'} />
-                        </div>
-                        <div className="flex-1 overflow-hidden">
-                          <h4 className="text-sm font-bold text-slate-900 leading-snug truncate">{tool.title}</h4>
-                          <p className="text-xs text-slate-400 font-normal mt-0.5 truncate">{tool.subtitle}</p>
-                        </div>
-                        {tool.badge ? (
-                          <span className="text-[9px] font-black px-2 py-0.5 rounded-full bg-rose-500 text-white shrink-0">
-                            {tool.badge}
-                          </span>
-                        ) : null}
-                      </button>
-                    ))}
-                  </div>
-
-                  {/* Bottom Actions: Audio Toggle & Logout */}
-                  <div className="pt-3.5 border-t border-slate-100 mt-3 grid grid-cols-2 gap-2 shrink-0">
-                    <button
-                      onClick={toggleSound}
-                      className="flex items-center justify-center gap-2 p-3 bg-slate-50 hover:bg-slate-100 rounded-xl text-xs font-bold text-slate-700 cursor-pointer"
-                    >
-                      {soundEnabled ? (
-                        <>
-                          <Volume2 size={16} className="text-emerald-500" />
-                          <span>Audio Activo</span>
-                        </>
-                      ) : (
-                        <>
-                          <VolumeX size={16} className="text-slate-400" />
-                          <span>Sin Audio</span>
-                        </>
-                      )}
-                    </button>
-                    <button
-                      onClick={() => {
-                        setIsMobileMoreOpen(false);
-                        onLogout();
-                      }}
-                      className="flex items-center justify-center gap-2 p-3 bg-rose-50 hover:bg-rose-100 rounded-xl text-xs font-bold text-rose-600 cursor-pointer"
-                    >
-                      <LogOut size={16} />
-                      <span>Cerrar Sesión</span>
-                    </button>
-                  </div>
-                </motion.div>
-              </>
-            )}
-          </AnimatePresence>
-        </>
+              <div className="pt-2 border-t border-slate-200/70 grid grid-cols-2 gap-2">
+                <button
+                  onClick={toggleSound}
+                  className="flex items-center justify-center gap-2 p-2.5 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-700 cursor-pointer"
+                >
+                  {soundEnabled ? (
+                    <>
+                      <Volume2 size={15} className="text-emerald-500" />
+                      <span>Audio Activo</span>
+                    </>
+                  ) : (
+                    <>
+                      <VolumeX size={15} className="text-slate-400" />
+                      <span>Sin Audio</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  onClick={() => {
+                    setIsMobileMoreOpen(false);
+                    onLogout();
+                  }}
+                  className="flex items-center justify-center gap-2 p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-xs font-bold text-rose-600 cursor-pointer"
+                >
+                  <LogOut size={15} />
+                  <span>Cerrar Sesión</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
       )}
     </>
   );

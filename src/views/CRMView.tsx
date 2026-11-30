@@ -516,6 +516,8 @@ export default function CRMView() {
 
   return (
     <div className="w-full space-y-5 pb-16" id="crm-enterprise-view">
+      {!(isAddingClient || (isSaldarModalOpen && saldarClient)) && (
+        <>
       <ERPPageHeader
         icon={<Users size={20} />}
         title="Clientes y CRM"
@@ -1379,45 +1381,34 @@ export default function CRMView() {
           </div>
         )}
       </div>
+        </>
+      )}
 
-      {/* REGISTRATION MODAL OVERLAY */}
-      <AnimatePresence>
-        {isAddingClient && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-            {/* Backdrop */}
-            <motion.div 
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setIsAddingClient(false)}
-              className="absolute inset-0 bg-black/60 backdrop-blur-sm"
-            />
-
-            {/* Modal Body */}
-            <motion.div 
-              initial={{ opacity: 0, scale: 0.95, y: 20 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 20 }}
-              className="bg-white rounded-[32px] border border-slate-100 shadow-2xl max-w-lg w-full overflow-hidden z-10 flex flex-col max-h-[90vh]"
-            >
-              {/* Modal Header */}
-              <div className="bg-slate-900 text-white p-6 flex justify-between items-center shrink-0">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 bg-white/10 rounded-2xl flex items-center justify-center">
-                    <UserPlus size={18} className="text-white" />
-                  </div>
-                  <div>
-                    <h3 className="font-black text-base text-white">Registrar Ficha en CRM</h3>
-                    <p className="text-slate-400 text-[11px]">Agrega un nuevo cliente de delivery o salón a la base</p>
-                  </div>
-                </div>
-                <button 
-                  onClick={() => setIsAddingClient(false)}
-                  className="p-1.5 hover:bg-white/10 rounded-xl transition-colors text-slate-300"
-                >
-                  <X size={18} />
-                </button>
+      {/* INLINE FULL-SCREEN REGISTRATION VIEW */}
+      {isAddingClient && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-5"
+        >
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-4 sm:p-5 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setIsAddingClient(false)}
+                className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+              >
+                <ArrowLeft size={15} />
+                <span>Volver a Clientes</span>
+              </button>
+              <div>
+                <h2 className="text-lg font-black text-slate-900">Registrar Ficha en CRM</h2>
+                <p className="text-xs text-slate-400">Agrega un nuevo cliente de delivery o salón a la base</p>
               </div>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs max-w-2xl w-full overflow-hidden">
 
               {/* Form container */}
               <form onSubmit={handleAddClient} className="p-6 overflow-y-auto space-y-4 flex-1">
@@ -1519,46 +1510,34 @@ export default function CRMView() {
                 </button>
 
               </form>
-            </motion.div>
           </div>
-        )}
+        </motion.div>
+      )}
 
-        {isSaldarModalOpen && saldarClient && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-            {/* Backdrop */}
-            <motion.div 
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setIsSaldarModalOpen(false)}
-              className="absolute inset-0 bg-black/60 backdrop-blur-sm"
-            />
-
-            {/* Modal Body */}
-            <motion.div 
-              initial={{ opacity: 0, scale: 0.95, y: 20 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 20 }}
-              className="bg-white rounded-[32px] border border-slate-100 shadow-2xl max-w-md w-full overflow-hidden z-10 flex flex-col"
-            >
-              {/* Modal Header */}
-              <div className="bg-slate-900 text-white p-6 flex justify-between items-center shrink-0">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 bg-white/10 rounded-2xl flex items-center justify-center">
-                    <Coins size={18} className="text-white" />
-                  </div>
-                  <div>
-                    <h3 className="font-black text-base text-white">Saldar Deuda de Cliente</h3>
-                    <p className="text-slate-400 text-[11px]">Registra un abono o pago total para la cuenta a crédito</p>
-                  </div>
-                </div>
-                <button 
-                  onClick={() => setIsSaldarModalOpen(false)}
-                  className="p-1.5 hover:bg-white/10 rounded-xl transition-colors text-slate-300"
-                >
-                  <X size={18} />
-                </button>
+      {isSaldarModalOpen && saldarClient && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-5"
+        >
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-4 sm:p-5 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setIsSaldarModalOpen(false)}
+                className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+              >
+                <ArrowLeft size={15} />
+                <span>Volver a Clientes</span>
+              </button>
+              <div>
+                <h2 className="text-lg font-black text-slate-900">Saldar Deuda de Cliente</h2>
+                <p className="text-xs text-slate-400">Registra un abono o pago total para la cuenta a crédito</p>
               </div>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs max-w-xl w-full overflow-hidden">
 
               {/* Form container */}
               <form onSubmit={handleSaldarDeudaSubmit} className="p-6 space-y-4">
@@ -1621,10 +1600,9 @@ export default function CRMView() {
                 </button>
 
               </form>
-            </motion.div>
           </div>
-        )}
-      </AnimatePresence>
+        </motion.div>
+      )}
 
     </div>
   );
