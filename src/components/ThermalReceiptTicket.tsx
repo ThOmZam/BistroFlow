@@ -41,6 +41,9 @@ export interface ThermalReceiptData {
   totalAmount: number;
   paymentMethod?: string;
   paymentReference?: string;
+  paymentCurrency?: string;
+  amountCOP?: number;
+  copRateUsed?: number;
   concept?: string;
   category?: string;
   note?: string;
@@ -70,8 +73,10 @@ export default function ThermalReceiptTicket({
   showActions = true
 }: ThermalReceiptTicketProps) {
   const [copied, setCopied] = useState(false);
-  const { activeCurrency, currencySymbol, currentRateBs, formatPrice } = useCurrency();
+  const { activeCurrency, currencySymbol, currentRateBs, copRate, formatPrice, formatCOP } = useCurrency();
   const effectiveRate = exchangeRate && exchangeRate > 0 ? exchangeRate : currentRateBs;
+  const effectiveCopRate = data.copRateUsed && data.copRateUsed > 0 ? data.copRateUsed : copRate;
+  const isCopPayment = data.paymentCurrency === 'COP' || Boolean(data.amountCOP) || (data.paymentMethod || '').toLowerCase().includes('cop') || (data.paymentMethod || '').toLowerCase().includes('pesos');
 
   const restName = settings?.restaurantName || "Q' Sandwich";
   const slogan = settings?.slogan || "Menú Digital & POS";
@@ -102,15 +107,17 @@ export default function ThermalReceiptTicket({
   const subtotal = data.subtotalAmount ?? data.items.reduce((acc, it) => acc + (it.price * it.qty), 0);
   const totalUsd = data.totalAmount ?? subtotal + (data.deliveryFee || 0) + (data.taxAmount || 0);
   const totalBs = totalUsd * effectiveRate;
+  const totalCop = data.amountCOP && data.amountCOP > 0 ? data.amountCOP : Math.round(totalUsd * effectiveCopRate);
 
   // Payment method label
   const getPaymentLabel = (method?: string) => {
     if (!method) return 'PUNTO DE VENTA';
     const m = method.toLowerCase();
-    if (m.includes('pagomovil') || m.includes('pago móvil')) return 'PAGO MÓVIL';
+    if (m.includes('pesos') || m === 'cop' || m.includes('_cop')) return 'PESOS COLOMBIANOS (COP)';
+    if (m.includes('pagomovil') || m.includes('pago móvil') || m === 'pago_movil') return 'PAGO MÓVIL';
     if (m.includes('zelle')) return 'ZELLE';
     if (m.includes('punto') || m.includes('card') || m.includes('tarjeta')) return 'TARJETA DE DÉBITO/CRÉDITO';
-    if (m.includes('cash') || m.includes('efectivo')) return `EFECTIVO (${activeCurrency})`;
+    if (m.includes('cash') || m.includes('efectivo') || m === 'divisa') return `EFECTIVO (${activeCurrency})`;
     return method.toUpperCase();
   };
 
@@ -132,6 +139,10 @@ export default function ThermalReceiptTicket({
       .map(it => `• *${it.qty}x* ${it.name} - ${formatPrice(it.price * it.qty)}`)
       .join('\n');
 
+    const copLine = isCopPayment
+      ? `*Total COP:* *${formatCOP(totalCop)}* (Tasa: ${effectiveCopRate.toLocaleString('es-CO')} COP/${currencySymbol})\n`
+      : '';
+
     const msg = 
       `🧾 *COMPROBANTE DE COMPRA - ${orderCode}*\n` +
       `*${restName.toUpperCase()}*\n` +
@@ -144,6 +155,7 @@ export default function ThermalReceiptTicket({
       `*PRODUCTOS:*\n${itemsSummary}\n` +
       `------------------------------------\n` +
       `*TOTAL A PAGAR:* *${formatPrice(totalUsd)} ${activeCurrency}* (Bs. ${totalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})\n` +
+      copLine +
       `*Método:* ${getPaymentLabel(data.paymentMethod)}` +
       (data.paymentReference ? ` (Ref: ${data.paymentReference})` : '') +
       `\n\n¡Gracias por su compra!`;
@@ -157,6 +169,10 @@ export default function ThermalReceiptTicket({
       .map(it => `${it.qty}x ${it.name} - ${formatPrice(it.price * it.qty)}`)
       .join('\n');
 
+    const copLine = isCopPayment
+      ? `TOTAL COP: ${formatCOP(totalCop)} (Tasa: ${effectiveCopRate.toLocaleString('es-CO')} COP/${currencySymbol})\n`
+      : '';
+
     const summaryText = 
       `COMPROBANTE DE COMPRA ${orderCode}\n` +
       `${restName.toUpperCase()}\n` +
@@ -167,6 +183,7 @@ export default function ThermalReceiptTicket({
       `${itemsSummary}\n` +
       `--------------------------------\n` +
       `TOTAL: ${formatPrice(totalUsd)} ${activeCurrency} (Bs. ${totalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})\n` +
+      copLine +
       `MÉTODO: ${getPaymentLabel(data.paymentMethod)}\n` +
       (data.paymentReference ? `REFERENCIA: ${data.paymentReference}\n` : '');
 
@@ -474,6 +491,22 @@ export default function ThermalReceiptTicket({
               </span>
             </div>
           </div>
+
+          {/* CONVERSION IN COLOMBIAN PESOS (COP) WHEN PAID IN COP */}
+          {isCopPayment && (
+            <div className="bg-amber-50/90 p-2.5 rounded-xl border border-amber-200/90 space-y-1 mt-1 font-sans">
+              <div className="flex justify-between text-[11px] text-amber-800">
+                <span>Tasa Manual COP:</span>
+                <span className="font-bold">{effectiveCopRate.toLocaleString('es-CO')} COP / {currencySymbol}</span>
+              </div>
+              <div className="flex justify-between items-baseline pt-1 border-t border-amber-200/80">
+                <span className="font-bold text-amber-950 text-xs">TOTAL EN PESOS (COP):</span>
+                <span className="font-black text-sm text-amber-950">
+                  {formatCOP(totalCop)}
+                </span>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* DASHED DIVIDER */}

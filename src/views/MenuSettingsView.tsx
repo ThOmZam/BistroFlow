@@ -11,6 +11,7 @@ import { getMenuItemStockAlert } from '../lib/stockUtils';
 import { useBookmarks } from '../lib/bookmarks';
 import { useCurrency } from '../context/CurrencyContext';
 import CurrencySelector from '../components/CurrencySelector';
+import NumericInput from '../components/NumericInput';
 import FirebaseDatabaseSettings from '../components/FirebaseDatabaseSettings';
 import ERPPageHeader from '../components/ERPPageHeader';
 import ERPSubMenuTabs from '../components/ERPSubMenuTabs';
@@ -18,11 +19,12 @@ import { getQRCodeUrl, getFallbackQRCodeUrl } from '../lib/qrUtils';
 
 export default function MenuSettingsView({ currentUser }: { currentUser?: any }) {
   const { menu = [], tables = [], exchangeRate, settings, promotions = [], ingredients = [] } = useRestaurantData() || {};
-  const { activeCurrency, currentRateBs, currencySymbol, updateManualRate, toBolivares, formatBs, formatPrice } = useCurrency();
+  const { activeCurrency, currentRateBs, currencySymbol, copRate, updateManualRate, updateCopRate, toBolivares, formatBs, formatPrice, formatCOP } = useCurrency();
   const { isBookmarked, toggleBookmark } = useBookmarks();
   const [activeTab, setActiveTab] = useState<'general' | 'payments' | 'toast_pos' | 'tables' | 'menu' | 'promotions' | 'notifications' | 'database'>('general');
   const dirtyFieldsRef = useRef<Set<string>>(new Set());
   const [generalFeedback, setGeneralFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [copRateFeedback, setCopRateFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
     const handleSetTab = (e: any) => {
@@ -138,6 +140,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
 
   // General & Payments State
   const [rateInput, setRateInput] = useState(exchangeRate.toString());
+  const [copRateInput, setCopRateInput] = useState(String(copRate || 4000));
   
   // Notification Toggles State
   const [notifSound, setNotifSound] = useState(() => localStorage.getItem('notif_sound_enabled') !== 'false');
@@ -153,11 +156,13 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
   const [zelleNameInput, setZelleNameInput] = useState(settings?.zelleName || 'BistroFlow SL');
   const [whatsappPhoneInput, setWhatsappPhoneInput] = useState(settings?.whatsappPhone || '+584121234567');
   const [creditEnabledInput, setCreditEnabledInput] = useState<boolean>(settings?.creditEnabled !== undefined ? settings.creditEnabled : false);
-  const [paymentMethodsListInput, setPaymentMethodsListInput] = useState<PaymentMethodItem[]>(
-    settings?.paymentMethodsList && Array.isArray(settings.paymentMethodsList) && settings.paymentMethodsList.length > 0
+  const [paymentMethodsListInput, setPaymentMethodsListInput] = useState<PaymentMethodItem[]>(() => {
+    const base = settings?.paymentMethodsList && Array.isArray(settings.paymentMethodsList) && settings.paymentMethodsList.length > 0
       ? settings.paymentMethodsList
-      : DEFAULT_PAYMENT_METHODS
-  );
+      : DEFAULT_PAYMENT_METHODS;
+    const copDefault = DEFAULT_PAYMENT_METHODS.find(m => m.id === 'pesos_cop');
+    return copDefault && !base.some(m => m.id === 'pesos_cop') ? [...base, copDefault] : base;
+  });
   const [editingMethod, setEditingMethod] = useState<PaymentMethodItem | null>(null);
   const [isCreatingMethod, setIsCreatingMethod] = useState(false);
   const [methodForm, setMethodForm] = useState({
@@ -557,10 +562,19 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
     setAllowCashierPosInput((settings as any)?.allowCashierPos !== undefined ? (settings as any).allowCashierPos : true);
     setAllowCashierCreditApprovalInput((settings as any)?.allowCashierCreditApproval !== undefined ? (settings as any).allowCashierCreditApproval : true);
     setCreditEnabledInput(settings?.creditEnabled !== undefined ? settings.creditEnabled : false);
-    if (settings?.paymentMethodsList && Array.isArray(settings.paymentMethodsList) && settings.paymentMethodsList.length > 0) {
-      setPaymentMethodsListInput(settings.paymentMethodsList);
+    if ((settings as any)?.copRate && Number((settings as any).copRate) > 0) {
+      setCopRateInput(String((settings as any).copRate));
+    } else if (copRate > 0) {
+      setCopRateInput(String(copRate));
     }
-  }, [exchangeRate, settings]);
+    if (settings?.paymentMethodsList && Array.isArray(settings.paymentMethodsList) && settings.paymentMethodsList.length > 0) {
+      const copDefault = DEFAULT_PAYMENT_METHODS.find(m => m.id === 'pesos_cop');
+      const merged = copDefault && !settings.paymentMethodsList.some((m: PaymentMethodItem) => m.id === 'pesos_cop')
+        ? [...settings.paymentMethodsList, copDefault]
+        : settings.paymentMethodsList;
+      setPaymentMethodsListInput(merged);
+    }
+  }, [exchangeRate, copRate, settings]);
 
   const handleSaveOperationsSettings = async () => {
     try {
@@ -1064,7 +1078,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
   };
 
   const handleDeleteMethod = (id: string) => {
-    if (['pago_movil', 'punto', 'zelle', 'divisa', 'credito'].includes(id)) {
+    if (['pago_movil', 'punto', 'zelle', 'divisa', 'credito', 'pesos_cop'].includes(id)) {
       alert('Los métodos de pago base del sistema no pueden eliminarse, pero puedes desactivarlos con el botón de alternancia.');
       return;
     }
@@ -1082,9 +1096,15 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
         }
         return m;
       });
+      const parsedCop = parseFloat(copRateInput);
+      const validCopRate = !isNaN(parsedCop) && parsedCop >= 1 ? Math.round(parsedCop * 100) / 100 : copRate;
+      if (validCopRate !== copRate) {
+        await updateCopRate(validCopRate);
+      }
 
       await setDoc(doc(db, 'settings', 'general'), {
         exchangeRate: Number(rateInput),
+        copRate: validCopRate,
         creditEnabled: creditEnabledInput,
         paymentMethodsList: finalizedList,
         pagoMovilBanco: pagoMovilBancoInput,
@@ -2121,8 +2141,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
                           </div>
                           <div className="relative w-full sm:w-44 shrink-0">
                             <span className="absolute left-3.5 top-1/2 -translate-y-1/2 font-black text-slate-400 text-sm">$</span>
-                            <input 
-                              type="number"
+                            <NumericInput 
                               min="0"
                               step="0.5"
                               value={minDeliveryOrderAmountInput}
@@ -2279,8 +2298,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
                     <div className="pt-4 border-t border-slate-200 flex items-center justify-between">
                       <span className="text-xs font-bold text-slate-600">Porcentaje de Cargo / Propina Sugerida (%)</span>
                       <div className="relative w-28">
-                        <input 
-                          type="number" 
+                        <NumericInput 
                           min="0"
                           max="100"
                           value={serviceChargePercentInput}
@@ -2618,8 +2636,8 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <span className="text-[10px] font-bold text-slate-400 block mb-1">Minutos:</span>
-                      <input
-                        type="number"
+                      <NumericInput
+                        allowDecimal={false}
                         min="1"
                         max="60"
                         value={kdsWarningMinutesInput}
@@ -2653,8 +2671,8 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <span className="text-[10px] font-bold text-slate-400 block mb-1">Minutos:</span>
-                      <input
-                        type="number"
+                      <NumericInput
+                        allowDecimal={false}
                         min="2"
                         max="120"
                         value={kdsCriticalMinutesInput}
@@ -2902,8 +2920,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
               <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
                 <div className="relative flex-1 sm:w-44">
                   <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">Bs.</span>
-                  <input
-                    type="number"
+                  <NumericInput
                     step="0.01"
                     min="0.01"
                     value={rateInput}
@@ -2930,6 +2947,82 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
                 </button>
               </div>
             </div>
+          </div>
+
+          {/* Admin Manual Colombian Peso (COP) Rate Card */}
+          <div className="bg-gradient-to-br from-amber-50/70 to-yellow-50/40 rounded-3xl p-6 border border-amber-200/80">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[10px] font-black uppercase tracking-widest text-amber-900 bg-amber-100 px-2.5 py-0.5 rounded-full border border-amber-200">
+                    🇨🇴 Tasa Manual Pesos Colombianos (COP)
+                  </span>
+                  <span className="text-xs font-bold text-slate-500 flex items-center gap-1">
+                    <Lock size={12} className="text-slate-400" /> Fijada manualmente por el negocio
+                  </span>
+                </div>
+                <h4 className="text-base font-black text-slate-900 mt-1">
+                  ¿Cuántos Pesos (COP) equivalen a 1 {activeCurrency} ({currencySymbol})?
+                </h4>
+                <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                  Tasa exclusiva para el cobro en Pesos Colombianos en Mesas, Caja, Delivery y Catálogo Web.{' '}
+                  <span className="font-bold text-amber-900">
+                    Ejemplo actual: {formatPrice(10)} = {formatCOP(10 * (parseFloat(copRateInput) > 0 ? parseFloat(copRateInput) : copRate))}
+                  </span>
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
+                <div className="relative flex-1 sm:w-48">
+                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[11px] font-black text-amber-700">COP</span>
+                  <NumericInput
+                    step="1"
+                    min="1"
+                    value={copRateInput}
+                    onChange={(e) => {
+                      setCopRateInput(e.target.value);
+                      if (copRateFeedback) setCopRateFeedback(null);
+                    }}
+                    className="w-full pl-12 pr-3 py-2.5 bg-white border border-amber-200 rounded-xl text-sm font-mono font-bold text-slate-900 focus:border-amber-600 outline-none shadow-2xs"
+                    placeholder="Ej: 4000"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const val = parseFloat(copRateInput);
+                    if (!isNaN(val) && val >= 1) {
+                      await updateCopRate(val);
+                      await logAction('system', currentUser?.name || 'Administrador', 'Actualizó tasa manual COP', `1 ${activeCurrency} = ${val} COP`);
+                      playSuccessSound();
+                      setCopRateFeedback({
+                        type: 'success',
+                        text: `Tasa COP fijada en ${val.toLocaleString('es-CO')} COP por 1 ${activeCurrency}.`
+                      });
+                    } else {
+                      playErrorSound();
+                      setCopRateFeedback({
+                        type: 'error',
+                        text: 'Ingresa una tasa COP válida mayor o igual a 1.'
+                      });
+                    }
+                  }}
+                  className="px-4 py-2.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-black shadow-sm transition-all cursor-pointer shrink-0"
+                >
+                  Guardar Tasa COP
+                </button>
+              </div>
+            </div>
+            {copRateFeedback && (
+              <div className={`mt-3 px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 ${
+                copRateFeedback.type === 'success'
+                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                  : 'bg-rose-50 text-rose-800 border border-rose-200'
+              }`}>
+                {copRateFeedback.type === 'success' ? <CheckCircle2 size={15} /> : <AlertCircle size={15} />}
+                <span>{copRateFeedback.text}</span>
+              </div>
+            )}
           </div>
 
           {/* Master Control: Función de Crédito */}
@@ -3044,20 +3137,27 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
                             method.type === 'punto' ? 'bg-blue-50 text-blue-700' :
                             method.type === 'zelle' ? 'bg-indigo-50 text-indigo-700' :
                             method.type === 'credito' ? 'bg-amber-50 text-amber-700' :
+                            method.type === 'pesos_cop' || method.currency === 'COP' ? 'bg-yellow-50 text-amber-700 border border-amber-200' :
                             'bg-purple-50 text-purple-700'
                           }`}>
                             {method.type === 'pago_movil' ? <Smartphone size={18} /> :
                              method.type === 'punto' ? <CreditCard size={18} /> :
                              method.type === 'zelle' ? <DollarSign size={18} /> :
                              method.type === 'credito' ? <ShieldCheck size={18} /> :
+                             method.type === 'pesos_cop' || method.currency === 'COP' ? <span className="text-base leading-none">🇨🇴</span> :
                              <Globe size={18} />}
                           </div>
                           <div>
-                            <h4 className="font-extrabold text-slate-900 text-sm flex items-center gap-1.5">
+                            <h4 className="font-extrabold text-slate-900 text-sm flex items-center gap-1.5 flex-wrap">
                               {method.name}
                               {isSpecialCredit && (
                                 <span className="text-[9px] bg-amber-100 text-amber-800 font-black px-2 py-0.5 rounded-full uppercase">
                                   CRM / PIN
+                                </span>
+                              )}
+                              {(method.type === 'pesos_cop' || method.currency === 'COP') && (
+                                <span className="text-[9px] bg-amber-100 text-amber-900 font-black px-2 py-0.5 rounded-full uppercase">
+                                  1 {currencySymbol} = {copRate.toLocaleString('es-CO')} COP
                                 </span>
                               )}
                             </h4>
@@ -3143,7 +3243,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
                         <Edit3 size={13} />
                         Editar Datos
                       </button>
-                      {!['pago_movil', 'punto', 'zelle', 'divisa', 'credito'].includes(method.id) && (
+                      {!['pago_movil', 'punto', 'zelle', 'divisa', 'credito', 'pesos_cop'].includes(method.id) && (
                         <button
                           type="button"
                           onClick={() => handleDeleteMethod(method.id)}
@@ -3350,7 +3450,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">Precio ($)</label>
-                    <input type="number" value={menuData.price} onChange={e => setMenuData({...menuData, price: Number(e.target.value)})} className="w-full bg-slate-50 border border-slate-100 rounded-2xl p-4 outline-none focus:border-black font-medium" />
+                    <NumericInput value={menuData.price} onChange={e => setMenuData({...menuData, price: Number(e.target.value)})} className="w-full bg-slate-50 border border-slate-100 rounded-2xl p-4 outline-none focus:border-black font-medium" />
                   </div>
                   <div>
                     <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">Categoría</label>
@@ -3359,8 +3459,8 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
                 </div>
                 <div>
                   <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">Tiempo de Cocción Promedio (minutos)</label>
-                  <input 
-                    type="number" 
+                  <NumericInput 
+                    allowDecimal={false}
                     placeholder="Ej: 15 (Opcional)" 
                     value={menuData.preparationTime} 
                     onChange={e => setMenuData({...menuData, preparationTime: e.target.value !== '' ? Number(e.target.value) : ''})} 
@@ -3540,8 +3640,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
                                   )}
                                   <div className="flex items-center gap-1.5 bg-white border border-slate-200 px-2 py-0.5 rounded-lg ml-auto">
                                     <span className="text-[10px] font-bold text-slate-500">Cant:</span>
-                                    <input 
-                                      type="number"
+                                    <NumericInput 
                                       step="any"
                                       min="0.01"
                                       value={recipeItem.quantity}
@@ -3596,8 +3695,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
                             </select>
                           </div>
                           <div className="w-24 relative flex items-center">
-                            <input 
-                              type="number"
+                            <NumericInput 
                               step="any"
                               min="0.01"
                               placeholder="Cant."
@@ -3763,8 +3861,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
                               <div className="flex items-center gap-2 shrink-0">
                                 <div className="flex items-center gap-1 bg-white border border-slate-200 rounded-xl px-2 py-1">
                                   <span className="text-[10px] font-bold text-slate-400">$</span>
-                                  <input 
-                                    type="number"
+                                  <NumericInput 
                                     step="0.01"
                                     min="0"
                                     value={variant.price}
@@ -3898,8 +3995,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
                               <label className="block text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1">
                                 Precio $
                               </label>
-                              <input 
-                                type="number" 
+                              <NumericInput 
                                 placeholder={Number(menuData.price || 0).toFixed(2)} 
                                 value={variantFormPrice}
                                 onChange={(e) => setVariantFormPrice(e.target.value)}
@@ -3938,8 +4034,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
                               <label className="block text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1">
                                 Cant. ({selectedIngForVar ? selectedIngForVar.unit : 'und'})
                               </label>
-                              <input 
-                                type="number" 
+                              <NumericInput 
                                 placeholder="Cant." 
                                 value={variantFormQty}
                                 onChange={(e) => setVariantFormQty(e.target.value)}
@@ -3999,8 +4094,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
                             {linkedIng ? (
                               <div className="flex items-center gap-1.5 bg-emerald-50 border border-emerald-200/80 px-2.5 py-1 rounded-lg">
                                 <span className="text-[10px] font-bold text-emerald-800">📦 Descontar:</span>
-                                <input 
-                                  type="number"
+                                <NumericInput 
                                   step="any"
                                   min="0.01"
                                   value={extra.quantity ?? 1}
@@ -4087,8 +4181,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
                               Cant. ({selectedIngForForm ? selectedIngForForm.unit : 'uds'})
                             </label>
                             <div className="relative flex items-center">
-                              <input 
-                                type="number" 
+                              <NumericInput 
                                 placeholder="Cant." 
                                 value={extraFormQty}
                                 onChange={(e) => setExtraFormQty(e.target.value)}
@@ -4106,8 +4199,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
 
                           <div className="col-span-3 sm:col-span-3">
                             <label className="block text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1">Precio $</label>
-                            <input 
-                              type="number" 
+                            <NumericInput 
                               placeholder="0.00" 
                               value={extraFormPrice}
                               onChange={(e) => setExtraFormPrice(e.target.value)}
@@ -4241,8 +4333,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
                   </div>
                   <div>
                     <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-1.5">Precio Combo ($)</label>
-                    <input 
-                      type="number" 
+                    <NumericInput 
                       step="any"
                       placeholder="12.50" 
                       value={comboData.price} 
@@ -4299,8 +4390,8 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
                     <div className="flex items-center gap-2">
                       <div className="flex items-center bg-white border border-slate-200 rounded-xl px-2 py-1">
                         <span className="text-[10px] font-bold text-slate-400 mr-1.5">Cant:</span>
-                        <input 
-                          type="number" 
+                        <NumericInput 
+                          allowDecimal={false}
                           min="1" 
                           max="20" 
                           value={selectedQtyToAdd} 
@@ -4776,6 +4867,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
                   >
                     <option value="USD">USD ($ - Dólar)</option>
                     <option value="Bs">Bs (VES - Bolívares)</option>
+                    <option value="COP">COP ($ - Pesos Colombianos)</option>
                     <option value="EUR">EUR (€ - Euro)</option>
                     <option value="USDT">USDT (₮ - Cripto Peg)</option>
                     <option value="any">Cualquiera / Mixta</option>
@@ -4795,6 +4887,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
                     <option value="pago_movil">Pago Móvil</option>
                     <option value="zelle">Zelle / Transferencia Internacional</option>
                     <option value="divisa">Efectivo / Divisa</option>
+                    <option value="pesos_cop">Pesos Colombianos (COP - Tasa Manual)</option>
                     <option value="credito">Crédito a Clientes (CRM)</option>
                     <option value="custom">Canal Personalizado / Cripto</option>
                   </select>
@@ -4984,7 +5077,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
               </div>
               <div>
                 <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">Capacidad</label>
-                <input type="number" value={tableData.capacity} onChange={e => setTableData({...tableData, capacity: Number(e.target.value)})} className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-4 outline-none focus:border-black font-medium" />
+                <NumericInput allowDecimal={false} value={tableData.capacity} onChange={e => setTableData({...tableData, capacity: Number(e.target.value)})} className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-4 outline-none focus:border-black font-medium" />
               </div>
             </div>
             <button onClick={handleSaveTable} className="w-full btn-brand p-4 rounded-xl font-bold flex justify-center gap-2 cursor-pointer"><Save size={18}/> Guardar Mesa</button>
@@ -5339,8 +5432,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">Costo Envío ({activeCurrency})</label>
-                  <input 
-                    type="number" 
+                  <NumericInput 
                     step="0.25"
                     placeholder="2.50"
                     value={zoneForm.priceUSD}

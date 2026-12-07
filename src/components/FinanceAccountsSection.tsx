@@ -9,6 +9,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useCurrency } from '../context/CurrencyContext';
+import NumericInput from './NumericInput';
 import { logAction } from '../lib/logger';
 import { playClickSound, playCashSound, playSuccessSound, playErrorSound } from '../lib/audio';
 import {
@@ -89,19 +90,23 @@ export default function FinanceAccountsSection({
     activeCurrency,
     currencySymbol,
     currentRateBs,
+    copRate,
     formatPrice,
     formatBs,
-    toBolivares
+    toBolivares,
+    toCOP,
+    formatCOP
   } = useCurrency();
 
   const safeRate = currentRateBs > 0 ? currentRateBs : 1;
+  const safeCopRate = copRate > 0 ? copRate : 4000;
 
   // Transfer Modal state
   const [isTransferOpen, setIsTransferOpen] = useState(false);
   const [fromAccountId, setFromAccountId] = useState('');
   const [toAccountId, setToAccountId] = useState('');
   const [transferAmountInput, setTransferAmountInput] = useState('');
-  const [transferInputCurrency, setTransferInputCurrency] = useState<'ACTIVE' | 'VES'>('ACTIVE');
+  const [transferInputCurrency, setTransferInputCurrency] = useState<'ACTIVE' | 'VES' | 'COP'>('ACTIVE');
   const [commissionInput, setCommissionInput] = useState('');
   const [transferReference, setTransferReference] = useState('');
   const [transferNote, setTransferNote] = useState('');
@@ -114,7 +119,7 @@ export default function FinanceAccountsSection({
   const [accType, setAccType] = useState<FinanceAccountType>('bank_ves');
   const [accDisplayCurrency, setAccDisplayCurrency] = useState<AccountDisplayCurrency>('VES');
   const [accInitialBalance, setAccInitialBalance] = useState('0');
-  const [accInitialBalanceCurrency, setAccInitialBalanceCurrency] = useState<'ACTIVE' | 'VES'>('ACTIVE');
+  const [accInitialBalanceCurrency, setAccInitialBalanceCurrency] = useState<'ACTIVE' | 'VES' | 'COP'>('ACTIVE');
   const [accDetail, setAccDetail] = useState('');
   const [accLinkedMethods, setAccLinkedMethods] = useState<string[]>([]);
   const [isSavingAccount, setIsSavingAccount] = useState(false);
@@ -139,7 +144,9 @@ export default function FinanceAccountsSection({
     const fromAcc = computedAccounts.find(a => a.id === defaultFrom);
     setFromAccountId(defaultFrom);
     setToAccountId(defaultTo);
-    setTransferInputCurrency(fromAcc?.displayCurrency === 'VES' ? 'VES' : 'ACTIVE');
+    setTransferInputCurrency(
+      fromAcc?.displayCurrency === 'VES' ? 'VES' : fromAcc?.displayCurrency === 'COP' ? 'COP' : 'ACTIVE'
+    );
     setTransferAmountInput('');
     setCommissionInput('');
     setTransferReference('');
@@ -155,16 +162,26 @@ export default function FinanceAccountsSection({
     setToAccountId(prevFrom);
   };
 
-  // Compute transfer amounts in both currencies
+  // Compute transfer amounts in all currencies
   const rawTransferValue = parseFloat(transferAmountInput) || 0;
   const transferAmountActive =
-    transferInputCurrency === 'VES' ? rawTransferValue / safeRate : rawTransferValue;
+    transferInputCurrency === 'VES'
+      ? rawTransferValue / safeRate
+      : transferInputCurrency === 'COP'
+        ? rawTransferValue / safeCopRate
+        : rawTransferValue;
   const transferAmountBs =
-    transferInputCurrency === 'VES' ? rawTransferValue : toBolivares(rawTransferValue);
+    transferInputCurrency === 'VES' ? rawTransferValue : toBolivares(transferAmountActive);
+  const transferAmountCOP =
+    transferInputCurrency === 'COP' ? rawTransferValue : toCOP(transferAmountActive);
 
   const rawCommissionValue = parseFloat(commissionInput) || 0;
   const commissionActive =
-    transferInputCurrency === 'VES' ? rawCommissionValue / safeRate : rawCommissionValue;
+    transferInputCurrency === 'VES'
+      ? rawCommissionValue / safeRate
+      : transferInputCurrency === 'COP'
+        ? rawCommissionValue / safeCopRate
+        : rawCommissionValue;
 
   const fromAccObj = computedAccounts.find(a => a.id === fromAccountId);
   const toAccObj = computedAccounts.find(a => a.id === toAccountId);
@@ -295,7 +312,11 @@ export default function FinanceAccountsSection({
 
     const rawInitial = parseFloat(accInitialBalance) || 0;
     const initialInActive =
-      accInitialBalanceCurrency === 'VES' ? rawInitial / safeRate : rawInitial;
+      accInitialBalanceCurrency === 'VES'
+        ? rawInitial / safeRate
+        : accInitialBalanceCurrency === 'COP'
+          ? rawInitial / safeCopRate
+          : rawInitial;
 
     setIsSavingAccount(true);
     try {
@@ -357,9 +378,15 @@ export default function FinanceAccountsSection({
     .filter(a => a.displayCurrency === 'VES')
     .reduce((sum, a) => sum + a.realBalance, 0);
 
-  const totalForeignAccountsActive = computedAccounts
-    .filter(a => a.displayCurrency === 'ACTIVE')
+  const totalCopAccountsActive = computedAccounts
+    .filter(a => a.displayCurrency === 'COP')
     .reduce((sum, a) => sum + a.realBalance, 0);
+
+  const totalForeignAccountsActive = computedAccounts
+    .filter(a => a.displayCurrency !== 'VES' && a.displayCurrency !== 'COP')
+    .reduce((sum, a) => sum + a.realBalance, 0);
+
+  const hasCopAccounts = computedAccounts.some(a => a.displayCurrency === 'COP');
 
   return (
     <div className="space-y-6">
@@ -428,7 +455,7 @@ export default function FinanceAccountsSection({
         </div>
 
         {/* Consolidated Liquid Balance Bar */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-4 border-t border-slate-100">
+        <div className={`grid grid-cols-1 gap-3 pt-4 border-t border-slate-100 ${hasCopAccounts ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3'}`}>
           <div className="bg-emerald-50/60 border border-emerald-200/70 rounded-xl p-4">
             <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 block">
               Disponibilidad Real Total ({computedAccounts.length} cuentas)
@@ -464,6 +491,20 @@ export default function FinanceAccountsSection({
               ≈ {formatPrice(totalVesAccountsActive)}
             </span>
           </div>
+
+          {hasCopAccounts && (
+            <div className="bg-amber-50/70 border border-amber-200/70 rounded-xl p-4">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-amber-800 block">
+                🇨🇴 Cuentas en Pesos (COP)
+              </span>
+              <div className="text-xl font-extrabold font-mono tabular-nums text-amber-950 mt-1">
+                {formatCOP(toCOP(totalCopAccountsActive))}
+              </div>
+              <span className="text-[11px] font-mono tabular-nums text-amber-700 mt-0.5 block">
+                ≈ {formatPrice(totalCopAccountsActive)} · {safeCopRate.toLocaleString('es-CO')} COP/{currencySymbol}
+              </span>
+            </div>
+          )}
         </div>
       </div>
 
@@ -495,6 +536,7 @@ export default function FinanceAccountsSection({
         {computedAccounts.map(acc => {
           const meta = ACCOUNT_TYPE_META[acc.type] || ACCOUNT_TYPE_META.cash;
           const isVesPrimary = acc.displayCurrency === 'VES';
+          const isCopPrimary = acc.displayCurrency === 'COP';
           const isNegative = acc.realBalance < 0;
 
           return (
@@ -508,11 +550,15 @@ export default function FinanceAccountsSection({
                   <span className={`text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-md ${
                     isVesPrimary
                       ? 'bg-sky-50 text-sky-700'
-                      : acc.type === 'wallet'
-                        ? 'bg-emerald-50 text-emerald-700'
+                      : isCopPrimary
+                        ? 'bg-amber-50 text-amber-800'
                         : 'bg-emerald-50 text-emerald-700'
                   }`}>
-                    {isVesPrimary ? 'BOLÍVARES (BS.)' : `DÓLARES (${currencySymbol} ${activeCurrency})`}
+                    {isVesPrimary
+                      ? 'BOLÍVARES (BS.)'
+                      : isCopPrimary
+                        ? '🇨🇴 PESOS (COP)'
+                        : `DÓLARES (${currencySymbol} ${activeCurrency})`}
                   </span>
 
                   <div className="flex items-center gap-1 shrink-0">
@@ -554,11 +600,13 @@ export default function FinanceAccountsSection({
                   >
                     {isVesPrimary
                       ? formatBs(toBolivares(acc.realBalance))
-                      : formatPrice(acc.realBalance)}
+                      : isCopPrimary
+                        ? formatCOP(toCOP(acc.realBalance))
+                        : formatPrice(acc.realBalance)}
                   </div>
                   <div className="text-[11px] font-mono tabular-nums text-emerald-600 font-semibold mt-0.5">
                     ≈{' '}
-                    {isVesPrimary
+                    {isVesPrimary || isCopPrimary
                       ? formatPrice(acc.realBalance)
                       : formatBs(toBolivares(acc.realBalance))}
                   </div>
@@ -798,7 +846,7 @@ export default function FinanceAccountsSection({
                     >
                       {computedAccounts.map(acc => (
                         <option key={acc.id} value={acc.id}>
-                          {acc.name} — Disp: {acc.displayCurrency === 'VES' ? formatBs(toBolivares(acc.realBalance)) : formatPrice(acc.realBalance)} ({formatPrice(acc.realBalance)})
+                          {acc.name} — Disp: {acc.displayCurrency === 'VES' ? formatBs(toBolivares(acc.realBalance)) : acc.displayCurrency === 'COP' ? formatCOP(toCOP(acc.realBalance)) : formatPrice(acc.realBalance)} ({formatPrice(acc.realBalance)})
                         </option>
                       ))}
                     </select>
@@ -827,7 +875,7 @@ export default function FinanceAccountsSection({
                     >
                       {computedAccounts.map(acc => (
                         <option key={acc.id} value={acc.id} disabled={acc.id === fromAccountId}>
-                          {acc.name} — Saldo: {acc.displayCurrency === 'VES' ? formatBs(toBolivares(acc.realBalance)) : formatPrice(acc.realBalance)} ({formatPrice(acc.realBalance)})
+                          {acc.name} — Saldo: {acc.displayCurrency === 'VES' ? formatBs(toBolivares(acc.realBalance)) : acc.displayCurrency === 'COP' ? formatCOP(toCOP(acc.realBalance)) : formatPrice(acc.realBalance)} ({formatPrice(acc.realBalance)})
                         </option>
                       ))}
                     </select>
@@ -836,7 +884,7 @@ export default function FinanceAccountsSection({
 
                 {/* Amount + Currency Toggle */}
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
                     <label className="text-xs font-bold text-slate-700">Monto a Transferir</label>
                     <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-lg">
                       <button
@@ -861,33 +909,46 @@ export default function FinanceAccountsSection({
                       >
                         Bolívares (Bs.)
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => setTransferInputCurrency('COP')}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer transition-colors ${
+                          transferInputCurrency === 'COP'
+                            ? 'bg-white text-slate-950 shadow-xs'
+                            : 'text-slate-500 hover:text-slate-900'
+                        }`}
+                      >
+                        Pesos (COP)
+                      </button>
                     </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">
                     <div className="relative">
                       <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400 font-mono">
-                        {transferInputCurrency === 'VES' ? 'Bs.' : currencySymbol}
+                        {transferInputCurrency === 'VES' ? 'Bs.' : transferInputCurrency === 'COP' ? 'COP' : currencySymbol}
                       </span>
-                      <input
-                        type="number"
+                      <NumericInput
                         step="0.01"
                         min="0.01"
                         required
                         value={transferAmountInput}
                         onChange={e => setTransferAmountInput(e.target.value)}
                         placeholder="0.00"
-                        className="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-black font-mono tabular-nums text-slate-900 outline-none focus:border-slate-900"
+                        className={`w-full pr-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-black font-mono tabular-nums text-slate-900 outline-none focus:border-slate-900 ${transferInputCurrency === 'COP' ? 'pl-12' : 'pl-9'}`}
                       />
                     </div>
                     <div className="px-3 py-2.5 bg-slate-100 rounded-xl flex flex-col justify-center">
                       <span className="text-[10px] text-slate-500 font-semibold">
-                        Equivalente a tasa Bs. {safeRate.toFixed(2)}
+                        {transferInputCurrency === 'COP'
+                          ? `Equivalente a tasa ${safeCopRate.toLocaleString('es-CO')} COP/${currencySymbol}`
+                          : `Equivalente a tasa Bs. ${safeRate.toFixed(2)}`}
                       </span>
                       <span className="text-xs font-black font-mono tabular-nums text-slate-800">
-                        {transferInputCurrency === 'VES'
+                        {transferInputCurrency === 'VES' || transferInputCurrency === 'COP'
                           ? formatPrice(transferAmountActive)
                           : formatBs(transferAmountBs)}
+                        {transferInputCurrency === 'COP' ? ` · ${formatBs(transferAmountBs)}` : transferInputCurrency === 'ACTIVE' && hasCopAccounts ? ` · ${formatCOP(transferAmountCOP)}` : ''}
                       </span>
                     </div>
                   </div>
@@ -899,8 +960,7 @@ export default function FinanceAccountsSection({
                     <label className="text-xs font-bold text-slate-700 block mb-1">
                       Comisión / Diferencial (opcional)
                     </label>
-                    <input
-                      type="number"
+                    <NumericInput
                       step="0.01"
                       min="0"
                       value={commissionInput}
@@ -1066,6 +1126,7 @@ export default function FinanceAccountsSection({
                     >
                       <option value="ACTIVE">Moneda Activa ({activeCurrency} {currencySymbol})</option>
                       <option value="VES">Bolívares (Bs.)</option>
+                      <option value="COP">🇨🇴 Pesos Colombianos (COP)</option>
                     </select>
                   </div>
                 </div>
@@ -1099,10 +1160,21 @@ export default function FinanceAccountsSection({
                       >
                         Bs.
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => setAccInitialBalanceCurrency('COP')}
+                        className={`px-2 py-0.5 rounded-md text-[11px] font-bold cursor-pointer ${
+                          accInitialBalanceCurrency === 'COP'
+                            ? 'bg-white text-slate-950 shadow-xs'
+                            : 'text-slate-500'
+                        }`}
+                      >
+                        COP
+                      </button>
                     </div>
                   </div>
-                  <input
-                    type="number"
+                  <NumericInput
+                    allowNegative
                     step="0.01"
                     value={accInitialBalance}
                     onChange={e => setAccInitialBalance(e.target.value)}
@@ -1209,10 +1281,12 @@ export default function FinanceAccountsSection({
                 <span className="text-lg sm:text-xl font-black text-emerald-700 block">
                   {inspectingAccount.displayCurrency === 'VES'
                     ? formatBs(toBolivares(inspectingAccount.realBalance))
-                    : formatPrice(inspectingAccount.realBalance)}
+                    : inspectingAccount.displayCurrency === 'COP'
+                      ? formatCOP(toCOP(inspectingAccount.realBalance))
+                      : formatPrice(inspectingAccount.realBalance)}
                 </span>
                 <span className="text-xs text-slate-500">
-                  {inspectingAccount.displayCurrency === 'VES'
+                  {inspectingAccount.displayCurrency === 'VES' || inspectingAccount.displayCurrency === 'COP'
                     ? formatPrice(inspectingAccount.realBalance)
                     : formatBs(toBolivares(inspectingAccount.realBalance))}
                 </span>

@@ -105,6 +105,8 @@ export default function App() {
       if (!isCheckedIn && activeView !== 'my_shift') {
         setActiveView('my_shift');
       }
+    }, (err) => {
+      console.warn('[App] Error escuchando asistencia activa:', err);
     });
 
     return () => unsub();

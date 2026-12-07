@@ -1,6 +1,7 @@
 import React from 'react';
 import { DollarSign, ArrowRightLeft, CheckCircle2, AlertCircle, Phone, Landmark, CreditCard, Banknote } from 'lucide-react';
 import { useCurrency } from '../context/CurrencyContext';
+import NumericInput from './NumericInput';
 
 export interface DivisaCashCalculatorProps {
   totalUSD: number;
@@ -118,8 +119,7 @@ export const DivisaCashCalculator: React.FC<DivisaCashCalculatorProps> = ({
 
             <div className="relative">
               <span className="absolute left-3.5 top-1/2 -translate-y-1/2 font-black text-slate-400 text-xs">{currencySymbol}</span>
-              <input
-                type="number"
+              <NumericInput
                 step="0.01"
                 min="0"
                 value={cashReceivedUSD || ''}

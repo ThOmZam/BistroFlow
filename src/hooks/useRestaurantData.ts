@@ -67,6 +67,17 @@ export const DEFAULT_PAYMENT_METHODS: PaymentMethodItem[] = [
     details: {
       notes: 'Crédito a clientes / cuentas por cobrar con autorización de PIN'
     }
+  },
+  {
+    id: 'pesos_cop',
+    name: 'Pesos Colombianos (COP)',
+    type: 'pesos_cop',
+    currency: 'COP',
+    enabled: true,
+    requiresReference: false,
+    details: {
+      notes: 'Efectivo o transferencia en Pesos Colombianos según tasa manual'
+    }
   }
 ];
 
@@ -167,8 +178,13 @@ export function useRestaurantData() {
   const [flashDeals, setFlashDeals] = useState<FlashDeal[]>([]);
   const [activeSessions, setActiveSessions] = useState<Session[]>([]);
   const [exchangeRate, setExchangeRate] = useState<number>(874.73); // Default Bs/divisa
+  const [copRate, setCopRate] = useState<number>(() => {
+    const saved = Number(localStorage.getItem('resto_cop_rate'));
+    return saved > 0 ? saved : 4000;
+  });
   const [settings, setSettings] = useState({
     exchangeRate: 874.73,
+    copRate: 4000,
     pagoMovilBanco: 'Banesco',
     pagoMovilPhone: '0412-1234567',
     pagoMovilId: 'V-12345678',
@@ -236,35 +252,40 @@ export function useRestaurantData() {
   });
 
   useEffect(() => {
+    const onSnapError = (colName: string) => (err: unknown) => {
+      console.warn(`[useRestaurantData] Error escuchando ${colName}:`, err);
+    };
+
     const unsubTables = onSnapshot(collection(db, 'tables'), (snap) => {
       setTables(snap.docs.map(d => ({ ...d.data(), id: d.id } as Table)));
-    });
+    }, onSnapError('tables'));
 
     const unsubMenu = onSnapshot(collection(db, 'menu'), (snap) => {
       setMenu(snap.docs.map(d => ({ ...d.data(), id: d.id } as MenuItem)));
-    });
+    }, onSnapError('menu'));
 
     const unsubIngredients = onSnapshot(collection(db, 'inventory'), (snap) => {
       setIngredients(snap.docs.map(d => ({ ...d.data(), id: d.id } as Ingredient)));
-    });
+    }, onSnapError('inventory'));
 
     const unsubPromotions = onSnapshot(collection(db, 'promotions'), (snap) => {
       setPromotions(snap.docs.map(d => ({ ...d.data(), id: d.id } as Promotion)));
-    });
+    }, onSnapError('promotions'));
 
     const unsubCoupons = onSnapshot(collection(db, 'coupons'), (snap) => {
       setCoupons(snap.docs.map(d => ({ ...d.data(), id: d.id } as Coupon)));
-    });
+    }, onSnapError('coupons'));
 
     const unsubFlashDeals = onSnapshot(collection(db, 'flash_deals'), (snap) => {
       setFlashDeals(snap.docs.map(d => ({ ...d.data(), id: d.id } as FlashDeal)));
-    });
+    }, onSnapError('flash_deals'));
 
     const unsubSessions = onSnapshot(
       query(collection(db, 'sessions'), where('status', '==', 'active')),
       (snap) => {
         setActiveSessions(snap.docs.map(d => ({ ...d.data(), id: d.id } as Session)));
-      }
+      },
+      onSnapError('sessions')
     );
 
     const unsubSettings = onSnapshot(doc(db, 'settings', 'general'), (docSnap) => {
@@ -276,10 +297,13 @@ export function useRestaurantData() {
           rate = Number(data.currencyRates[activeCurr].rate);
         }
         setExchangeRate(rate);
+        const parsedCopRate = data.copRate !== undefined && Number(data.copRate) > 0 ? Number(data.copRate) : 4000;
+        setCopRate(parsedCopRate);
         setSettings({
           activeCurrency: activeCurr,
           currencyRates: data.currencyRates || null,
           exchangeRate: rate,
+          copRate: parsedCopRate,
           pagoMovilBanco: data.pagoMovilBanco || 'Banesco',
           pagoMovilPhone: data.pagoMovilPhone || '0412-1234567',
           pagoMovilId: data.pagoMovilId || 'V-12345678',
@@ -343,9 +367,17 @@ export function useRestaurantData() {
           seatOrderingEnabled: data.seatOrderingEnabled !== undefined ? data.seatOrderingEnabled : true,
           feedbackEnabled: data.feedbackEnabled !== undefined ? data.feedbackEnabled : true,
           creditEnabled: data.creditEnabled !== undefined ? data.creditEnabled : false,
-          paymentMethodsList: data.paymentMethodsList && Array.isArray(data.paymentMethodsList) && data.paymentMethodsList.length > 0
-            ? data.paymentMethodsList
-            : DEFAULT_PAYMENT_METHODS
+          paymentMethodsList: (() => {
+            const saved = data.paymentMethodsList;
+            if (!saved || !Array.isArray(saved) || saved.length === 0) {
+              return DEFAULT_PAYMENT_METHODS;
+            }
+            const copDefault = DEFAULT_PAYMENT_METHODS.find(m => m.id === 'pesos_cop');
+            if (copDefault && !saved.some((m: PaymentMethodItem) => m.id === 'pesos_cop')) {
+              return [...saved, copDefault];
+            }
+            return saved;
+          })()
         } as any);
 
         // Persist local copy for instant offline and reload restoration
@@ -364,7 +396,7 @@ export function useRestaurantData() {
         if (data.sidebarTheme) localStorage.setItem('restaurant_sidebar_theme', data.sidebarTheme);
         if (data.bgTheme) localStorage.setItem('restaurant_bg_theme', data.bgTheme);
       }
-    });
+    }, onSnapError('settings/general'));
 
     const handleSettingsEvent = () => {
       setSettings(prev => ({
@@ -402,5 +434,5 @@ export function useRestaurantData() {
     };
   }, []);
 
-  return { tables, menu, ingredients, promotions, activeSessions, exchangeRate, settings, coupons, flashDeals };
+  return { tables, menu, ingredients, promotions, activeSessions, exchangeRate, copRate, settings, coupons, flashDeals };
 }

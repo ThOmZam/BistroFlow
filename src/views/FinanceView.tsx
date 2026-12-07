@@ -11,6 +11,7 @@ import {
   getDoc
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
+import NumericInput from '../components/NumericInput';
 import { 
   TrendingUp, 
   TrendingDown, 
@@ -56,6 +57,8 @@ import ThermalReceiptTicket from '../components/ThermalReceiptTicket';
 import FinanceAccountsSection from '../components/FinanceAccountsSection';
 import ERPPageHeader from '../components/ERPPageHeader';
 import ERPSubMenuTabs from '../components/ERPSubMenuTabs';
+import SeniatFiscalModule from '../components/SeniatFiscalModule';
+import CashFlowCalendarModule from '../components/CashFlowCalendarModule';
 import {
   AccountTransfer,
   FinanceAccount,
@@ -70,14 +73,14 @@ import {
   YAxis,
   CartesianGrid,
   Tooltip,
-  ResponsiveContainer,
   BarChart,
   Bar,
   Cell,
   Legend
 } from 'recharts';
+import SafeChartContainer from '../components/SafeChartContainer';
 
-type FinanceTab = 'overview' | 'ledger' | 'receivables' | 'payable' | 'accounts' | 'fiscal' | 'pl';
+type FinanceTab = 'overview' | 'ledger' | 'receivables' | 'payable' | 'cashflow' | 'accounts' | 'fiscal' | 'pl';
 
 interface FinanceEntry {
   id?: string;
@@ -104,6 +107,23 @@ interface FinanceEntry {
   receiptImage?: string;
   clientId?: string;
   waiterName?: string;
+  currency?: string;
+  amountCOP?: number;
+  copRateUsed?: number;
+  clientRif?: string;
+  supplierRif?: string;
+  supplierName?: string;
+  fiscalDocType?: '01' | '02' | '03';
+  affectedDoc?: string;
+  exemptAmountBs?: number;
+  baseAmountBs?: number;
+  ivaCreditoBs?: number;
+  ivaRetentionPercent?: 0 | 75 | 100;
+  ivaRetenidoBs?: number;
+  retentionVoucherNumber?: string;
+  islrConceptCode?: string;
+  islrPercent?: number;
+  islrRetenidoBs?: number;
 }
 
 interface SupplierBill {
@@ -126,12 +146,15 @@ export default function FinanceView() {
   const { 
     activeCurrency, 
     currentRateBs, 
+    copRate,
     currencySymbol,
     convert,
     toBolivares,
+    toCOP,
     formatPrice,
     formatActive,
     formatBs,
+    formatCOP,
     formatWithBs 
   } = useCurrency();
   const exchangeRate = currentRateBs || settings?.exchangeRate || 874.73;
@@ -171,6 +194,7 @@ export default function FinanceView() {
     if (m === 'zelle') return 'Zelle';
     if (m === 'card' || m === 'punto') return 'Tarjeta de Crédito/Débito';
     if (m === 'bank_transfer' || m === 'transfer_bank') return 'Transferencia Bancaria';
+    if (m === 'pesos_cop' || m === 'cop' || m === 'efectivo_cop' || m === 'pesos') return 'Pesos Colombianos (COP)';
     if (m === 'credito') return 'Crédito de Cliente';
     return 'Transferencia / Otro';
   };
@@ -182,6 +206,7 @@ export default function FinanceView() {
     if (m === 'zelle') return '📧 Zelle';
     if (m === 'card' || m === 'punto') return '💳 Tarjeta (Punto/Bs)';
     if (m === 'bank_transfer' || m === 'transfer_bank') return '🏦 Transferencia Bancaria';
+    if (m === 'pesos_cop' || m === 'cop' || m === 'efectivo_cop' || m === 'pesos') return '🇨🇴 Pesos (COP)';
     if (m === 'credito') return '👤 Crédito de Cliente';
     return '🏦 Transferencia / Otro';
   };
@@ -627,6 +652,9 @@ Referencia:  ${reference}
         clientId: t.clientId || sessionPayment.creditClient?.clientId || session?.pendingPayment?.creditClient?.clientId || session?.pendingPayment?.client?.clientId || null,
         clientName: t.clientName || sessionPayment.creditClient?.nombre || session?.pendingPayment?.creditClient?.nombre || session?.pendingPayment?.client?.nombre || null,
         waiterName: session?.waiterName || null,
+        currency: t.currency || sessionPayment.currency || session?.pendingPayment?.currency || undefined,
+        amountCOP: t.amountCOP ?? sessionPayment.amountCOP ?? session?.pendingPayment?.amountCOP ?? undefined,
+        copRateUsed: t.copRateUsed ?? sessionPayment.copRateUsed ?? session?.pendingPayment?.copRateUsed ?? undefined,
         isAutomatic: true
       };
     });
@@ -741,6 +769,8 @@ Referencia:  ${reference}
           matchMethod = entryMethod === 'card' || entryMethod === 'punto';
         } else if (sel === 'bank_transfer') {
           matchMethod = entryMethod === 'bank_transfer' || entryMethod === 'credito';
+        } else if (sel === 'pesos_cop') {
+          matchMethod = entryMethod === 'pesos_cop' || entryMethod === 'cop' || entryMethod === 'efectivo_cop' || entryMethod === 'pesos';
         } else {
           matchMethod = entryMethod === sel;
         }
@@ -1278,6 +1308,11 @@ Referencia:  ${reference}
             badge: supplierBills.filter(b => b.status === 'pending').length || undefined
           },
           {
+            id: 'cashflow',
+            label: 'Calendario de Pagos & Flujo',
+            icon: <Calendar size={14} />
+          },
+          {
             id: 'accounts',
             label: 'Bancos y Cuentas',
             icon: <Landmark size={14} />,
@@ -1410,6 +1445,15 @@ Referencia:  ${reference}
                 const cardSum = sumBy(m => m === 'card' || m === 'punto');
                 const cashSum = sumBy(m => m === 'cash' || m === 'divisa' || m === 'efectivo_bs');
                 const zelleSum = sumBy(m => m === 'zelle' || m === 'bank_transfer' || m === 'transfer_bank');
+                const copEntries = incomeEntries.filter(e => {
+                  const m = (e.paymentMethod || '').toLowerCase();
+                  return m === 'pesos_cop' || m === 'cop' || m === 'efectivo_cop' || m === 'pesos';
+                });
+                const copSumUSD = copEntries.reduce((s, e) => s + (e.amount || 0), 0);
+                const copSumNative = copEntries.reduce(
+                  (s, e) => s + (e.amountCOP && e.amountCOP > 0 ? e.amountCOP : toCOP(e.amount || 0)),
+                  0
+                );
                 return (
                   <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs space-y-4">
                     <div className="flex items-center justify-between gap-2">
@@ -1418,7 +1462,7 @@ Referencia:  ${reference}
                         Total: {formatPrice(stats.totalIncomes)}
                       </span>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div className={`grid grid-cols-1 sm:grid-cols-2 gap-3 ${copSumUSD > 0 ? 'lg:grid-cols-5' : 'lg:grid-cols-4'}`}>
                       <div className="bg-slate-50/80 border border-slate-200/60 rounded-xl p-4">
                         <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Pago Móvil</span>
                         <span className="text-base font-extrabold font-mono tabular-nums text-slate-900 block mt-1">{formatPrice(pagoMovilSum)}</span>
@@ -1439,6 +1483,15 @@ Referencia:  ${reference}
                         <span className="text-base font-extrabold font-mono tabular-nums text-slate-900 block mt-1">{formatPrice(zelleSum)}</span>
                         <span className="text-[11px] text-slate-400 block mt-0.5">{activeCurrency} Directo</span>
                       </div>
+                      {copSumUSD > 0 && (
+                        <div className="bg-amber-50/80 border border-amber-200/70 rounded-xl p-4">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-amber-800 block">🇨🇴 Pesos (COP)</span>
+                          <span className="text-base font-extrabold font-mono tabular-nums text-amber-950 block mt-1">{formatPrice(copSumUSD)}</span>
+                          <span className="text-[11px] font-mono tabular-nums text-amber-700 font-bold block mt-0.5">
+                            {formatCOP(copSumNative)}
+                          </span>
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
@@ -1447,7 +1500,7 @@ Referencia:  ${reference}
               {/* Charts Section */}
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
                 {/* Cash Flow Line Chart */}
-                <div className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200/80 shadow-2xs lg:col-span-2">
+                <div className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200/80 shadow-2xs lg:col-span-2 min-w-0">
                   <div className="flex justify-between items-center mb-6">
                     <div>
                       <h3 className="text-base font-extrabold text-slate-900">Historial de Flujo de Caja ({currencySymbol} {activeCurrency})</h3>
@@ -1460,33 +1513,31 @@ Referencia:  ${reference}
                       No hay suficientes transacciones para graficar el flujo.
                     </div>
                   ) : (
-                    <div className="h-[280px]">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <AreaChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                          <defs>
-                            <linearGradient id="colorIngresos" x1="0" y1="0" x2="0" y2="1">
-                              <stop offset="5%" stopColor="#10b981" stopOpacity={0.2}/>
-                              <stop offset="95%" stopColor="#10b981" stopOpacity={0}/>
-                            </linearGradient>
-                            <linearGradient id="colorEgresos" x1="0" y1="0" x2="0" y2="1">
-                              <stop offset="5%" stopColor="#f43f5e" stopOpacity={0.2}/>
-                              <stop offset="95%" stopColor="#f43f5e" stopOpacity={0}/>
-                            </linearGradient>
-                          </defs>
-                          <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-                          <XAxis dataKey="date" tickLine={false} axisLine={false} tick={{ fontSize: 10, fill: '#94a3b8' }} />
-                          <YAxis tickLine={false} axisLine={false} tick={{ fontSize: 10, fill: '#94a3b8' }} />
-                          <Tooltip 
-                            contentStyle={{ backgroundColor: '#0f172a', borderRadius: '16px', border: 'none', color: '#fff' }}
-                            labelStyle={{ fontWeight: 'bold', fontSize: '11px', color: '#94a3b8' }}
-                            itemStyle={{ fontSize: '12px' }}
-                          />
-                          <Legend verticalAlign="top" height={36} iconType="circle" />
-                          <Area type="monotone" name={`Ingresos (${currencySymbol})`} dataKey="ingresos" stroke="#10b981" strokeWidth={2.5} fillOpacity={1} fill="url(#colorIngresos)" />
-                          <Area type="monotone" name={`Egresos (${currencySymbol})`} dataKey="egresos" stroke="#f43f5e" strokeWidth={2.5} fillOpacity={1} fill="url(#colorEgresos)" />
-                        </AreaChart>
-                      </ResponsiveContainer>
-                    </div>
+                    <SafeChartContainer className="h-[280px] w-full min-w-0">
+                      <AreaChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                        <defs>
+                          <linearGradient id="colorIngresos" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#10b981" stopOpacity={0.2}/>
+                            <stop offset="95%" stopColor="#10b981" stopOpacity={0}/>
+                          </linearGradient>
+                          <linearGradient id="colorEgresos" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#f43f5e" stopOpacity={0.2}/>
+                            <stop offset="95%" stopColor="#f43f5e" stopOpacity={0}/>
+                          </linearGradient>
+                        </defs>
+                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                        <XAxis dataKey="date" tickLine={false} axisLine={false} tick={{ fontSize: 10, fill: '#94a3b8' }} />
+                        <YAxis tickLine={false} axisLine={false} tick={{ fontSize: 10, fill: '#94a3b8' }} />
+                        <Tooltip 
+                          contentStyle={{ backgroundColor: '#0f172a', borderRadius: '16px', border: 'none', color: '#fff' }}
+                          labelStyle={{ fontWeight: 'bold', fontSize: '11px', color: '#94a3b8' }}
+                          itemStyle={{ fontSize: '12px' }}
+                        />
+                        <Legend verticalAlign="top" height={36} iconType="circle" />
+                        <Area type="monotone" name={`Ingresos (${currencySymbol})`} dataKey="ingresos" stroke="#10b981" strokeWidth={2.5} fillOpacity={1} fill="url(#colorIngresos)" />
+                        <Area type="monotone" name={`Egresos (${currencySymbol})`} dataKey="egresos" stroke="#f43f5e" strokeWidth={2.5} fillOpacity={1} fill="url(#colorEgresos)" />
+                      </AreaChart>
+                    </SafeChartContainer>
                   )}
                 </div>
 
@@ -1651,6 +1702,7 @@ Referencia:  ${reference}
                     <option value="zelle">📧 Zelle</option>
                     <option value="card">💳 Tarjeta de Débito/Crédito</option>
                     <option value="bank_transfer">🏦 Transferencia Bancaria</option>
+                    <option value="pesos_cop">🇨🇴 Pesos Colombianos (COP)</option>
                   </select>
 
                   {/* Fiscal Filter */}
@@ -1799,7 +1851,9 @@ Referencia:  ${reference}
                                 {isIncome ? '+' : '-'}{formatPrice(entry.amount)}
                               </span>
                               <span className="text-[10px] text-slate-400 font-mono font-bold block">
-                                {formatBs(toBolivares(entry.amount))}
+                                {(entry.paymentMethod || '').toLowerCase() === 'pesos_cop' || entry.currency === 'COP'
+                                  ? `${formatCOP(entry.amountCOP || toCOP(entry.amount))} · ${formatBs(toBolivares(entry.amount))}`
+                                  : formatBs(toBolivares(entry.amount))}
                               </span>
                             </td>
 
@@ -2124,6 +2178,7 @@ Referencia:  ${reference}
                                           <option value="card">💳 Punto / Tarjeta (Bs)</option>
                                           <option value="bank_transfer">🏦 Transferencia Bancaria</option>
                                           <option value="efectivo_bs">🇻🇪 Efectivo Bs.</option>
+                                          <option value="pesos_cop">🇨🇴 Pesos Colombianos (COP)</option>
                                         </select>
                                         <button
                                           onClick={() => handlePayBill(bill, payBillMethod)}
@@ -2152,7 +2207,7 @@ Referencia:  ${reference}
                                   ) : (
                                     <div className="text-slate-400 text-[11px] italic flex items-center gap-1.5">
                                       <CheckCircle2 size={12} className="text-emerald-500" />
-                                      {bill.paymentMethod === 'cash' ? '💵 Efectivo' : bill.paymentMethod === 'pagomovil' ? '📱 PMóvil' : bill.paymentMethod === 'zelle' ? '📧 Zelle' : '💳 Banco'}
+                                      {bill.paymentMethod === 'cash' ? '💵 Efectivo' : bill.paymentMethod === 'pagomovil' ? '📱 PMóvil' : bill.paymentMethod === 'zelle' ? '📧 Zelle' : bill.paymentMethod === 'pesos_cop' ? '🇨🇴 COP' : '💳 Banco'}
                                     </div>
                                   )}
 
@@ -2188,6 +2243,24 @@ Referencia:  ${reference}
               receivablesCount={clients.filter(c => (c.debt || 0) > 0).length}
               totalPayables={supplierBills.filter(b => b.status === 'pending').reduce((sum, b) => sum + b.amount, 0)}
               payablesCount={supplierBills.filter(b => b.status === 'pending').length}
+              onNavigateTab={(tab) => setActiveTab(tab)}
+            />
+          )}
+
+          {/* TAB: CALENDARIO DE PAGOS & FLUJO DE CAJA */}
+          {activeTab === 'cashflow' && (
+            <CashFlowCalendarModule
+              treasurySummary={treasurySummary}
+              financeAccounts={financeAccounts}
+              clients={clients}
+              sessions={sessions}
+              supplierBills={supplierBills}
+              allEntries={allEntries}
+              settings={settings}
+              exchangeRate={exchangeRate}
+              formatPrice={formatPrice}
+              formatBs={formatBs}
+              toBolivares={toBolivares}
               onNavigateTab={(tab) => setActiveTab(tab)}
             />
           )}
@@ -2252,94 +2325,19 @@ Referencia:  ${reference}
                 </div>
               </div>
 
-              {/* Fiscal Invoice Log Ledger */}
-              <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-6">
-                <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-6">
-                  <div>
-                    <h3 className="text-base font-extrabold text-slate-900 mb-0.5">Registro y Conciliación Tributaria de Facturas</h3>
-                    <p className="text-xs text-slate-500">Listado de transacciones con efecto tributario (con Factura Fiscal justificativa).</p>
-                  </div>
-
-                  <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                    <button
-                      onClick={handleExportSeniatTxt}
-                      className="px-4 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/80 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer"
-                      title="Descargar Libro de Ventas y Compras Fiscales en formato plano TXT (SENIAT)"
-                    >
-                      <Download size={14} />
-                      <span>Exportar TXT (SENIAT)</span>
-                    </button>
-
-                    <button
-                      onClick={handleExportSeniatXml}
-                      className="px-4 py-2 btn-brand rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer"
-                      title="Descargar Estructura XML SENIAT"
-                    >
-                      <FileCode size={14} />
-                      <span>Exportar XML</span>
-                    </button>
-                  </div>
-                </div>
-                
-                {allEntries.filter(e => e.isFiscal).length === 0 ? (
-                  <div className="text-center py-12 bg-slate-50 rounded-2xl border border-dashed border-slate-200">
-                    <p className="text-sm font-bold text-slate-500">No hay facturas fiscales registradas</p>
-                    <p className="text-xs text-slate-400 mt-0.5">Las ventas de caja y gastos con factura tributaria aparecerán aquí.</p>
-                  </div>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse">
-                      <thead>
-                        <tr className="border-b border-slate-100 text-[10px] font-black uppercase tracking-widest text-slate-400">
-                          <th className="pb-4 font-bold">Nro. Factura</th>
-                          <th className="pb-4 font-bold">Detalle / Proveedor</th>
-                          <th className="pb-4 font-bold">Monto Base {activeCurrency}</th>
-                          <th className="pb-4 font-bold text-right">Alícuota IVA</th>
-                          <th className="pb-4 font-bold text-right">Monto IVA {activeCurrency}</th>
-                          <th className="pb-4 font-bold text-right">Retenciones Deducidas</th>
-                          <th className="pb-4 font-bold text-right">Total Facturado {activeCurrency}</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 text-xs font-medium">
-                        {allEntries.filter(e => e.isFiscal).map(entry => {
-                          const isIncome = entry.type === 'income';
-                          const rate = entry.taxRate || 16;
-                          const baseAmount = isIncome 
-                            ? entry.amount * (100 / (100 + rate)) // VAT included
-                            : entry.amount; // for expense, assume amount is the base or total. Let's show as standard
-                          const vatAmount = entry.taxAmount || 0;
-                          const total = isIncome ? entry.amount : (entry.amount + (entry.taxAmount || 0) - (entry.withholdingAmount || 0));
-
-                          return (
-                            <tr 
-                              key={entry.id} 
-                              onClick={() => setSelectedDetailEntry(entry)}
-                              className="hover:bg-slate-50/50 transition-colors cursor-pointer"
-                            >
-                              <td className="py-4">
-                                <span className="font-mono font-black text-slate-900 bg-slate-100 px-2 py-0.5 rounded text-[10px]">
-                                  #{entry.fiscalInvoice || 'N/A'}
-                                </span>
-                              </td>
-                              <td className="py-4">
-                                <span className="font-bold text-slate-800 block truncate max-w-[200px]">{entry.description}</span>
-                                <span className="text-[9px] text-slate-400 uppercase font-black">{entry.category}</span>
-                              </td>
-                              <td className="py-4 font-mono">{formatPrice(baseAmount)}</td>
-                              <td className="py-4 text-right font-bold text-slate-500">{rate}%</td>
-                              <td className="py-4 text-right font-mono text-rose-500">{formatPrice(vatAmount)}</td>
-                              <td className="py-4 text-right font-mono text-indigo-500">
-                                {entry.withholdingAmount ? `-${formatPrice(entry.withholdingAmount)} (${entry.withholdingRate}%)` : formatPrice(0)}
-                              </td>
-                              <td className="py-4 text-right font-black text-slate-900">{formatPrice(total)}</td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
+              {/* Módulo Completo SENIAT & Valery Profesional (6 Subpestañas) */}
+              <SeniatFiscalModule
+                allEntries={allEntries}
+                manualEntries={manualEntries}
+                supplierBills={supplierBills}
+                settings={settings}
+                exchangeRate={exchangeRate}
+                activeCurrency={activeCurrency}
+                formatPrice={formatPrice}
+                formatBs={formatBs}
+                toBolivares={toBolivares}
+                onSelectEntryDetail={(entry) => setSelectedDetailEntry(entry)}
+              />
             </div>
           )}
 
@@ -2520,8 +2518,7 @@ Referencia:  ${reference}
                     <label className="text-[10px] font-black uppercase text-slate-400 block mb-1">Monto de la Deuda ({currencySymbol} {activeCurrency})</label>
                     <div className="relative">
                       <span className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-slate-400 text-xs">{currencySymbol}</span>
-                      <input 
-                        type="number" 
+                      <NumericInput 
                         step="0.01"
                         required
                         value={billFormData.amount || ''}
@@ -2678,8 +2675,7 @@ Referencia:  ${reference}
                     <label className="text-[10px] font-black uppercase text-slate-400 block mb-1">Monto ({currencySymbol} {activeCurrency})</label>
                     <div className="relative">
                       <span className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-slate-400 text-xs">{currencySymbol}</span>
-                      <input 
-                        type="number" 
+                      <NumericInput 
                         step="0.01"
                         name="amount"
                         required
@@ -2804,6 +2800,7 @@ Referencia:  ${reference}
                       <option value="efectivo_bs">🇻🇪 Efectivo Bolívares</option>
                       <option value="bank_transfer">🏦 Transferencia Bancaria</option>
                       <option value="binance">🪙 Binance / USDT</option>
+                      <option value="pesos_cop">🇨🇴 Pesos Colombianos (COP)</option>
                     </select>
                   </div>
                 </div>
@@ -2997,6 +2994,9 @@ Referencia:  ${reference}
                   subtotalAmount: selectedDetailEntry.amount,
                   totalAmount: selectedDetailEntry.amount,
                   paymentMethod: selectedDetailEntry.paymentMethod,
+                  paymentCurrency: selectedDetailEntry.currency,
+                  amountCOP: selectedDetailEntry.amountCOP,
+                  copRateUsed: selectedDetailEntry.copRateUsed,
                   paymentReference: selectedDetailEntry.paymentReference,
                   isFiscal: selectedDetailEntry.isFiscal,
                   fiscalInvoice: selectedDetailEntry.fiscalInvoice,

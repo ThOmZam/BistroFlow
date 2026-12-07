@@ -48,10 +48,10 @@ import {
   YAxis, 
   ZAxis, 
   Tooltip, 
-  ResponsiveContainer,
   Cell,
   ReferenceArea
 } from 'recharts';
+import SafeChartContainer from '../components/SafeChartContainer';
 import { 
   TrendingUp, 
   Users, 
@@ -159,22 +159,41 @@ export default function AdminView({ currentUser }: { currentUser?: any }) {
 
   // Load live data
   useEffect(() => {
-    const unsubSessions = onSnapshot(collection(db, 'sessions'), (snap) => {
-      setSessions(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    });
+    const unsubSessions = onSnapshot(
+      collection(db, 'sessions'),
+      (snap) => {
+        setSessions(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+      },
+      (err) => console.warn('[AdminView] Error escuchando sessions:', err)
+    );
 
-    const unsubOrders = onSnapshot(collectionGroup(db, 'orders'), (snap) => {
-      setAllOrders(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-      setIsLoading(false);
-    });
+    const unsubOrders = onSnapshot(
+      collectionGroup(db, 'orders'),
+      (snap) => {
+        setAllOrders(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+        setIsLoading(false);
+      },
+      (err) => {
+        console.warn('[AdminView] Error escuchando orders:', err);
+        setIsLoading(false);
+      }
+    );
 
-    const unsubEmployees = onSnapshot(collection(db, 'employees'), (snap) => {
-      setEmployees(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    });
+    const unsubEmployees = onSnapshot(
+      collection(db, 'employees'),
+      (snap) => {
+        setEmployees(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+      },
+      (err) => console.warn('[AdminView] Error escuchando employees:', err)
+    );
 
-    const unsubClients = onSnapshot(collection(db, 'clients'), (snap) => {
-      setClients(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    });
+    const unsubClients = onSnapshot(
+      collection(db, 'clients'),
+      (snap) => {
+        setClients(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+      },
+      (err) => console.warn('[AdminView] Error escuchando clients:', err)
+    );
 
     return () => {
       unsubSessions();
@@ -557,7 +576,7 @@ export default function AdminView({ currentUser }: { currentUser?: any }) {
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Menu engineering chart */}
-            <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-2xs">
+            <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-2xs min-w-0">
               <div className="flex items-center justify-between mb-6">
                 <div>
                   <h3 className="font-extrabold text-sm text-slate-900">Ingeniería de Menú</h3>
@@ -566,35 +585,33 @@ export default function AdminView({ currentUser }: { currentUser?: any }) {
                 <span className="px-2.5 py-1 bg-emerald-50 text-emerald-700 border border-emerald-100 rounded-lg text-[10px] font-bold uppercase">Tiempo Real</span>
               </div>
               
-              <div className="h-[280px] w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <ScatterChart margin={{ top: 20, right: 20, bottom: 20, left: 20 }}>
-                    <XAxis type="number" dataKey="popularity" name="Popularidad" hide />
-                    <YAxis type="number" dataKey="margin" name="Margen" hide />
-                    <ZAxis type="category" dataKey="name" />
-                    <Tooltip cursor={{ strokeDasharray: '3 3' }} />
-                    
-                    {/* Quadrant Areas */}
-                    {/* @ts-ignore */}
-                    <ReferenceArea x1={50} x2={100} y1={50} y2={100} fill="#f0fff4" fillOpacity={0.5} />
-                    {/* @ts-ignore */}
-                    <ReferenceArea x1={0} x2={50} y1={50} y2={100} fill="#fffaf0" fillOpacity={0.5} />
-                    {/* @ts-ignore */}
-                    <ReferenceArea x1={0} x2={50} y1={0} y2={50} fill="#fff5f5" fillOpacity={0.5} />
-                    {/* @ts-ignore */}
-                    <ReferenceArea x1={50} x2={100} y1={0} y2={50} fill="#f0f9ff" fillOpacity={0.5} />
-                    
-                    <Scatter name="Platos" data={metrics.chartData}>
-                      {metrics.chartData.map((entry, index) => (
-                        <Cell 
-                          key={`cell-${index}`} 
-                          fill={entry.margin > 70 ? (entry.popularity > 50 ? '#10b981' : '#f59e0b') : (entry.popularity > 50 ? '#2563eb' : '#ef4444')} 
-                        />
-                      ))}
-                    </Scatter>
-                  </ScatterChart>
-                </ResponsiveContainer>
-              </div>
+              <SafeChartContainer className="h-[280px] w-full min-w-0">
+                <ScatterChart margin={{ top: 20, right: 20, bottom: 20, left: 20 }}>
+                  <XAxis type="number" dataKey="popularity" name="Popularidad" hide />
+                  <YAxis type="number" dataKey="margin" name="Margen" hide />
+                  <ZAxis type="category" dataKey="name" />
+                  <Tooltip cursor={{ strokeDasharray: '3 3' }} />
+                  
+                  {/* Quadrant Areas */}
+                  {/* @ts-ignore */}
+                  <ReferenceArea x1={50} x2={100} y1={50} y2={100} fill="#f0fff4" fillOpacity={0.5} />
+                  {/* @ts-ignore */}
+                  <ReferenceArea x1={0} x2={50} y1={50} y2={100} fill="#fffaf0" fillOpacity={0.5} />
+                  {/* @ts-ignore */}
+                  <ReferenceArea x1={0} x2={50} y1={0} y2={50} fill="#fff5f5" fillOpacity={0.5} />
+                  {/* @ts-ignore */}
+                  <ReferenceArea x1={50} x2={100} y1={0} y2={50} fill="#f0f9ff" fillOpacity={0.5} />
+                  
+                  <Scatter name="Platos" data={metrics.chartData}>
+                    {metrics.chartData.map((entry, index) => (
+                      <Cell 
+                        key={`cell-${index}`} 
+                        fill={entry.margin > 70 ? (entry.popularity > 50 ? '#10b981' : '#f59e0b') : (entry.popularity > 50 ? '#2563eb' : '#ef4444')} 
+                      />
+                    ))}
+                  </Scatter>
+                </ScatterChart>
+              </SafeChartContainer>
 
               <div className="grid grid-cols-2 gap-3 mt-5">
                 <div className="p-3.5 bg-slate-50 border border-slate-100 rounded-xl">

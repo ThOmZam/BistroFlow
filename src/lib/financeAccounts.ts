@@ -1,5 +1,5 @@
 export type FinanceAccountType = 'cash' | 'bank_ves' | 'bank_foreign' | 'pos' | 'wallet';
-export type AccountDisplayCurrency = 'ACTIVE' | 'VES';
+export type AccountDisplayCurrency = 'ACTIVE' | 'VES' | 'COP';
 
 export interface FinanceAccount {
   id: string;
@@ -107,6 +107,13 @@ export const PAYMENT_METHOD_DEFINITIONS: PaymentMethodDefinition[] = [
     shortLabel: 'Binance / USDT',
     defaultDisplayCurrency: 'ACTIVE',
     aliases: ['binance', 'usdt', 'crypto']
+  },
+  {
+    id: 'pesos_cop',
+    label: 'Pesos Colombianos (COP)',
+    shortLabel: 'Pesos (COP)',
+    defaultDisplayCurrency: 'COP',
+    aliases: ['pesos_cop', 'cop', 'efectivo_cop', 'pesos']
   }
 ];
 
@@ -191,6 +198,16 @@ export function getDefaultFinanceAccounts(settings?: any): Omit<FinanceAccount, 
       linkedMethods: ['bank_transfer'],
       initialBalance: 0,
       bankOrDetail: 'Transferencias bancarias nacionales',
+      isActive: true,
+      createdAt: now
+    },
+    {
+      name: 'Caja Pesos Colombianos (COP)',
+      type: 'cash',
+      displayCurrency: 'COP',
+      linkedMethods: ['pesos_cop'],
+      initialBalance: 0,
+      bankOrDetail: 'Efectivo y transferencias en Pesos Colombianos',
       isActive: true,
       createdAt: now
     }

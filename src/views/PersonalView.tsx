@@ -38,6 +38,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { useBookmarks } from '../lib/bookmarks';
 import { useCurrency } from '../context/CurrencyContext';
 import ERPPageHeader from '../components/ERPPageHeader';
+import NumericInput from '../components/NumericInput';
 import ERPSubMenuTabs from '../components/ERPSubMenuTabs';
 
 export default function PersonalView() {
@@ -1819,8 +1820,7 @@ export default function PersonalView() {
                     <label className="block text-[10px] uppercase font-black text-slate-400 mb-1.5">Sueldo Base Mensual ({currencySymbol} {activeCurrency}) *</label>
                     <div className="relative">
                       <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs font-bold">{currencySymbol}</span>
-                      <input 
-                        type="number" 
+                      <NumericInput 
                         min="0"
                         required
                         value={empSalary}
@@ -1999,8 +1999,7 @@ export default function PersonalView() {
                     <label className="block text-[10px] uppercase font-black text-slate-400 mb-1.5">Sueldo Base Mensual ({currencySymbol} {activeCurrency}) *</label>
                     <div className="relative">
                       <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs font-bold">{currencySymbol}</span>
-                      <input 
-                        type="number" 
+                      <NumericInput 
                         min="0"
                         required
                         value={editSalary}
@@ -2096,8 +2095,7 @@ export default function PersonalView() {
                   <label className="block text-[10px] uppercase font-black text-slate-400 mb-1.5">Monto del Bono ({currencySymbol} {activeCurrency}) *</label>
                   <div className="relative">
                     <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs font-bold">{currencySymbol}</span>
-                    <input 
-                      type="number" 
+                    <NumericInput 
                       min="1"
                       required
                       value={bonusAmount}

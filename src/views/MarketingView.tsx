@@ -35,6 +35,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import ERPPageHeader from '../components/ERPPageHeader';
+import NumericInput from '../components/NumericInput';
 import ERPSubMenuTabs from '../components/ERPSubMenuTabs';
 
 export default function MarketingView({ currentUser }: { currentUser?: any }) {
@@ -934,8 +935,7 @@ export default function MarketingView({ currentUser }: { currentUser?: any }) {
                     <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-1.5">
                       Valor del Descuento
                     </label>
-                    <input
-                      type="number"
+                    <NumericInput
                       required
                       min={1}
                       max={flashForm.discountType === 'percentage' ? 100 : 1000}
@@ -1139,8 +1139,7 @@ export default function MarketingView({ currentUser }: { currentUser?: any }) {
                     <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-1.5">
                       Valor del Descuento
                     </label>
-                    <input
-                      type="number"
+                    <NumericInput
                       required
                       min={1}
                       max={couponForm.discountType === 'percentage' ? 100 : 1000}
@@ -1156,8 +1155,7 @@ export default function MarketingView({ currentUser }: { currentUser?: any }) {
                     <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-1.5">
                       Consumo Mínimo Requerido ($)
                     </label>
-                    <input
-                      type="number"
+                    <NumericInput
                       min={0}
                       step={0.5}
                       value={couponForm.minSpend}
@@ -1171,8 +1169,7 @@ export default function MarketingView({ currentUser }: { currentUser?: any }) {
                     <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-1.5">
                       Tope Máximo de Descuento ($)
                     </label>
-                    <input
-                      type="number"
+                    <NumericInput
                       min={0}
                       value={couponForm.maxDiscount}
                       onChange={e => setCouponForm(prev => ({ ...prev, maxDiscount: Number(e.target.value) }))}
@@ -1187,8 +1184,8 @@ export default function MarketingView({ currentUser }: { currentUser?: any }) {
                     <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-1.5">
                       Límite Total de Canjes
                     </label>
-                    <input
-                      type="number"
+                    <NumericInput
+                      allowDecimal={false}
                       min={1}
                       value={couponForm.usageLimit}
                       onChange={e => setCouponForm(prev => ({ ...prev, usageLimit: Number(e.target.value) }))}

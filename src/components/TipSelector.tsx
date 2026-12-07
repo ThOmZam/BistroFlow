@@ -1,6 +1,7 @@
 import React from 'react';
 import { DollarSign, Sparkles } from 'lucide-react';
 import { useCurrency } from '../context/CurrencyContext';
+import NumericInput from './NumericInput';
 
 interface TipSelectorProps {
   subtotalUSD: number;
@@ -91,8 +92,7 @@ export default function TipSelector({
       {/* Manual Tip Amount Input if user wants another amount */}
       <div className="pt-1 flex items-center gap-2">
         <label className="text-[10px] font-bold text-amber-900 shrink-0">Otro Monto ({activeCurrency}):</label>
-        <input
-          type="number"
+        <NumericInput
           step="0.5"
           min="0"
           value={tipAmountUSD || ''}

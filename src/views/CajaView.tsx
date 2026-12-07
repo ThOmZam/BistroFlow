@@ -15,6 +15,7 @@ import {
 import { db } from '../lib/firebase';
 import { logAction } from '../lib/logger';
 import { inventoryService } from '../services/inventoryService';
+import NumericInput from '../components/NumericInput';
 import { 
   Check, 
   X, 
@@ -73,11 +74,14 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
     currentRate, 
     currentRateBs, 
     currencySymbol,
+    copRate,
     convert,
     toBolivares,
+    toCOP,
     formatPrice,
     formatActive,
     formatBs,
+    formatCOP,
     formatWithBs 
   } = useCurrency();
   const exchangeRate = Number(currentRateBs || settings?.exchangeRate || 874.73) || 874.73;
@@ -114,6 +118,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
   const [openingCashierName, setOpeningCashierName] = useState('');
   const [openingInitialCashUSD, setOpeningInitialCashUSD] = useState('50.00');
   const [openingInitialCashBs, setOpeningInitialCashBs] = useState('0.00');
+  const [openingInitialCashCOP, setOpeningInitialCashCOP] = useState('0');
   const [openingNotes, setOpeningNotes] = useState('');
 
   // Advanced Cash Movement Modal State (Full Finance Form)
@@ -136,6 +141,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
   const [isClosingShiftModalOpen, setIsClosingShiftModalOpen] = useState(false);
   const [closingCountedCashUSD, setClosingCountedCashUSD] = useState('');
   const [closingCountedCashBs, setClosingCountedCashBs] = useState('');
+  const [closingCountedCashCOP, setClosingCountedCashCOP] = useState('');
   const [closingCountedTarjetaBs, setClosingCountedTarjetaBs] = useState('');
   const [closingNotes, setClosingNotes] = useState('');
   const [viewingShiftDetails, setViewingShiftDetails] = useState<any | null>(null);
@@ -368,6 +374,9 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
       const reference = refs.length > 0 ? refs.join(' / ') : (baseSession?.payment?.reference || 'N/A');
       const latestTs = firstTx.timestamp || baseSession?.payment?.timestamp || baseSession?.completedAt || baseSession?.createdAt || baseSession?.startTime || new Date().toISOString();
       const matchedAccount = baseSession?.accounts?.find((a: any) => a.id === firstTx.accountId);
+      const summedCop = txs.reduce((sum, t) => sum + Number(t.amountCOP || 0), 0);
+      const txCopRate = firstTx.copRateUsed || baseSession?.payment?.copRateUsed || undefined;
+      const resolvedCurrency = firstTx.currency || baseSession?.payment?.currency || undefined;
 
       entries.push({
         ...(baseSession || {}),
@@ -391,6 +400,9 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
           accountId: firstTx.accountId || baseSession?.payment?.accountId || 'default',
           method,
           reference,
+          currency: resolvedCurrency,
+          amountCOP: summedCop > 0 ? summedCop : baseSession?.payment?.amountCOP,
+          copRateUsed: txCopRate,
           totalUSD,
           totalBs: totalUSD * exchangeRate,
           timestamp: latestTs,
@@ -422,6 +434,9 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
           ...(s.payment || {}),
           method: s.payment?.method || s.paymentMethod || s.pendingPayment?.method || 'efectivo',
           reference: s.payment?.reference || s.paymentReference || 'N/A',
+          currency: s.payment?.currency || s.pendingPayment?.currency,
+          amountCOP: s.payment?.amountCOP ?? s.pendingPayment?.amountCOP,
+          copRateUsed: s.payment?.copRateUsed ?? s.pendingPayment?.copRateUsed,
           totalUSD: amt,
           totalBs: amt * exchangeRate,
           timestamp: ts || new Date().toISOString()
@@ -493,6 +508,8 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
 
   // Helper payment matchers supporting all variants and aliases
   const isCashMethod = (m: string) => ['efectivo', 'cash', 'efectivo_usd', 'divisa'].includes((m || '').toLowerCase());
+  const isCopMethod = (m: string, curr?: string) =>
+    curr === 'COP' || ['pesos_cop', 'cop', 'efectivo_cop', 'pesos'].includes((m || '').toLowerCase());
   const isPagoMovilMethod = (m: string) => ['pago_movil', 'pagomovil'].includes((m || '').toLowerCase());
   const isZelleMethod = (m: string) => (m || '').toLowerCase() === 'zelle';
   const isTarjetaMethod = (m: string) => ['punto_de_venta', 'tarjeta', 'punto', 'tarjeta_debito', 'tarjeta_credito'].includes((m || '').toLowerCase());
@@ -500,11 +517,25 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
 
   // Breakdowns by payment method during active shift
   const shiftCashUSD = shiftTransactions
-    .filter(tx => isCashMethod(tx.method))
+    .filter(tx => isCashMethod(tx.method) && !isCopMethod(tx.method, tx.currency))
     .reduce((sum, tx) => sum + (tx.amount || 0), 0) +
     unrecordedSessions
-      .filter(s => isCashMethod(s.payment?.method || s.paymentMethod))
+      .filter(s => isCashMethod(s.payment?.method || s.paymentMethod) && !isCopMethod(s.payment?.method || s.paymentMethod, s.payment?.currency))
       .reduce((sum, s) => sum + (s.totalAmount || s.pendingPayment?.totalUSD || 0), 0);
+
+  const shiftCopUSD = shiftTransactions
+    .filter(tx => isCopMethod(tx.method, tx.currency))
+    .reduce((sum, tx) => sum + (tx.amount || 0), 0) +
+    unrecordedSessions
+      .filter(s => isCopMethod(s.payment?.method || s.paymentMethod, s.payment?.currency))
+      .reduce((sum, s) => sum + (s.totalAmount || s.pendingPayment?.totalUSD || 0), 0);
+
+  const shiftCopAmount = shiftTransactions
+    .filter(tx => isCopMethod(tx.method, tx.currency))
+    .reduce((sum, tx) => sum + (Number(tx.amountCOP) || Math.round((tx.amount || 0) * (Number(tx.copRateUsed) || copRate))), 0) +
+    unrecordedSessions
+      .filter(s => isCopMethod(s.payment?.method || s.paymentMethod, s.payment?.currency))
+      .reduce((sum, s) => sum + (Number(s.payment?.amountCOP) || Math.round((s.totalAmount || s.pendingPayment?.totalUSD || 0) * (Number(s.payment?.copRateUsed) || copRate))), 0);
 
   const shiftCashBs = shiftTransactions
     .filter(tx => (tx.method || '').toLowerCase() === 'efectivo_bs')
@@ -540,14 +571,17 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
 
   // Cash In / Cash Out movements during active shift
   const shiftCashMovements = activeShift?.cashMovements || [];
-  const shiftCashInUSD = shiftCashMovements.filter((m: any) => m.type === 'in').reduce((sum: number, m: any) => sum + (Number(m.amountUSD) || 0), 0);
-  const shiftCashInBs = shiftCashMovements.filter((m: any) => m.type === 'in').reduce((sum: number, m: any) => sum + (Number(m.amountBs) || 0), 0);
-  const shiftCashOutUSD = shiftCashMovements.filter((m: any) => m.type === 'out').reduce((sum: number, m: any) => sum + (Number(m.amountUSD) || 0), 0);
-  const shiftCashOutBs = shiftCashMovements.filter((m: any) => m.type === 'out').reduce((sum: number, m: any) => sum + (Number(m.amountBs) || 0), 0);
+  const shiftCashInUSD = shiftCashMovements.filter((m: any) => m.type === 'in' && m.paymentMethod !== 'pesos_cop').reduce((sum: number, m: any) => sum + (Number(m.amountUSD) || 0), 0);
+  const shiftCashInBs = shiftCashMovements.filter((m: any) => m.type === 'in' && m.paymentMethod !== 'pesos_cop').reduce((sum: number, m: any) => sum + (Number(m.amountBs) || 0), 0);
+  const shiftCashInCOP = shiftCashMovements.filter((m: any) => m.type === 'in' && m.paymentMethod === 'pesos_cop').reduce((sum: number, m: any) => sum + (Number(m.amountCOP) || 0), 0);
+  const shiftCashOutUSD = shiftCashMovements.filter((m: any) => m.type === 'out' && m.paymentMethod !== 'pesos_cop').reduce((sum: number, m: any) => sum + (Number(m.amountUSD) || 0), 0);
+  const shiftCashOutBs = shiftCashMovements.filter((m: any) => m.type === 'out' && m.paymentMethod !== 'pesos_cop').reduce((sum: number, m: any) => sum + (Number(m.amountBs) || 0), 0);
+  const shiftCashOutCOP = shiftCashMovements.filter((m: any) => m.type === 'out' && m.paymentMethod === 'pesos_cop').reduce((sum: number, m: any) => sum + (Number(m.amountCOP) || 0), 0);
 
   // Expected totals in register
   const expectedShiftCashUSD = (Number(activeShift?.initialCashUSD) || 0) + shiftCashUSD + shiftCashInUSD - shiftCashOutUSD;
   const expectedShiftCashBs = (Number(activeShift?.initialCashBs) || 0) + shiftCashBs + shiftCashInBs - shiftCashOutBs;
+  const expectedShiftCashCOP = (Number(activeShift?.initialCashCOP) || 0) + shiftCopAmount + shiftCashInCOP - shiftCashOutCOP;
 
   const handleOpenShift = async () => {
     if (isSubmittingShift) return;
@@ -565,6 +599,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
         status: 'open',
         initialCashUSD: Number(openingInitialCashUSD) || 0,
         initialCashBs: Number(openingInitialCashBs) || 0,
+        initialCashCOP: Number(openingInitialCashCOP) || 0,
         openingNotes: openingNotes.trim(),
         cashMovements: []
       });
@@ -610,12 +645,14 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
         ? Number((totalUSD * (movementWithholdingRate / 100)).toFixed(2))
         : 0;
 
+      const movementAmountCOP = movementPaymentMethod === 'pesos_cop' ? Math.round(totalUSD * copRate) : undefined;
       const newMovement = {
         id: `mov_${Date.now()}`,
         type: movementType,
         category: movementCategory,
         amountUSD: totalUSD,
         amountBs: bs > 0 ? bs : totalUSD * exchangeRate,
+        ...(movementAmountCOP ? { amountCOP: movementAmountCOP, copRateUsed: copRate } : {}),
         reason: movementReason.trim(),
         paymentMethod: movementPaymentMethod,
         isFiscal: movementIsFiscal,
@@ -634,6 +671,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
         type: movementType === 'in' ? 'income' : 'expense',
         category: movementCategory,
         amount: totalUSD,
+        ...(movementAmountCOP ? { amountCOP: movementAmountCOP, copRateUsed: copRate, currency: 'COP' } : {}),
         description: `[Caja - ${activeShift.shiftName}] ${movementReason.trim()}`,
         timestamp: new Date().toISOString(),
         isFiscal: movementIsFiscal,
@@ -696,15 +734,19 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
       const cashier = currentUser?.name || localStorage.getItem('demo_user_name') || 'Caja';
       const actualUSD = Number(closingCountedCashUSD) || 0;
       const actualBs = Number(closingCountedCashBs) || 0;
+      const actualCOP = Number(closingCountedCashCOP) || 0;
       const actualTarjetaBs = Number(closingCountedTarjetaBs) || 0;
 
       const diffUSD = actualUSD - expectedShiftCashUSD;
       const diffBs = actualBs - expectedShiftCashBs;
+      const diffCOP = actualCOP - expectedShiftCashCOP;
 
       const salesSummary = {
-        totalCollectedUSD: shiftCashUSD + shiftPagoMovilUSD + shiftZelleUSD + shiftTarjetaUSD + shiftCreditoUSD,
+        totalCollectedUSD: shiftCashUSD + shiftCopUSD + shiftPagoMovilUSD + shiftZelleUSD + shiftTarjetaUSD + shiftCreditoUSD,
         cashUSD: shiftCashUSD,
         cashBs: shiftCashBs,
+        copUSD: shiftCopUSD,
+        copAmount: shiftCopAmount,
         pagoMovilUSD: shiftPagoMovilUSD,
         zelleUSD: shiftZelleUSD,
         tarjetaUSD: shiftTarjetaUSD,
@@ -719,11 +761,14 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
         closingNotes: closingNotes.trim(),
         expectedCashUSD: expectedShiftCashUSD,
         expectedCashBs: expectedShiftCashBs,
+        expectedCashCOP: expectedShiftCashCOP,
         actualCashUSD: actualUSD,
         actualCashBs: actualBs,
+        actualCashCOP: actualCOP,
         actualTarjetaBs: actualTarjetaBs,
         differenceUSD: diffUSD,
         differenceBs: diffBs,
+        differenceCOP: diffCOP,
         salesSummary
       };
 
@@ -752,9 +797,10 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
   const [cajaPaymentMethod, setCajaPaymentMethod] = useState<string>('pago_movil');
   const [cajaPaymentRef, setCajaPaymentRef] = useState<string>('');
   const [cajaReceiptImage, setCajaReceiptImage] = useState<string | null>(null);
-  const [cajaPaymentCurrency, setCajaPaymentCurrency] = useState<'Bs' | 'USD'>('Bs');
+  const [cajaPaymentCurrency, setCajaPaymentCurrency] = useState<'Bs' | 'USD' | 'COP'>('Bs');
   const [cajaCashReceivedUSD, setCajaCashReceivedUSD] = useState<string>('');
   const [cajaCashReceivedBs, setCajaCashReceivedBs] = useState<string>('');
+  const [cajaCashReceivedCOP, setCajaCashReceivedCOP] = useState<string>('');
   const [cajaAppliedCoupon, setCajaAppliedCoupon] = useState<any | null>(null);
   const [cajaCouponCode, setCajaCouponCode] = useState<string>('');
   const [cajaCouponError, setCajaCouponError] = useState<string | null>(null);
@@ -873,7 +919,10 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
       paymentReference:
         session.payment?.reference && session.payment.reference !== 'N/A'
           ? session.payment.reference
-          : session.paymentReference || session.pendingPayment?.reference
+          : session.paymentReference || session.pendingPayment?.reference,
+      paymentCurrency: session.payment?.currency || session.pendingPayment?.currency,
+      amountCOP: session.payment?.amountCOP ?? session.pendingPayment?.amountCOP,
+      copRateUsed: session.payment?.copRateUsed ?? session.pendingPayment?.copRateUsed
     };
   };
 
@@ -1052,20 +1101,34 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
     return Number.isFinite(base) ? Math.max(0, base) : 0;
   }, [cajaPayingSession, cajaPayingOrders, cajaAppliedCoupon]);
 
+  const isCopEnabledInSettings = useMemo(() => {
+    const list = (settings as any)?.paymentMethodsList;
+    if (!Array.isArray(list) || list.length === 0) return true;
+    const copItem = list.find((m: any) => m.id === 'pesos_cop' || m.currency === 'COP' || m.type === 'pesos_cop');
+    return copItem ? copItem.enabled !== false : true;
+  }, [settings]);
+
   const cajaPaymentMethodsList = useMemo(() => {
-    return [
+    const base = [
       { id: 'pago_movil', name: 'Pago Móvil (Bs)', icon: '📱', currency: 'Bs' },
       { id: 'punto', name: 'Punto de Venta (Bs)', icon: '💳', currency: 'Bs' },
       { id: 'divisa', name: 'Efectivo / Divisa', icon: '💵', currency: 'USD' },
       { id: 'zelle', name: 'Zelle ($)', icon: '📧', currency: 'USD' },
       { id: 'credito', name: 'Crédito', icon: '📜', currency: 'USD' }
     ];
-  }, []);
+    if (isCopEnabledInSettings) {
+      base.splice(3, 0, { id: 'pesos_cop', name: 'Pesos Colombianos (COP)', icon: '🇨🇴', currency: 'COP' });
+    }
+    return base;
+  }, [isCopEnabledInSettings]);
 
   const handleStartCajaPayment = (session: any) => {
     setCajaPayingSession(session);
     const tentative = session.paymentMethod?.toLowerCase() || '';
-    if (tentative.includes('efectivo') || tentative === 'cash' || tentative === 'divisa') {
+    if (tentative.includes('cop') || tentative.includes('pesos')) {
+      setCajaPaymentMethod('pesos_cop');
+      setCajaPaymentCurrency('COP');
+    } else if (tentative.includes('efectivo') || tentative === 'cash' || tentative === 'divisa') {
       setCajaPaymentMethod('divisa');
       setCajaPaymentCurrency('USD');
     } else if (tentative.includes('punto')) {
@@ -1085,6 +1148,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
     setCajaReceiptImage(session.paymentReceiptImage || session.payment?.receiptImage || null);
     setCajaCashReceivedUSD('');
     setCajaCashReceivedBs('');
+    setCajaCashReceivedCOP('');
     setCajaAppliedCoupon(null);
     setCajaCouponCode('');
     setCajaCouponError(null);
@@ -1306,6 +1370,9 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
           }).catch(() => {});
         }
       } else {
+        const pendingIsCop = session.pendingPayment?.currency === 'COP' || isCopMethod(paymentMethod, session.pendingPayment?.currency);
+        const pendingCopAmount = pendingIsCop ? (Number(session.pendingPayment?.amountCOP) || Math.round(totalAmount * (Number(session.pendingPayment?.copRateUsed) || copRate))) : undefined;
+        const pendingCopRate = pendingIsCop ? (Number(session.pendingPayment?.copRateUsed) || copRate) : undefined;
         await addDoc(collection(db, 'transactions'), {
           sessionId: session.id,
           accountId: accountId,
@@ -1314,6 +1381,8 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
           amount: totalAmount,
           amountCents: Math.round(totalAmount * 100),
           method: paymentMethod,
+          currency: session.pendingPayment?.currency || (pendingIsCop ? 'COP' : activeCurrency),
+          ...(pendingIsCop ? { amountCOP: pendingCopAmount, copRateUsed: pendingCopRate } : {}),
           reference: paymentRef !== 'N/A' ? paymentRef : null,
           timestamp: new Date().toISOString(),
           approvedBy: reviewerName
@@ -1329,6 +1398,10 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
         }
       }
 
+      const pendingIsCopForSession = session.pendingPayment?.currency === 'COP' || isCopMethod(paymentMethod, session.pendingPayment?.currency);
+      const pendingCopAmountForSession = pendingIsCopForSession ? (Number(session.pendingPayment?.amountCOP) || Math.round((session.totalAmount || totalAmount) * (Number(session.pendingPayment?.copRateUsed) || copRate))) : undefined;
+      const pendingCopRateForSession = pendingIsCopForSession ? (Number(session.pendingPayment?.copRateUsed) || copRate) : undefined;
+
       if (isDelivery) {
         // For delivery/pickup orders, validating payment leaves session active so it enters Kitchen KDS & Delivery/Pickup tab in Caja
         await updateDoc(doc(db, 'sessions', session.id), {
@@ -1341,7 +1414,8 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
           payment: {
             method: paymentMethod,
             reference: paymentRef,
-            currency: session.pendingPayment?.currency || activeCurrency,
+            currency: session.pendingPayment?.currency || (pendingIsCopForSession ? 'COP' : activeCurrency),
+            ...(pendingIsCopForSession ? { amountCOP: pendingCopAmountForSession, copRateUsed: pendingCopRateForSession } : {}),
             totalUSD: session.totalAmount || totalAmount,
             totalBs: (session.totalAmount || totalAmount) * exchangeRate,
             timestamp: new Date().toISOString(),
@@ -1367,7 +1441,8 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
           payment: {
             method: paymentMethod,
             reference: paymentRef,
-            currency: session.pendingPayment?.currency || activeCurrency,
+            currency: session.pendingPayment?.currency || (pendingIsCopForSession ? 'COP' : activeCurrency),
+            ...(pendingIsCopForSession ? { amountCOP: pendingCopAmountForSession, copRateUsed: pendingCopRateForSession } : {}),
             totalUSD: session.totalAmount || totalAmount,
             totalBs: (session.totalAmount || totalAmount) * exchangeRate,
             timestamp: new Date().toISOString(),
@@ -1630,7 +1705,10 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
       return;
     }
 
-    const isDigital = cajaPaymentMethod === 'pago_movil' || cajaPaymentMethod === 'punto' || cajaPaymentMethod === 'zelle' || cajaPaymentMethod === 'transferencia';
+    const configuredMethod = ((settings as any)?.paymentMethodsList || []).find((m: any) => m.id === cajaPaymentMethod);
+    const isDigital = configuredMethod
+      ? configuredMethod.requiresReference
+      : (cajaPaymentMethod === 'pago_movil' || cajaPaymentMethod === 'punto' || cajaPaymentMethod === 'zelle' || cajaPaymentMethod === 'transferencia');
     if (isDigital && !cajaPaymentRef.trim()) {
       alert('Por favor ingresa el número de referencia bancaria.');
       return;
@@ -1651,6 +1729,8 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
 
       const totalUSD = cajaPayingTotalUSD;
       const totalBs = totalUSD * exchangeRate;
+      const isCopPayment = cajaPaymentCurrency === 'COP' || cajaPaymentMethod === 'pesos_cop';
+      const amountCOP = isCopPayment ? Math.round(toCOP(totalUSD)) : undefined;
 
       // If registered as new CRM client
       let finalClientId = cajaSelectedClientId || cajaPayingSession.clientId || null;
@@ -1680,6 +1760,8 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
         amount: totalUSD,
         amountCents: Math.round(totalUSD * 100),
         method: cajaPaymentMethod,
+        currency: isCopPayment ? 'COP' : cajaPaymentCurrency,
+        ...(isCopPayment ? { amountCOP, copRateUsed: copRate } : {}),
         reference: cajaPaymentRef.trim() || null,
         receiptImage: cajaReceiptImage || null,
         timestamp: new Date().toISOString(),
@@ -1705,7 +1787,8 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
           method: cajaPaymentMethod,
           reference: cajaPaymentRef.trim() || 'N/A',
           receiptImage: cajaReceiptImage || null,
-          currency: cajaPaymentCurrency,
+          currency: isCopPayment ? 'COP' : cajaPaymentCurrency,
+          ...(isCopPayment ? { amountCOP, copRateUsed: copRate } : {}),
           totalUSD: totalUSD,
           totalBs: totalBs,
           timestamp: new Date().toISOString(),
@@ -1757,6 +1840,8 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
         payment: {
           method: cajaPaymentMethod,
           reference: cajaPaymentRef.trim() || 'N/A',
+          currency: isCopPayment ? 'COP' : cajaPaymentCurrency,
+          ...(isCopPayment ? { amountCOP, copRateUsed: copRate } : {}),
           totalUSD: totalUSD,
           totalBs: totalBs,
           timestamp: new Date().toISOString(),
@@ -2184,6 +2269,13 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                       <span className="text-[10px] font-bold text-slate-400 uppercase block">📜 Créditos por Cobrar</span>
                       <span className="text-base font-black text-amber-700">{formatPrice(shiftCreditoUSD)}</span>
                     </div>
+                    {(isCopEnabledInSettings || shiftCopUSD > 0) && (
+                      <div className="bg-amber-50/70 p-4 rounded-2xl border border-amber-200/70">
+                        <span className="text-[10px] font-bold text-amber-800 uppercase block">🇨🇴 Pesos (COP)</span>
+                        <span className="text-base font-black text-amber-950 font-mono">{formatCOP(shiftCopAmount)}</span>
+                        <span className="text-[10px] font-bold text-amber-700 block">≈ {formatPrice(shiftCopUSD)}</span>
+                      </div>
+                    )}
                     <div className="bg-emerald-50 p-4 rounded-2xl border border-emerald-100">
                       <span className="text-[10px] font-bold text-emerald-800 uppercase block">📦 Pedidos Cobrados</span>
                       <span className="text-base font-black text-emerald-900">{shiftCompletedSessions.length} pedidos</span>
@@ -3054,9 +3146,11 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                                 <td className="py-3 px-4 whitespace-nowrap">
                                   <div className="flex items-center gap-1.5">
                                     <span className={`px-2 py-0.5 rounded-md font-black text-[9px] uppercase tracking-wider ${
-                                      isCredit ? 'bg-purple-50 text-purple-600' : 'bg-emerald-50 text-emerald-700'
+                                      isCredit ? 'bg-purple-50 text-purple-600' :
+                                      isCopMethod(payMethod, session.payment?.currency) ? 'bg-amber-50 text-amber-800' :
+                                      'bg-emerald-50 text-emerald-700'
                                     }`}>
-                                      {payMethod}
+                                      {isCopMethod(payMethod, session.payment?.currency) ? '🇨🇴 Pesos (COP)' : payMethod}
                                     </span>
                                     {session.payment?.reference && session.payment.reference !== 'N/A' && (
                                       <span className="text-[10px] font-mono text-slate-400 max-w-[110px] truncate">
@@ -3067,7 +3161,11 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                                 </td>
                                 <td className="py-3 px-4 text-right whitespace-nowrap">
                                   <span className="font-black text-slate-900 text-sm block">{formatPrice(totalUSD)}</span>
-                                  <span className="text-[10px] font-mono text-slate-400">Bs. {totalBs.toFixed(2)}</span>
+                                  {session.payment?.amountCOP ? (
+                                    <span className="text-[10px] font-mono font-bold text-amber-700 block">{formatCOP(session.payment.amountCOP)}</span>
+                                  ) : (
+                                    <span className="text-[10px] font-mono text-slate-400">Bs. {totalBs.toFixed(2)}</span>
+                                  )}
                                 </td>
                                 <td className="py-3 px-4 text-right whitespace-nowrap">
                                   <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg btn-brand text-[11px] font-bold">
@@ -3149,18 +3247,26 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                               <span className="text-base font-black text-slate-900 block">
                                 {formatPrice(totalUSD)}
                               </span>
-                              <span className="text-[10px] font-mono text-slate-400 block">
-                                Bs. {totalBs.toFixed(2)}
-                              </span>
+                              {session.payment?.amountCOP ? (
+                                <span className="text-[10px] font-mono font-bold text-amber-700 block">
+                                  {formatCOP(session.payment.amountCOP)}
+                                </span>
+                              ) : (
+                                <span className="text-[10px] font-mono text-slate-400 block">
+                                  Bs. {totalBs.toFixed(2)}
+                                </span>
+                              )}
                             </div>
                           </div>
 
                           <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
                             <div className="flex items-center gap-1.5 min-w-0">
                               <span className={`px-2 py-0.5 rounded-md font-black text-[9px] uppercase tracking-wider shrink-0 ${
-                                isCredit ? 'bg-purple-50 text-purple-600' : 'bg-emerald-50 text-emerald-700'
+                                isCredit ? 'bg-purple-50 text-purple-600' :
+                                isCopMethod(payMethod, session.payment?.currency) ? 'bg-amber-50 text-amber-800' :
+                                'bg-emerald-50 text-emerald-700'
                               }`}>
-                                {payMethod}
+                                {isCopMethod(payMethod, session.payment?.currency) ? '🇨🇴 Pesos (COP)' : payMethod}
                               </span>
                               {session.payment?.reference && session.payment.reference !== 'N/A' && (
                                 <span className="text-[10px] font-mono text-slate-400 truncate">
@@ -4070,6 +4176,20 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                         </div>
                         <Receipt size={26} className="text-slate-500 shrink-0" />
                       </div>
+
+                      {isCopEnabledInSettings && (
+                        <div className="mt-3 bg-amber-500/15 border border-amber-400/25 rounded-2xl p-3.5 flex items-center justify-between relative z-10">
+                          <div>
+                            <span className="text-[9px] font-black uppercase tracking-wider text-amber-200 block mb-0.5">
+                              EQUIVALENTE PESOS (COP) • 1 {currencySymbol} = {copRate.toLocaleString('es-CO')} COP
+                            </span>
+                            <span className="text-xl font-black text-amber-300 font-mono">
+                              {formatCOP(toCOP(cajaPayingTotalUSD))}
+                            </span>
+                          </div>
+                          <span className="text-xl">🇨🇴</span>
+                        </div>
+                      )}
                     </div>
 
                     {/* Coupon Box */}
@@ -4145,6 +4265,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                           { id: 'pago_movil', label: 'Pago Móvil', icon: '📱', badge: 'BS', defaultCurr: 'Bs' },
                           { id: 'punto', label: 'Punto de Venta', icon: '💳', badge: 'BS', defaultCurr: 'Bs' },
                           { id: 'divisa', label: 'Efectivo / Divisa', icon: '💵', badge: '$', defaultCurr: 'USD' },
+                          ...(isCopEnabledInSettings ? [{ id: 'pesos_cop', label: 'Pesos (COP)', icon: '🇨🇴', badge: 'COP', defaultCurr: 'COP' }] : []),
                           { id: 'efectivo_bs', label: 'Efectivo Bs', icon: '💵', badge: 'BS', defaultCurr: 'Bs' },
                           { id: 'zelle', label: 'Zelle', icon: '📧', badge: '$', defaultCurr: 'USD' },
                           { id: 'credito', label: 'Crédito (CRM)', icon: '📜', badge: 'CRM', defaultCurr: 'USD' }
@@ -4156,7 +4277,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                               type="button"
                               onClick={() => {
                                 setCajaPaymentMethod(method.id);
-                                setCajaPaymentCurrency(method.defaultCurr as 'Bs' | 'USD');
+                                setCajaPaymentCurrency(method.defaultCurr as 'Bs' | 'USD' | 'COP');
                               }}
                               className={`p-3 rounded-xl border text-left transition-all cursor-pointer relative flex flex-col justify-between h-16 ${
                                 isSelected
@@ -4284,17 +4405,18 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                           </label>
                           <select
                             value={cajaPaymentCurrency}
-                            onChange={e => setCajaPaymentCurrency(e.target.value as 'Bs' | 'USD')}
+                            onChange={e => setCajaPaymentCurrency(e.target.value as 'Bs' | 'USD' | 'COP')}
                             className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:border-indigo-600 focus:bg-white cursor-pointer"
                           >
                             <option value="Bs">Bolívares (Bs)</option>
                             <option value="USD">{activeCurrency === 'EUR' ? 'Euros (€ EUR)' : activeCurrency === 'USDT' ? 'USDT (Cripto)' : 'Dólares ($ USD)'}</option>
+                            <option value="COP">Pesos Colombianos (COP)</option>
                           </select>
                         </div>
 
                         <div>
                           <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
-                            Nº de Referencia {['pago_movil', 'punto', 'zelle'].includes(cajaPaymentMethod) && <span className="text-rose-500">*</span>}
+                            Nº de Referencia {((settings as any)?.paymentMethodsList?.find((m: any) => m.id === cajaPaymentMethod)?.requiresReference ?? ['pago_movil', 'punto', 'zelle'].includes(cajaPaymentMethod)) && <span className="text-rose-500">*</span>}
                           </label>
                           <input
                             type="text"
@@ -4305,6 +4427,81 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                           />
                         </div>
                       </div>
+
+                      {/* COP Calculator if pesos_cop or COP currency */}
+                      {(cajaPaymentMethod === 'pesos_cop' || cajaPaymentCurrency === 'COP') && (() => {
+                        const totalCopDue = Math.round(toCOP(cajaPayingTotalUSD));
+                        const receivedCop = Math.round(Number(cajaCashReceivedCOP) || 0);
+                        const changeCop = receivedCop - totalCopDue;
+                        return (
+                          <div className="bg-amber-50/75 border border-amber-200 rounded-2xl p-4 space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-[10px] font-black uppercase tracking-wider text-amber-950">
+                                🇨🇴 Cobro en Pesos COP (Tasa: {copRate.toLocaleString('es-CO')} / {currencySymbol})
+                              </span>
+                              <span className="text-xs font-black font-mono text-amber-950 bg-white px-2.5 py-1 rounded-lg border border-amber-200">
+                                Total: {formatCOP(totalCopDue)}
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setCajaCashReceivedCOP(String(totalCopDue))}
+                                className="px-2.5 py-1 bg-amber-600 text-white rounded text-[10px] font-black cursor-pointer"
+                              >
+                                Exacto
+                              </button>
+                              {[10000, 20000, 50000, 100000].map(bill => (
+                                <button
+                                  key={bill}
+                                  type="button"
+                                  onClick={() => setCajaCashReceivedCOP(String((Number(cajaCashReceivedCOP) || 0) + bill))}
+                                  className="px-2 py-1 bg-white hover:bg-amber-100 text-amber-900 border border-amber-200 rounded text-[10px] font-bold transition-colors cursor-pointer"
+                                >
+                                  +${(bill / 1000).toFixed(0)}k
+                                </button>
+                              ))}
+                              {cajaCashReceivedCOP && (
+                                <button
+                                  type="button"
+                                  onClick={() => setCajaCashReceivedCOP('')}
+                                  className="px-2 py-1 bg-slate-100 text-slate-600 rounded text-[10px] font-bold cursor-pointer"
+                                >
+                                  Limpiar
+                                </button>
+                              )}
+                            </div>
+
+                            <div>
+                              <label className="text-[10px] font-bold text-slate-600 uppercase block mb-1">
+                                Pesos Recibidos del Cliente (COP)
+                              </label>
+                              <NumericInput
+                                step="100"
+                                min="0"
+                                value={cajaCashReceivedCOP}
+                                onChange={e => setCajaCashReceivedCOP(e.target.value)}
+                                placeholder={String(totalCopDue)}
+                                className="w-full bg-white border border-amber-200 rounded-xl px-3 py-2 text-sm font-bold text-slate-900 outline-none focus:border-amber-600 font-mono"
+                              />
+                            </div>
+
+                            {receivedCop > 0 && (
+                              <div className="pt-2 border-t border-amber-200/70 flex items-center justify-between text-xs">
+                                <span className="font-extrabold text-amber-950">
+                                  {changeCop >= 0 ? 'Vuelto a devolver (COP):' : 'Faltante por pagar:'}
+                                </span>
+                                <span className={`font-black px-2.5 py-1 rounded-lg border font-mono ${
+                                  changeCop >= 0 ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-rose-50 text-rose-700 border-rose-200'
+                                }`}>
+                                  {formatCOP(Math.abs(changeCop))}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
 
                       {/* Cash Calculator if cash or divisa */}
                       {(cajaPaymentMethod === 'divisa' || cajaPaymentMethod === 'efectivo_bs') && (
@@ -4334,8 +4531,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                             <label className="text-[10px] font-bold text-slate-600 uppercase block mb-1">
                               Monto Entregado por el Cliente ({cajaPaymentCurrency === 'USD' ? activeCurrency : 'Bs'})
                             </label>
-                            <input
-                              type="number"
+                            <NumericInput
                               step="any"
                               value={cajaPaymentCurrency === 'USD' ? cajaCashReceivedUSD : cajaCashReceivedBs}
                               onChange={e => {
@@ -4588,13 +4784,12 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="text-xs font-bold text-slate-700 uppercase block mb-1">Fondo Inicial ({currencySymbol} {activeCurrency})</label>
                     <div className="relative">
                       <span className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-slate-400">{currencySymbol}</span>
-                      <input
-                        type="number"
+                      <NumericInput
                         step="0.01"
                         value={openingInitialCashUSD}
                         onChange={e => setOpeningInitialCashUSD(e.target.value)}
@@ -4607,8 +4802,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                     <label className="text-xs font-bold text-slate-700 uppercase block mb-1">Fondo Inicial (Bs.)</label>
                     <div className="relative">
                       <span className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-slate-400 text-xs">Bs</span>
-                      <input
-                        type="number"
+                      <NumericInput
                         step="0.01"
                         value={openingInitialCashBs}
                         onChange={e => setOpeningInitialCashBs(e.target.value)}
@@ -4617,6 +4811,21 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                       />
                     </div>
                   </div>
+                  {isCopEnabledInSettings && (
+                    <div>
+                      <label className="text-xs font-bold text-slate-700 uppercase block mb-1">Fondo Inicial (COP)</label>
+                      <div className="relative">
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-amber-600 text-[10px]">COP</span>
+                        <NumericInput
+                          step="100"
+                          value={openingInitialCashCOP}
+                          onChange={e => setOpeningInitialCashCOP(e.target.value)}
+                          className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 pl-11 text-sm font-bold text-slate-900"
+                          placeholder="0"
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div>
@@ -4713,8 +4922,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                     <label className="text-[10px] font-black uppercase text-slate-500 block mb-1">Monto en {activeCurrency} ({currencySymbol}) *</label>
                     <div className="relative">
                       <span className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-slate-400 text-xs">{currencySymbol}</span>
-                      <input
-                        type="number"
+                      <NumericInput
                         step="0.01"
                         value={movementAmountUSD}
                         onChange={e => {
@@ -4731,8 +4939,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                   </div>
                   <div>
                     <label className="text-[10px] font-black uppercase text-slate-500 block mb-1">Monto en Bs. (VES)</label>
-                    <input
-                      type="number"
+                    <NumericInput
                       step="0.01"
                       value={movementAmountBs}
                       onChange={e => {
@@ -4827,6 +5034,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs font-bold text-slate-800 focus:border-black outline-none cursor-pointer"
                   >
                     <option value="cash">💵 Efectivo ($ USD / Bs)</option>
+                    <option value="pesos_cop">🇨🇴 Pesos Colombianos (COP)</option>
                     <option value="pagomovil">📱 Pago Móvil</option>
                     <option value="zelle">📧 Zelle</option>
                     <option value="card">💳 Tarjeta (Punto de Venta)</option>
@@ -5035,9 +5243,16 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                       <span className="text-[10px] text-slate-400 font-bold uppercase block">Crédito</span>
                       <span className="font-black text-amber-700">{formatPrice(shiftCreditoUSD)}</span>
                     </div>
+                    {(isCopEnabledInSettings || shiftCopUSD > 0) && (
+                      <div className="bg-amber-50 p-3 rounded-xl border border-amber-200">
+                        <span className="text-[10px] text-amber-800 font-bold uppercase block">🇨🇴 Pesos (COP)</span>
+                        <span className="font-black text-amber-950 block">{formatCOP(shiftCopAmount)}</span>
+                        <span className="text-[10px] font-bold text-amber-700">≈ {formatPrice(shiftCopUSD)}</span>
+                      </div>
+                    )}
                   </div>
 
-                  <div className="pt-2 border-t border-slate-200 grid grid-cols-2 gap-3 font-mono">
+                  <div className="pt-2 border-t border-slate-200 grid grid-cols-2 sm:grid-cols-3 gap-3 font-mono">
                     <div>
                       <span className="text-[10px] text-slate-500 uppercase font-bold block">Esperado en Caja ({currencySymbol} {activeCurrency})</span>
                       <span className="text-lg font-black text-slate-900">{formatPrice(expectedShiftCashUSD)}</span>
@@ -5046,6 +5261,12 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                       <span className="text-[10px] text-slate-500 uppercase font-bold block">Esperado en Caja (Bs.)</span>
                       <span className="text-lg font-black text-rose-600">{formatBs(expectedShiftCashBs)}</span>
                     </div>
+                    {(isCopEnabledInSettings || expectedShiftCashCOP > 0) && (
+                      <div>
+                        <span className="text-[10px] text-amber-700 uppercase font-bold block">Esperado en Caja (COP)</span>
+                        <span className="text-lg font-black text-amber-900">{formatCOP(expectedShiftCashCOP)}</span>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -5056,13 +5277,12 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                     <span>Conteo Físico Real (Arqueo de Efectivo en Gaveta)</span>
                   </h4>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div>
                       <label className="text-xs font-bold text-slate-700 uppercase block mb-1">Efectivo Contado ({currencySymbol} {activeCurrency}) *</label>
                       <div className="relative">
                         <span className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-slate-400">{currencySymbol}</span>
-                        <input
-                          type="number"
+                        <NumericInput
                           step="0.01"
                           value={closingCountedCashUSD}
                           onChange={e => setClosingCountedCashUSD(e.target.value)}
@@ -5075,8 +5295,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                       <label className="text-xs font-bold text-slate-700 uppercase block mb-1">Efectivo Contado (Bs.)</label>
                       <div className="relative">
                         <span className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-slate-400 text-xs">Bs</span>
-                        <input
-                          type="number"
+                        <NumericInput
                           step="0.01"
                           value={closingCountedCashBs}
                           onChange={e => setClosingCountedCashBs(e.target.value)}
@@ -5085,6 +5304,21 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                         />
                       </div>
                     </div>
+                    {(isCopEnabledInSettings || expectedShiftCashCOP > 0) && (
+                      <div>
+                        <label className="text-xs font-bold text-slate-700 uppercase block mb-1">Efectivo Contado (COP)</label>
+                        <div className="relative">
+                          <span className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-amber-600 text-[10px]">COP</span>
+                          <NumericInput
+                            step="100"
+                            value={closingCountedCashCOP}
+                            onChange={e => setClosingCountedCashCOP(e.target.value)}
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 pl-11 text-base font-black text-slate-900"
+                            placeholder="0"
+                          />
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -5203,6 +5437,14 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                     <span>Efectivo Bs:</span>
                     <span className="font-bold">Bs. {(viewingShiftDetails.salesSummary?.cashBs || 0).toFixed(2)}</span>
                   </div>
+                  {(viewingShiftDetails.salesSummary?.copAmount > 0 || viewingShiftDetails.salesSummary?.copUSD > 0) && (
+                    <div className="flex justify-between">
+                      <span>Pesos Colombianos (COP):</span>
+                      <span className="font-bold">
+                        {formatCOP(viewingShiftDetails.salesSummary?.copAmount || 0)} (${(viewingShiftDetails.salesSummary?.copUSD || 0).toFixed(2)})
+                      </span>
+                    </div>
+                  )}
                   <div className="flex justify-between">
                     <span>Pago Móvil:</span>
                     <span className="font-bold">${(viewingShiftDetails.salesSummary?.pagoMovilUSD || 0).toFixed(2)}</span>
@@ -5293,7 +5535,7 @@ function PendingPaymentCard({
   isProcessing?: boolean;
 }) {
   const { tables } = useRestaurantData();
-  const { formatPrice, activeCurrency, currencySymbol } = useCurrency();
+  const { formatPrice, formatCOP, copRate, activeCurrency, currencySymbol } = useCurrency();
   const [items, setItems] = useState<any[]>([]);
 
   useEffect(() => {
@@ -5312,6 +5554,8 @@ function PendingPaymentCard({
   const paymentMethod = session.pendingPayment?.method || session.paymentMethod || 'pago_movil';
   const paymentRef = session.pendingPayment?.reference || session.paymentReference || 'N/A';
   const totalAmount = session.pendingPayment?.totalUSD || session.totalAmount || 0;
+  const isCopPending = session.pendingPayment?.currency === 'COP' || ['pesos_cop', 'cop', 'efectivo_cop', 'pesos'].includes((paymentMethod || '').toLowerCase());
+  const pendingAmountCOP = isCopPending ? (Number(session.pendingPayment?.amountCOP) || Math.round(totalAmount * (Number(session.pendingPayment?.copRateUsed) || copRate))) : 0;
 
   return (
     <motion.div 
@@ -5326,10 +5570,14 @@ function PendingPaymentCard({
           <div className="flex flex-wrap items-center gap-2">
             <span className={`text-xs font-black uppercase tracking-widest px-2.5 py-1 rounded-full ${
               paymentMethod === 'zelle' ? 'bg-indigo-50 text-indigo-700' : 
+              isCopPending ? 'bg-amber-100 text-amber-900' :
+              paymentMethod === 'punto' ? 'bg-blue-50 text-blue-700' :
               ['cash', 'efectivo', 'divisa', 'efectivo_usd'].includes(paymentMethod.toLowerCase()) ? 'bg-emerald-100 text-emerald-800' :
               'bg-emerald-50 text-emerald-700'
             }`}>
               {paymentMethod === 'zelle' ? '📧 Zelle' : 
+               isCopPending ? '🇨🇴 Pesos (COP)' :
+               paymentMethod === 'punto' ? '💳 Punto de Venta' :
                ['cash', 'efectivo', 'divisa', 'efectivo_usd'].includes(paymentMethod.toLowerCase()) ? `💵 Divisa / Efectivo ${currencySymbol}` :
                paymentMethod === 'mixto' ? '🔄 Mixto' : '📱 Pago Móvil'}
             </span>
@@ -5337,7 +5585,7 @@ function PendingPaymentCard({
               <span className="text-[10px] text-slate-400 font-mono">
                 {session.pendingPayment?.mixedPayments?.length || 0} métodos
               </span>
-            ) : ['cash', 'efectivo', 'divisa', 'efectivo_usd'].includes(paymentMethod.toLowerCase()) ? (
+            ) : (['cash', 'efectivo', 'divisa', 'efectivo_usd'].includes(paymentMethod.toLowerCase()) || (isCopPending && (!paymentRef || paymentRef === 'N/A'))) ? (
               <span className="text-[10px] text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded-md">
                 Sin Ref Obligatoria
               </span>
@@ -5437,6 +5685,12 @@ function PendingPaymentCard({
               <span className="text-2xl font-black text-black">{formatPrice(totalAmount)}</span>
               <span className="text-xs font-bold text-slate-500">Bs. {(totalAmount * exchangeRate).toFixed(2)}</span>
             </div>
+            {isCopPending && (
+              <div className="mt-1.5 flex items-center justify-between text-xs bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-lg">
+                <span className="font-bold text-amber-900">🇨🇴 Monto en Pesos:</span>
+                <span className="font-black font-mono text-amber-950">{formatCOP(pendingAmountCOP)}</span>
+              </div>
+            )}
           </div>
 
           <div className="mt-4 pt-3 border-t border-slate-200/60">

@@ -37,6 +37,7 @@ import {
 import { collection, onSnapshot, doc, updateDoc, addDoc, deleteDoc, collectionGroup } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { motion, AnimatePresence } from 'motion/react';
+import NumericInput from '../components/NumericInput';
 import { useBookmarks } from '../lib/bookmarks';
 import { useCurrency } from '../context/CurrencyContext';
 import ERPPageHeader from '../components/ERPPageHeader';
@@ -1554,8 +1555,7 @@ export default function CRMView() {
 
                 <div>
                   <label className="block text-[10px] uppercase font-black text-slate-400 mb-1.5">Monto del Pago ({activeCurrency})</label>
-                  <input 
-                    type="number" 
+                  <NumericInput 
                     step="0.01"
                     min="0.01"
                     required

@@ -189,6 +189,46 @@
         "timestamp": { "type": "string", "format": "date-time" }
       },
       "required": ["fromAccountId", "toAccountId", "amount", "timestamp"]
+    },
+    "SeniatAdjustment": {
+      "title": "SENIAT Adjustment / ND / NC",
+      "description": "Fiscal book adjustment, Credit Note (03), or Debit Note (02)",
+      "type": "object",
+      "properties": {
+        "kind": { "type": "string", "enum": ["sale_override", "nota_credito", "nota_debito", "purchase_override"] },
+        "date": { "type": "string" },
+        "period": { "type": "string" },
+        "rif": { "type": "string" },
+        "razonSocial": { "type": "string" },
+        "docType": { "type": "string", "enum": ["01", "02", "03"] },
+        "invoiceNumber": { "type": "string" },
+        "controlNumber": { "type": "string" },
+        "totalBs": { "type": "number" }
+      },
+      "required": ["kind", "date", "docType", "invoiceNumber", "controlNumber"]
+    },
+    "SeniatZReport": {
+      "title": "SENIAT Fiscal Printer Z Report",
+      "description": "Daily Z report summary from fiscal printer",
+      "type": "object",
+      "properties": {
+        "date": { "type": "string" },
+        "machineSerial": { "type": "string" },
+        "zNumber": { "type": "string" },
+        "totalBs": { "type": "number" }
+      },
+      "required": ["date", "machineSerial", "zNumber"]
+    },
+    "SeniatVoidedForm": {
+      "title": "SENIAT Voided Forma Libre",
+      "description": "Damaged or voided Forma Libre control numbers",
+      "type": "object",
+      "properties": {
+        "date": { "type": "string" },
+        "controlNumber": { "type": "string" },
+        "status": { "type": "string", "enum": ["Dañada", "Anulada", "Extraviada"] }
+      },
+      "required": ["date", "controlNumber", "status"]
     }
   },
   "firestore": {
@@ -204,6 +244,9 @@
     "schedules": { "schema": "Schedule", "description": "Predefined shift schedules" },
     "attendance": { "schema": "Attendance", "description": "Employee attendance check-ins" },
     "finance_accounts": { "schema": "FinanceAccount", "description": "Treasury accounts linked to payment methods" },
-    "account_transfers": { "schema": "AccountTransfer", "description": "Internal transfers between treasury accounts" }
+    "account_transfers": { "schema": "AccountTransfer", "description": "Internal transfers between treasury accounts" },
+    "seniat_adjustments": { "schema": "SeniatAdjustment", "description": "SENIAT sales/purchases fiscal overrides, credit notes, and debit notes" },
+    "seniat_z_reports": { "schema": "SeniatZReport", "description": "Daily Z reports for fiscal printers" },
+    "seniat_voided_forms": { "schema": "SeniatVoidedForm", "description": "Damaged or voided SENIAT Forma Libre sheets" }
   }
 }

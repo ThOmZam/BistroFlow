@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useCurrency } from '../context/CurrencyContext';
 import { CurrencyCode } from '../types';
 import { RefreshCw, TrendingUp, DollarSign, Euro, ShieldCheck, Check, Edit3, X, ArrowLeft } from 'lucide-react';
+import NumericInput from './NumericInput';
 
 interface CurrencySelectorProps {
   variant?: 'compact' | 'bar' | 'expanded';
@@ -377,8 +378,7 @@ export default function CurrencySelector({
               </label>
               <div className="relative">
                 <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">Bs.</span>
-                <input
-                  type="number"
+                <NumericInput
                   step="0.01"
                   min="0.01"
                   required

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { inventoryService } from '../services/inventoryService';
+import NumericInput from '../components/NumericInput';
 import { 
   Users, 
   Plus, 
@@ -62,11 +63,14 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
     currentRate, 
     currentRateBs, 
     currencySymbol,
+    copRate,
     convert,
     toBolivares,
+    toCOP,
     formatPrice,
     formatActive,
     formatBs,
+    formatCOP,
     formatWithBs 
   } = useCurrency();
   const exchangeRate = currentRateBs || settings?.exchangeRate || 874.73;
@@ -203,6 +207,9 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
       const reference = refs.length > 0 ? refs.join(' / ') : (baseSession?.payment?.reference || 'N/A');
       const latestTs = firstTx.timestamp || baseSession?.payment?.timestamp || baseSession?.completedAt || baseSession?.createdAt || baseSession?.startTime || new Date().toISOString();
       const matchedAccount = baseSession?.accounts?.find((a: any) => a.id === firstTx.accountId);
+      const summedCop = txs.reduce((sum, t) => sum + Number(t.amountCOP || 0), 0);
+      const txCopRate = firstTx.copRateUsed || baseSession?.payment?.copRateUsed || undefined;
+      const resolvedCurrency = firstTx.currency || baseSession?.payment?.currency || undefined;
 
       entries.push({
         ...(baseSession || {}),
@@ -225,6 +232,9 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
           accountId: firstTx.accountId || baseSession?.payment?.accountId || 'default',
           method,
           reference,
+          currency: resolvedCurrency,
+          amountCOP: summedCop > 0 ? summedCop : baseSession?.payment?.amountCOP,
+          copRateUsed: txCopRate,
           totalUSD,
           totalBs: totalUSD * exchangeRate,
           timestamp: latestTs,
@@ -251,6 +261,9 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
           ...(s.payment || {}),
           method: s.payment?.method || s.paymentMethod || s.pendingPayment?.method || 'efectivo',
           reference: s.payment?.reference || s.paymentReference || 'N/A',
+          currency: s.payment?.currency || s.pendingPayment?.currency,
+          amountCOP: s.payment?.amountCOP ?? s.pendingPayment?.amountCOP,
+          copRateUsed: s.payment?.copRateUsed ?? s.pendingPayment?.copRateUsed,
           totalUSD: amt,
           totalBs: amt * exchangeRate,
           timestamp: ts || new Date().toISOString()
@@ -357,7 +370,10 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
       paymentMethod: session.payment?.method || session.paymentMethod || session.pendingPayment?.method,
       paymentReference: session.payment?.reference && session.payment.reference !== 'N/A'
         ? session.payment.reference
-        : session.paymentReference || session.pendingPayment?.reference
+        : session.paymentReference || session.pendingPayment?.reference,
+      paymentCurrency: session.payment?.currency || session.pendingPayment?.currency,
+      amountCOP: session.payment?.amountCOP ?? session.pendingPayment?.amountCOP,
+      copRateUsed: session.payment?.copRateUsed ?? session.pendingPayment?.copRateUsed
     };
   };
 
@@ -1026,6 +1042,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
 
   // Divisa / Cash Calculator State
   const [cashReceivedUSD, setCashReceivedUSD] = useState<number>(0);
+  const [cashReceivedCOP, setCashReceivedCOP] = useState<string>('');
   const [changeCurrency, setChangeCurrency] = useState<'USD' | 'Bs'>('USD');
   const [changeMethod, setChangeMethod] = useState<'efectivo_usd' | 'efectivo_bs' | 'pago_movil_vuelto'>('efectivo_usd');
   const [vueltoPhone, setVueltoPhone] = useState('');
@@ -1139,8 +1156,13 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
     }
 
     const payerName = partialPayerName.trim() || 'Comensal';
+    const selectedPartialMethodObj = availablePaymentMethods.find(m => m.id === paymentMethod);
+    const partialIsCop = paymentCurrency === 'COP' || paymentMethod === 'pesos_cop' || selectedPartialMethodObj?.currency === 'COP' || selectedPartialMethodObj?.type === 'pesos_cop';
+    const partialRequiresRef = selectedPartialMethodObj
+      ? selectedPartialMethodObj.requiresReference
+      : !['divisa', 'punto', 'credito', 'pesos_cop'].includes(paymentMethod);
 
-    if (paymentMethod !== 'divisa' && paymentMethod !== 'punto' && paymentMethod !== 'credito') {
+    if (partialRequiresRef && paymentMethod !== 'credito') {
       if (!paymentRef.trim()) {
         alert('Por favor, ingresa el número de referencia del pago.');
         return;
@@ -1169,6 +1191,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
       }
 
       // 2. Add transaction record with cash shift linkage
+      const partialAmountCOP = partialIsCop ? Math.round(toCOP(partialTotal)) : undefined;
       await addDoc(collection(db, 'transactions'), {
         sessionId: session.id,
         accountId: activeAccountId,
@@ -1177,6 +1200,8 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
         amount: partialTotal,
         amountCents: Math.round(partialTotal * 100),
         method: paymentMethod,
+        currency: partialIsCop ? 'COP' : paymentCurrency,
+        ...(partialIsCop ? { amountCOP: partialAmountCOP, copRateUsed: copRate } : {}),
         reference: paymentRef || null,
         timestamp: new Date().toISOString(),
         approvedBy: waiterName,
@@ -1211,6 +1236,8 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
           payment: {
             method: paymentMethod,
             reference: paymentRef || 'EFECTIVO',
+            currency: partialIsCop ? 'COP' : paymentCurrency,
+            ...(partialIsCop ? { amountCOP: partialAmountCOP, copRateUsed: copRate } : {}),
             totalUSD: partialTotal,
             totalBs: partialTotal * exchangeRate,
             timestamp: new Date().toISOString(),
@@ -1360,7 +1387,10 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
       }
 
       // Enforce reference & receipt image for all electronic payment methods (online and on-site)
-      const isCashMethod = ['efectivo', 'divisa', 'cash', 'efectivo_usd'].includes(paymentMethod.toLowerCase()) || availablePaymentMethods.find(m => m.id === paymentMethod)?.requiresReference === false;
+      const selectedPaymentMethodObj = availablePaymentMethods.find(m => m.id === paymentMethod);
+      const isCashMethod = ['efectivo', 'divisa', 'cash', 'efectivo_usd', 'pesos_cop', 'cop', 'efectivo_cop'].includes(paymentMethod.toLowerCase()) || selectedPaymentMethodObj?.requiresReference === false;
+      const isCopPayment = paymentCurrency === 'COP' || paymentMethod === 'pesos_cop' || selectedPaymentMethodObj?.currency === 'COP' || selectedPaymentMethodObj?.type === 'pesos_cop';
+      const resolvedAmountCOP = isCopPayment ? Math.round(toCOP(finalTotal)) : undefined;
 
       if (!isCashMethod && paymentMethod !== 'credito' && paymentMethod !== 'mixto') {
         if (!paymentRef.trim()) {
@@ -1487,15 +1517,16 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
 
       // Instant approval (Cash, Card, Admin-approved Credit, or digital payments when auto-close is enabled)
       const closeDineInOnReport = !isDelivery && settings?.closeDineInOnPaymentReport === true;
-      const isCashType = ['efectivo', 'divisa', 'cash', 'efectivo_usd'].includes(paymentMethod.toLowerCase());
+      const isCashType = ['efectivo', 'divisa', 'cash', 'efectivo_usd', 'pesos_cop', 'cop', 'efectivo_cop'].includes(paymentMethod.toLowerCase()) && selectedPaymentMethodObj?.requiresReference !== true;
       let instantApproved = isCashType || 
+                              selectedPaymentMethodObj?.requiresReference === false ||
                               paymentMethod === 'punto' || 
                               (paymentMethod === 'credito' && isAdminPinValid) ||
-                              (closeDineInOnReport && (paymentMethod === 'pago_movil' || paymentMethod === 'zelle'));
+                              (closeDineInOnReport && (paymentMethod === 'pago_movil' || paymentMethod === 'zelle' || isCopPayment));
       
       if (paymentMethod === 'mixto') {
          instantApproved = mixedPayments.every(p => 
-           ['efectivo', 'divisa', 'cash', 'efectivo_usd'].includes(p.method.toLowerCase()) || p.method === 'punto' || (closeDineInOnReport && (p.method === 'pago_movil' || p.method === 'zelle'))
+           ['efectivo', 'divisa', 'cash', 'efectivo_usd', 'pesos_cop', 'cop', 'efectivo_cop'].includes(p.method.toLowerCase()) || p.method === 'punto' || (closeDineInOnReport && (p.method === 'pago_movil' || p.method === 'zelle'))
          );
       }
 
@@ -1545,9 +1576,11 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
             amount: finalTotal,
             amountCents: Math.round(finalTotal * 100),
             method: paymentMethod,
+            currency: isCopPayment ? 'COP' : paymentCurrency,
+            ...(isCopPayment ? { amountCOP: resolvedAmountCOP, copRateUsed: copRate } : {}),
             reference: paymentRef || null,
             timestamp: new Date().toISOString(),
-            approvedBy: paymentMethod === 'credito' ? 'Admin PIN' : (closeDineInOnReport && (paymentMethod === 'pago_movil' || paymentMethod === 'zelle') ? 'Auto-Approved (Setting)' : 'Waiter'),
+            approvedBy: paymentMethod === 'credito' ? 'Admin PIN' : (closeDineInOnReport && (paymentMethod === 'pago_movil' || paymentMethod === 'zelle' || isCopPayment) ? 'Auto-Approved (Setting)' : 'Waiter'),
             clientId: associatedClientId || null,
             clientName: finalClientName || null
           });
@@ -1578,7 +1611,8 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
             payment: {
               method: paymentMethod,
               reference: paymentMethod === 'mixto' ? 'MIXTO' : (paymentRef || 'EFECTIVO'),
-              currency: paymentCurrency,
+              currency: isCopPayment ? 'COP' : paymentCurrency,
+              ...(isCopPayment ? { amountCOP: resolvedAmountCOP, copRateUsed: copRate } : {}),
               totalUSD: finalTotal,
               totalBs: finalTotal * exchangeRate,
               tipUSD: tipAmount,
@@ -1616,7 +1650,8 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
             payment: {
               method: paymentMethod,
               reference: paymentMethod === 'mixto' ? 'MIXTO' : (paymentRef || 'EFECTIVO'),
-              currency: paymentCurrency,
+              currency: isCopPayment ? 'COP' : paymentCurrency,
+              ...(isCopPayment ? { amountCOP: resolvedAmountCOP, copRateUsed: copRate } : {}),
               totalUSD: finalTotal,
               totalBs: finalTotal * exchangeRate,
               tipUSD: tipAmount,
@@ -1642,6 +1677,8 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
               accountId: activeAccountId,
               method: paymentMethod,
               reference: paymentMethod === 'mixto' ? 'MIXTO' : (paymentRef || 'EFECTIVO'),
+              currency: isCopPayment ? 'COP' : paymentCurrency,
+              ...(isCopPayment ? { amountCOP: resolvedAmountCOP, copRateUsed: copRate } : {}),
               totalUSD: finalTotal,
               totalBs: finalTotal * exchangeRate,
               timestamp: new Date().toISOString(),
@@ -1707,7 +1744,8 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
               accountId: activeAccountId,
               method: paymentMethod,
               reference: paymentMethod === 'mixto' ? 'MIXTO' : paymentRef.trim(),
-              currency: paymentCurrency,
+              currency: isCopPayment ? 'COP' : paymentCurrency,
+              ...(isCopPayment ? { amountCOP: resolvedAmountCOP, copRateUsed: copRate } : {}),
               totalUSD: finalTotal,
               totalBs: finalTotal * exchangeRate,
               tipUSD: tipAmount,
@@ -1748,8 +1786,9 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
       setAdminPinError('');
       setIncludeTip(true);
       setNonCreditClientMode('none');
-                  setMixedPayments([]);
-                  setCurrentMixedAmount('');
+      setCashReceivedCOP('');
+      setMixedPayments([]);
+      setCurrentMixedAmount('');
     } catch (err) {
       console.error(err);
       alert('Error procesando el pago: ' + (err as Error).message);
@@ -4501,6 +4540,18 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                           </div>
                           <Receipt size={24} className="text-white/20" />
                         </div>
+
+                        {availablePaymentMethods.some(m => m.id === 'pesos_cop' || m.currency === 'COP' || m.type === 'pesos_cop') && (
+                          <div className="bg-amber-500/15 backdrop-blur-md p-3.5 rounded-2xl border border-amber-400/25 flex items-center justify-between">
+                            <div>
+                              <span className="text-amber-200 text-[9px] font-black uppercase tracking-wider block">
+                                Equivalente Pesos (COP) • 1 {currencySymbol} = {copRate.toLocaleString('es-CO')} COP
+                              </span>
+                              <div className="text-lg font-black text-amber-300 font-mono">{formatCOP(toCOP(finalTotal))}</div>
+                            </div>
+                            <span className="text-xl">🇨🇴</span>
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -4635,7 +4686,8 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                               type="button"
                               onClick={() => {
                                 setPaymentMethod(method.id);
-                                if (method.methodObj?.currency === 'Bs') setPaymentCurrency('Bs');
+                                if (method.methodObj?.currency === 'COP' || method.id === 'pesos_cop' || method.methodObj?.type === 'pesos_cop') setPaymentCurrency('COP');
+                                else if (method.methodObj?.currency === 'Bs') setPaymentCurrency('Bs');
                                 else if (method.methodObj?.currency === 'EUR') setPaymentCurrency('EUR');
                                 else if (method.methodObj?.currency === 'USDT') setPaymentCurrency('USDT');
                                 else if (method.id === 'pago_movil' || method.id === 'punto') setPaymentCurrency('Bs');
@@ -4766,8 +4818,105 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                       />
                     )}
 
+                    {/* Pesos Colombianos (COP) Card & Cash Calculator */}
+                    {(() => {
+                      const activeMethodObj = availablePaymentMethods.find(m => m.id === paymentMethod);
+                      const isCopSelected = paymentMethod === 'pesos_cop' || activeMethodObj?.currency === 'COP' || activeMethodObj?.type === 'pesos_cop';
+                      if (!isCopSelected) return null;
+                      const totalCopDue = Math.round(toCOP(finalTotal));
+                      const receivedCopNum = Math.round(Number(cashReceivedCOP) || 0);
+                      const changeCop = receivedCopNum - totalCopDue;
+                      return (
+                        <div className="bg-amber-50/85 border border-amber-200 rounded-2xl p-5 space-y-4 shadow-2xs">
+                          <div className="flex flex-wrap justify-between items-center gap-2 pb-2.5 border-b border-amber-200/70">
+                            <div className="flex items-center gap-2">
+                              <span className="text-lg">🇨🇴</span>
+                              <div>
+                                <span className="font-black text-xs text-amber-950 uppercase tracking-wider block">
+                                  {activeMethodObj?.name || 'Cobro en Pesos Colombianos (COP)'}
+                                </span>
+                                <span className="text-[10px] font-bold text-amber-800">
+                                  Tasa manual del local: 1 {currencySymbol} = {copRate.toLocaleString('es-CO')} COP
+                                </span>
+                              </div>
+                            </div>
+                            <div className="text-right">
+                              <span className="text-[9px] font-black uppercase text-amber-700 block">Total Exacto en COP</span>
+                              <span className="text-lg font-black text-amber-950 font-mono">{formatCOP(totalCopDue)}</span>
+                            </div>
+                          </div>
+
+                          {(activeMethodObj?.details?.bank || activeMethodObj?.details?.phone || activeMethodObj?.details?.accountHolder || activeMethodObj?.details?.notes) && (
+                            <div className="bg-white/80 rounded-xl p-3 border border-amber-200/70 text-xs space-y-1 text-slate-700">
+                              {activeMethodObj?.details?.bank && <div><strong className="text-slate-900">Banco/Plataforma:</strong> {activeMethodObj.details.bank}</div>}
+                              {activeMethodObj?.details?.phone && <div><strong className="text-slate-900">Cuenta/Teléfono:</strong> <span className="font-mono">{activeMethodObj.details.phone}</span></div>}
+                              {activeMethodObj?.details?.accountHolder && <div><strong className="text-slate-900">Titular:</strong> {activeMethodObj.details.accountHolder}</div>}
+                              {activeMethodObj?.details?.notes && <div className="text-[11px] italic text-slate-600">{activeMethodObj.details.notes}</div>}
+                            </div>
+                          )}
+
+                          {!activeMethodObj?.requiresReference && (
+                            <div className="space-y-2.5">
+                              <label className="block text-[10px] font-black uppercase tracking-wider text-amber-900">
+                                Efectivo COP Recibido (Calculadora de Vuelto)
+                              </label>
+                              <div className="flex flex-wrap gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setCashReceivedCOP(String(totalCopDue))}
+                                  className="px-2.5 py-1.5 rounded-lg bg-amber-600 text-white text-[10px] font-black cursor-pointer"
+                                >
+                                  Exacto
+                                </button>
+                                {[10000, 20000, 50000, 100000].map(bill => (
+                                  <button
+                                    key={bill}
+                                    type="button"
+                                    onClick={() => setCashReceivedCOP(String((Number(cashReceivedCOP) || 0) + bill))}
+                                    className="px-2.5 py-1.5 rounded-lg bg-white border border-amber-300 hover:bg-amber-100 text-amber-950 text-[10px] font-black cursor-pointer"
+                                  >
+                                    +${(bill / 1000).toFixed(0)}k
+                                  </button>
+                                ))}
+                                {cashReceivedCOP && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setCashReceivedCOP('')}
+                                    className="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-600 text-[10px] font-bold cursor-pointer"
+                                  >
+                                    Limpiar
+                                  </button>
+                                )}
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                                <NumericInput
+                                  min="0"
+                                  step="100"
+                                  value={cashReceivedCOP}
+                                  onChange={(e) => setCashReceivedCOP(e.target.value)}
+                                  placeholder={`Ej. ${totalCopDue}`}
+                                  className="w-full bg-white border border-amber-300 rounded-xl px-3.5 py-2.5 text-sm font-mono font-black text-slate-900 outline-none focus:border-amber-700"
+                                />
+                                <div className={`px-3.5 py-2.5 rounded-xl border text-xs font-black flex items-center justify-between ${
+                                  !cashReceivedCOP ? 'bg-white/60 border-amber-200 text-slate-500' :
+                                  changeCop >= 0 ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-rose-50 border-rose-200 text-rose-700'
+                                }`}>
+                                  <span>{!cashReceivedCOP ? 'Vuelto COP:' : changeCop >= 0 ? 'Vuelto a devolver:' : 'Faltan:'}</span>
+                                  <span className="font-mono">{cashReceivedCOP ? formatCOP(Math.abs(changeCop)) : '$0 COP'}</span>
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+
                     {/* Reference & File Receipt Uploader Card */}
-                    {(paymentMethod === 'pago_movil' || paymentMethod === 'zelle' || paymentMethod === 'punto' || paymentMethod === 'transferencia' || paymentMethod === 'mixto') && (
+                    {(() => {
+                      const activeMethodObj = availablePaymentMethods.find(m => m.id === paymentMethod);
+                      const needsVerificationCard = (activeMethodObj ? activeMethodObj.requiresReference : ['pago_movil', 'zelle', 'punto', 'transferencia'].includes(paymentMethod)) || paymentMethod === 'mixto';
+                      if (!needsVerificationCard || paymentMethod === 'credito') return null;
+                      return (
                       <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-2xs space-y-4">
                         <label className="block text-[11px] font-black uppercase tracking-wider text-slate-800">
                           2. Verificación de Transacción
@@ -4784,6 +4933,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                               >
                                 <option value="Bs">Bolívares (Bs)</option>
                                 <option value="USD">Dólares ($)</option>
+                                <option value="COP">Pesos Colombianos (COP)</option>
                               </select>
                             </div>
 
@@ -4852,7 +5002,8 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                           </label>
                         </div>
                       </div>
-                    )}
+                      );
+                    })()}
 
                     {/* CRM / Customer Identification Card */}
                     {paymentMethod !== 'credito' && (
@@ -5656,7 +5807,8 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                             type="button"
                             onClick={() => {
                               setPaymentMethod(m.id);
-                              if (m.currency === 'Bs') setPaymentCurrency('Bs');
+                              if (m.currency === 'COP' || m.id === 'pesos_cop' || m.type === 'pesos_cop') setPaymentCurrency('COP');
+                              else if (m.currency === 'Bs') setPaymentCurrency('Bs');
                               else if (m.currency === 'EUR') setPaymentCurrency('EUR');
                               else if (m.currency === 'USDT') setPaymentCurrency('USDT');
                               else if (m.id === 'pago_movil' || m.id === 'punto') setPaymentCurrency('Bs');
@@ -5670,8 +5822,19 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                       </div>
                     </div>
 
+                    {(paymentCurrency === 'COP' || paymentMethod === 'pesos_cop') && (
+                      <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between text-xs">
+                        <span className="font-bold text-amber-900">🇨🇴 Total en Pesos (1 {currencySymbol} = {copRate.toLocaleString('es-CO')} COP):</span>
+                        <span className="font-black text-amber-950 font-mono">{formatCOP(toCOP(partialTotal))}</span>
+                      </div>
+                    )}
+
                     {/* Reference & Receipt Image for Digital Payments */}
-                    {paymentMethod !== 'divisa' && paymentMethod !== 'punto' && paymentMethod !== 'credito' && (
+                    {(() => {
+                      const partialMethodObj = availablePaymentMethods.find(m => m.id === paymentMethod);
+                      const needsRef = partialMethodObj ? partialMethodObj.requiresReference : !['divisa', 'punto', 'credito', 'pesos_cop'].includes(paymentMethod);
+                      return needsRef && paymentMethod !== 'credito';
+                    })() && (
                       <div className="space-y-3">
                         <div>
                           <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-1">

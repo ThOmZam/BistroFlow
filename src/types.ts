@@ -158,6 +158,10 @@ export interface Ingredient {
   stock: number;
   minStock: number;
   cost?: number;
+  purchaseUnit?: string;
+  conversionFactor?: number;
+  yieldSamplePurchaseQty?: number;
+  yieldSampleRecipeQty?: number;
 }
 
 export interface Transaction {
@@ -169,6 +173,9 @@ export interface Transaction {
   tipAmount?: number;
   rating?: number;
   feedbackComment?: string;
+  currency?: string;
+  amountCOP?: number;
+  copRateUsed?: number;
 }
 
 export interface Promotion {
@@ -218,8 +225,8 @@ export interface AppCurrencyRates {
 export interface PaymentMethodItem {
   id: string;
   name: string;
-  type: 'pago_movil' | 'punto' | 'zelle' | 'divisa' | 'credito' | 'custom';
-  currency: 'USD' | 'Bs' | 'EUR' | 'USDT' | 'any';
+  type: 'pago_movil' | 'punto' | 'zelle' | 'divisa' | 'credito' | 'pesos_cop' | 'custom';
+  currency: 'USD' | 'Bs' | 'EUR' | 'USDT' | 'COP' | 'any';
   enabled: boolean;
   requiresReference: boolean;
   details?: {

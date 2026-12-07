@@ -37,15 +37,19 @@ interface CurrencyContextValue {
   currentRate: ExchangeRateInfo;
   currentRateBs: number;
   currencySymbol: string;
+  copRate: number;
   isSyncing: boolean;
   lastSynced: string | null;
   refreshRates: (saveToFirestore?: boolean) => Promise<boolean>;
   updateManualRate: (code: CurrencyCode, rate: number) => Promise<void>;
+  updateCopRate: (rate: number) => Promise<void>;
   convert: (amountUSD: number) => number;
   toBolivares: (amountUSD: number) => number;
+  toCOP: (amountActive: number) => number;
   formatPrice: (amountUSD: number) => string;
   formatActive: (amountInActive: number) => string;
   formatBs: (amountBs: number) => string;
+  formatCOP: (amountCOP: number) => string;
   formatWithBs: (amountUSD: number) => string;
 }
 
@@ -56,6 +60,10 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
     return (localStorage.getItem('resto_active_currency') as CurrencyCode) || 'USD';
   });
   const [rates, setRates] = useState<AppCurrencyRates>(DEFAULT_RATES);
+  const [copRate, setCopRate] = useState<number>(() => {
+    const saved = Number(localStorage.getItem('resto_cop_rate'));
+    return saved > 0 ? saved : 4000;
+  });
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [lastSynced, setLastSynced] = useState<string | null>(null);
 
@@ -85,7 +93,15 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
             };
           });
         }
+
+        if (data.copRate !== undefined && Number(data.copRate) > 0) {
+          const parsedCop = Number(data.copRate);
+          setCopRate(parsedCop);
+          localStorage.setItem('resto_cop_rate', String(parsedCop));
+        }
       }
+    }, (err) => {
+      console.warn('[CurrencyContext] Error escuchando settings/general:', err);
     });
 
     return () => unsub();
@@ -262,6 +278,21 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  // 4b. Update manual Colombian Peso (COP) rate (COP per 1 unit of activeCurrency)
+  const updateCopRate = async (rateVal: number) => {
+    const validRate = Math.max(1, Math.round(Number(rateVal) * 100) / 100);
+    setCopRate(validRate);
+    localStorage.setItem('resto_cop_rate', String(validRate));
+    try {
+      await setDoc(doc(db, 'settings', 'general'), {
+        copRate: validRate,
+        copRateUpdatedAt: new Date().toISOString()
+      }, { merge: true });
+    } catch (err) {
+      console.error('Error saving manual COP rate:', err);
+    }
+  };
+
   // 5. Calculations based on active currency
   const currentRate = rates[activeCurrency] || DEFAULT_RATES[activeCurrency];
   const currentRateBs = currentRate.rate;
@@ -281,6 +312,14 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
   const toBolivares = (amount: number): number => {
     if (!amount || isNaN(amount)) return 0;
     return Number(amount) * currentRateBs;
+  };
+
+  /**
+   * Calculates the Colombian Pesos equivalent using the manual COP rate (amount * copRate)
+   */
+  const toCOP = (amount: number): number => {
+    if (!amount || isNaN(amount)) return 0;
+    return Number(amount) * copRate;
   };
 
   /**
@@ -323,6 +362,15 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
   };
 
   /**
+   * Formats an amount in Colombian Pesos:
+   * "$40.000 COP"
+   */
+  const formatCOP = (amountCOP: number): string => {
+    const val = Math.round(Number(amountCOP) || 0);
+    return `$${val.toLocaleString('es-CO', { maximumFractionDigits: 0 })} COP`;
+  };
+
+  /**
    * Formats amount with active currency and Bolívares equivalent:
    * USD -> "$10.00 (Bs. 8,747.30)"
    * EUR -> "10.00 € (Bs. 9,790.80)"
@@ -341,17 +389,21 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
     currentRate,
     currentRateBs,
     currencySymbol,
+    copRate,
     isSyncing,
     lastSynced,
     refreshRates,
     updateManualRate,
+    updateCopRate,
     convert,
     toBolivares,
+    toCOP,
     formatPrice,
     formatActive,
     formatBs,
+    formatCOP,
     formatWithBs
-  }), [activeCurrency, rates, isSyncing, lastSynced]);
+  }), [activeCurrency, rates, copRate, isSyncing, lastSynced]);
 
   return (
     <CurrencyContext.Provider value={value}>

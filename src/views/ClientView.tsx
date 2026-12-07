@@ -66,12 +66,15 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
     rates, 
     currentRate, 
     currentRateBs, 
+    copRate,
     currencySymbol, 
     convert, 
     toBolivares, 
+    toCOP,
     formatPrice, 
     formatActive, 
     formatBs, 
+    formatCOP,
     formatWithBs 
   } = useCurrency();
   const exchangeRate = currentRateBs || settings?.exchangeRate || 874.73;
@@ -198,10 +201,22 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerAddress, setCustomerAddress] = useState('');
   const [whatsappLocation, setWhatsappLocation] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<'pagomovil' | 'zelle' | 'cash'>('pagomovil');
+  const [paymentMethod, setPaymentMethod] = useState<'pagomovil' | 'zelle' | 'cash' | 'pesos_cop'>('pagomovil');
   const [paymentReference, setPaymentReference] = useState('');
   const [paymentReceiptImage, setPaymentReceiptImage] = useState<string | null>(null);
   const [isUploadingReceipt, setIsUploadingReceipt] = useState(false);
+
+  const copMethodConfig = useMemo(() => {
+    const list = (settings as any)?.paymentMethodsList;
+    if (Array.isArray(list)) {
+      return list.find((m: any) => m.id === 'pesos_cop' || m.type === 'pesos_cop' || m.currency === 'COP');
+    }
+    return null;
+  }, [settings]);
+  const isCopMethodEnabled = copMethodConfig ? copMethodConfig.enabled !== false : true;
+  const copRequiresReference = copMethodConfig ? copMethodConfig.requiresReference === true : false;
+  const paymentRequiresProof =
+    paymentMethod !== 'cash' && (paymentMethod !== 'pesos_cop' || copRequiresReference);
 
   // Divisa / Cash Calculator State
   const [cashReceivedUSD, setCashReceivedUSD] = useState<number>(0);
@@ -363,7 +378,10 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
     deliveryZoneName?: string;
     deliveryFee?: number;
     deliveryReference?: string;
-    paymentMethod: 'pagomovil' | 'zelle' | 'cash';
+    paymentMethod: 'pagomovil' | 'zelle' | 'cash' | 'pesos_cop';
+    paymentCurrency?: string;
+    amountCOP?: number;
+    copRateUsed?: number;
     paymentReference: string;
     paymentReceiptImage?: string | null;
     items: { name: string; qty: number; price: number }[];
@@ -918,7 +936,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
     }
     if (!customerName.trim() || !customerPhone.trim() || (isDelivery && !customerAddress.trim()) || cart.length === 0) return;
 
-    if (paymentMethod !== 'cash') {
+    if (paymentRequiresProof) {
       if (!paymentReference.trim()) {
         alert('Por favor, ingresa el número de referencia del pago.');
         return;
@@ -938,6 +956,9 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
         extras: c.selectedExtras || []
       }));
 
+      const isCopPayment = paymentMethod === 'pesos_cop';
+      const totalAmountCOP = Math.round(toCOP(grandTotalUSD));
+
       // 1. Create delivery session with paymentStatus = 'pending_validation'
       const sessionDocRef = await addDoc(collection(db, 'sessions'), {
         tableId: 'delivery-' + Date.now(),
@@ -956,8 +977,12 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
         customerAddress: isDelivery ? customerAddress : 'Retiro en Local (Pick Up)',
         paymentStatus: 'pending_validation',
         paymentMethod,
-        paymentReference: paymentMethod === 'cash' ? (cashReceivedUSD ? `EFECTIVO (${formatPrice(cashReceivedUSD)})` : 'EFECTIVO') : paymentReference.trim(),
-        paymentReceiptImage: paymentMethod === 'cash' ? null : paymentReceiptImage,
+        paymentReference: paymentMethod === 'cash'
+          ? (cashReceivedUSD ? `EFECTIVO (${formatPrice(cashReceivedUSD)})` : 'EFECTIVO')
+          : (isCopPayment && !copRequiresReference
+              ? (paymentReference.trim() || `PESOS COP (${formatCOP(totalAmountCOP)})`)
+              : paymentReference.trim()),
+        paymentReceiptImage: paymentRequiresProof ? paymentReceiptImage : null,
         cashReceivedUSD: paymentMethod === 'cash' ? (cashReceivedUSD || grandTotalUSD) : null,
         changeGivenUSD: paymentMethod === 'cash' ? Math.max(0, (cashReceivedUSD || grandTotalUSD) - grandTotalUSD) : 0,
         changeGivenBs: paymentMethod === 'cash' ? Math.max(0, (cashReceivedUSD || grandTotalUSD) - grandTotalUSD) * currentRateBs : 0,
@@ -969,6 +994,11 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
           idNumber: vueltoIdNumber,
           reference: vueltoRef
         } : null,
+        ...(isCopPayment ? {
+          paymentCurrency: 'COP',
+          amountCOP: totalAmountCOP,
+          copRateUsed: copRate
+        } : {}),
         pendingPayment: paymentMethod === 'cash' ? {
           method: 'cash',
           reference: cashReceivedUSD ? `EFECTIVO (${formatPrice(cashReceivedUSD)})` : 'EFECTIVO',
@@ -982,10 +1012,13 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
           currency: activeCurrency
         } : {
           method: paymentMethod,
-          reference: paymentReference.trim(),
-          receiptImage: paymentReceiptImage,
+          reference: isCopPayment && !copRequiresReference
+            ? (paymentReference.trim() || `PESOS COP (${formatCOP(totalAmountCOP)})`)
+            : paymentReference.trim(),
+          receiptImage: paymentRequiresProof ? paymentReceiptImage : null,
           totalUSD: grandTotalUSD,
-          currency: activeCurrency
+          currency: isCopPayment ? 'COP' : activeCurrency,
+          ...(isCopPayment ? { amountCOP: totalAmountCOP, copRateUsed: copRate } : {})
         },
         couponCode: appliedCoupon ? appliedCoupon.code : null,
         couponDiscountUSD: appliedCoupon ? couponDiscountUSD : 0,
@@ -1049,8 +1082,15 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
         deliveryFee: deliveryFeeUSD,
         deliveryReference: isDelivery ? deliveryReference.trim() : '',
         paymentMethod,
-        paymentReference: paymentMethod === 'cash' ? '' : paymentReference.trim(),
-        paymentReceiptImage: paymentMethod === 'cash' ? null : paymentReceiptImage,
+        paymentCurrency: isCopPayment ? 'COP' : activeCurrency,
+        amountCOP: isCopPayment ? totalAmountCOP : undefined,
+        copRateUsed: isCopPayment ? copRate : undefined,
+        paymentReference: paymentMethod === 'cash'
+          ? ''
+          : (isCopPayment && !copRequiresReference
+              ? (paymentReference.trim() || `PESOS COP (${formatCOP(totalAmountCOP)})`)
+              : paymentReference.trim()),
+        paymentReceiptImage: paymentRequiresProof ? paymentReceiptImage : null,
         items: orderItemsForVoucher,
         subtotalAmount: cartTotal,
         totalAmount: grandTotalUSD,
@@ -2667,12 +2707,20 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                       [
                         (settings as any)?.paymentMethods?.pagoMovil !== false,
                         (settings as any)?.paymentMethods?.zelle !== false,
-                        (settings as any)?.paymentMethods?.cash !== false
+                        (settings as any)?.paymentMethods?.cash !== false,
+                        isCopMethodEnabled
+                      ].filter(Boolean).length >= 4 ? 'grid-cols-2 sm:grid-cols-4' :
+                      [
+                        (settings as any)?.paymentMethods?.pagoMovil !== false,
+                        (settings as any)?.paymentMethods?.zelle !== false,
+                        (settings as any)?.paymentMethods?.cash !== false,
+                        isCopMethodEnabled
                       ].filter(Boolean).length === 3 ? 'grid-cols-3' : 
                       [
                         (settings as any)?.paymentMethods?.pagoMovil !== false,
                         (settings as any)?.paymentMethods?.zelle !== false,
-                        (settings as any)?.paymentMethods?.cash !== false
+                        (settings as any)?.paymentMethods?.cash !== false,
+                        isCopMethodEnabled
                       ].filter(Boolean).length === 2 ? 'grid-cols-2' : 'grid-cols-1'
                     }`}>
                       {(settings as any)?.paymentMethods?.pagoMovil !== false && (
@@ -2722,6 +2770,22 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                           <span className="font-bold text-xs">Efectivo</span>
                         </button>
                       )}
+
+                      {isCopMethodEnabled && (
+                        <button 
+                          type="button"
+                          onClick={() => setPaymentMethod('pesos_cop')}
+                          style={paymentMethod === 'pesos_cop' ? { backgroundColor: brandColor, borderColor: brandColor, color: '#ffffff' } : undefined}
+                          className={`p-4 rounded-2xl border text-center transition-all flex flex-col items-center gap-1.5 cursor-pointer ${
+                            paymentMethod === 'pesos_cop' 
+                              ? 'text-white shadow-lg' 
+                              : 'bg-slate-50 text-slate-500 border-slate-100 hover:bg-slate-100'
+                          }`}
+                        >
+                          <span>🇨🇴</span>
+                          <span className="font-bold text-xs">Pesos (COP)</span>
+                        </button>
+                      )}
                     </div>
 
                     {/* Account Details Box */}
@@ -2752,6 +2816,29 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                             <span className="font-semibold block mt-1">Total: {formatPrice(grandTotalUSD)} ({formatBs(toBolivares(grandTotalUSD))})</span>
                           </div>
                         )}
+                        {paymentMethod === 'pesos_cop' && (
+                          <div className="space-y-1">
+                            <span className="font-bold block">🇨🇴 Pago en Pesos Colombianos (COP):</span>
+                            {copMethodConfig?.details?.bank && (
+                              <><span>Banco / Canal: <strong className="text-indigo-700">{copMethodConfig.details.bank}</strong></span><br /></>
+                            )}
+                            {copMethodConfig?.details?.phone && (
+                              <><span>Cuenta / Nequi / Teléfono: <strong className="text-indigo-700">{copMethodConfig.details.phone}</strong></span><br /></>
+                            )}
+                            {copMethodConfig?.details?.holderName && (
+                              <><span>Titular: <strong className="text-indigo-700">{copMethodConfig.details.holderName}</strong></span><br /></>
+                            )}
+                            {copMethodConfig?.details?.notes && (
+                              <span className="text-indigo-900 block">{copMethodConfig.details.notes}</span>
+                            )}
+                            <span className="text-slate-500 block mt-1 font-mono">
+                              Tasa aplicada: <strong>1 {currencySymbol} = {copRate.toLocaleString('es-CO')} COP</strong>
+                            </span>
+                            <span className="text-slate-600 block font-mono">
+                              Total en Pesos: <strong className="text-black text-sm">{formatCOP(toCOP(grandTotalUSD))}</strong>
+                            </span>
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -2777,7 +2864,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                     )}
 
                     {/* Reference Code & Receipt Upload for Digital Payments */}
-                    {paymentMethod !== 'cash' && (
+                    {paymentRequiresProof && (
                       <div className="space-y-4">
                         <div>
                           <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">
@@ -2866,6 +2953,11 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                       <div className="text-right">
                         <span className="block font-black text-lg text-slate-950">{formatPrice(grandTotalUSD)}</span>
                         <span className="block text-xs font-bold text-slate-500">{formatBs(toBolivares(grandTotalUSD))}</span>
+                        {paymentMethod === 'pesos_cop' && (
+                          <span className="block text-xs font-extrabold text-amber-700 mt-0.5">
+                            🇨🇴 {formatCOP(toCOP(grandTotalUSD))}
+                          </span>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -2880,7 +2972,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                       !customerName.trim() || 
                       !customerPhone.trim() || 
                       (deliveryType === 'delivery' && !customerAddress.trim()) || 
-                      (paymentMethod !== 'cash' && (!paymentReference.trim() || !paymentReceiptImage))
+                      (paymentRequiresProof && (!paymentReference.trim() || !paymentReceiptImage))
                     }
                     style={{ backgroundColor: brandColor, color: '#ffffff' }}
                     className="w-full text-white p-5 rounded-2xl font-bold text-sm flex flex-col items-center justify-center gap-0.5 hover:scale-[1.01] transition-transform disabled:opacity-40 disabled:hover:scale-100 disabled:cursor-not-allowed shadow-xl cursor-pointer"
@@ -3702,6 +3794,9 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
               subtotalAmount: submittedVoucher.subtotalAmount,
               totalAmount: submittedVoucher.totalAmount,
               paymentMethod: submittedVoucher.paymentMethod,
+              paymentCurrency: submittedVoucher.paymentCurrency,
+              amountCOP: submittedVoucher.amountCOP,
+              copRateUsed: submittedVoucher.copRateUsed,
               paymentReference: submittedVoucher.paymentReference
             }}
             settings={settings}

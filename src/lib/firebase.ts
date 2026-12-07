@@ -1,6 +1,6 @@
 import { initializeApp, deleteApp, type FirebaseApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
-import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
+import { getFirestore, initializeFirestore, doc, getDocFromServer, type Firestore } from 'firebase/firestore';
 import defaultAppletConfig from '../../firebase-applet-config.json';
 
 export interface FirebaseRuntimeConfig {
@@ -197,10 +197,23 @@ if (activeFirebaseConfig.measurementId) {
   firebaseInitOptions.measurementId = activeFirebaseConfig.measurementId;
 }
 
+function createFirestoreInstance(firebaseApp: FirebaseApp, databaseId?: string): Firestore {
+  const settings =
+    typeof window !== 'undefined'
+      ? { experimentalForceLongPolling: true }
+      : {};
+  try {
+    return databaseId
+      ? initializeFirestore(firebaseApp, settings, databaseId)
+      : initializeFirestore(firebaseApp, settings);
+  } catch {
+    // Fallback if this app/database was already initialized (e.g., during HMR reload)
+    return databaseId ? getFirestore(firebaseApp, databaseId) : getFirestore(firebaseApp);
+  }
+}
+
 const app = initializeApp(firebaseInitOptions);
-export const db = activeFirebaseConfig.firestoreDatabaseId
-  ? getFirestore(app, activeFirebaseConfig.firestoreDatabaseId)
-  : getFirestore(app);
+export const db = createFirestoreInstance(app, activeFirebaseConfig.firestoreDatabaseId || undefined);
 export const auth = getAuth(app);
 
 /**
@@ -234,9 +247,7 @@ export async function testFirebaseConnection(
       },
       appName
     );
-    const tempDb = normalized.firestoreDatabaseId
-      ? getFirestore(tempApp, normalized.firestoreDatabaseId)
-      : getFirestore(tempApp);
+    const tempDb = createFirestoreInstance(tempApp, normalized.firestoreDatabaseId || undefined);
 
     const timeoutPromise = new Promise<never>((_, reject) =>
       setTimeout(() => reject(new Error('Tiempo de espera agotado (8s). Verifica el Project ID, Database ID o conexión a internet.')), 8000)
