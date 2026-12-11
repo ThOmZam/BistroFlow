@@ -2599,10 +2599,10 @@ export default function InventoryView() {
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-          className="w-full flex-1 flex flex-col bg-white rounded-2xl sm:rounded-3xl border border-slate-200/80 shadow-xs overflow-hidden"
+          className="w-full flex flex-col bg-white rounded-2xl sm:rounded-3xl border border-slate-200/80 shadow-xs shrink-0"
         >
           {/* Full-Page Header */}
-          <div className="px-4 sm:px-7 pt-5 pb-4 border-b border-slate-100 bg-white space-y-4">
+          <div className="px-4 sm:px-7 pt-5 pb-4 border-b border-slate-100 bg-white rounded-t-2xl sm:rounded-t-3xl space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <button
@@ -2681,7 +2681,7 @@ export default function InventoryView() {
           </div>
 
           {/* Spacious Full-Page Form Body */}
-          <div className="p-4 sm:p-7 flex-1 max-w-4xl w-full">
+          <div className="p-4 sm:p-7 max-w-4xl w-full">
                 {/* ==================== TAB 1: GENERAL ==================== */}
                 {dishModalTab === 'general' && (
                   <div className="space-y-5">
@@ -3269,11 +3269,11 @@ export default function InventoryView() {
                                     </p>
                                   )}
 
-                                  <div className="flex gap-2">
+                                  <div className="flex flex-wrap sm:flex-nowrap gap-2">
                                     <select
                                       value={variantFormIngId}
                                       onChange={e => setVariantFormIngId(e.target.value)}
-                                      className="flex-1 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-700 outline-none focus:border-brand"
+                                      className="flex-1 min-w-0 w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-700 outline-none focus:border-brand"
                                     >
                                       <option value="">Elegir insumo del inventario...</option>
                                       {sortedIngredientsAlphabetical.map(ing => (
@@ -3437,7 +3437,7 @@ export default function InventoryView() {
                         </label>
 
                         {extraLinkStock && (
-                          <div className="flex gap-2 items-center bg-slate-50 border border-slate-200/80 rounded-xl p-2.5">
+                          <div className="flex flex-wrap sm:flex-nowrap gap-2 items-center bg-slate-50 border border-slate-200/80 rounded-xl p-2.5">
                             <select
                               value={extraFormIngId}
                               onChange={(e) => {
@@ -3446,7 +3446,7 @@ export default function InventoryView() {
                                 const sel = ingredients.find(i => i.id === ingId);
                                 if (sel && !extraFormName) setExtraFormName(sel.name);
                               }}
-                              className="flex-1 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-brand"
+                              className="flex-1 min-w-0 w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-brand"
                             >
                               <option value="">Selecciona un insumo...</option>
                               {sortedIngredientsAlphabetical.map(ing => (
@@ -3641,7 +3641,7 @@ export default function InventoryView() {
                         <select
                           value={dishRecipeIngId}
                           onChange={e => setDishRecipeIngId(e.target.value)}
-                          className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-800 outline-none focus:bg-white focus:border-brand transition-colors"
+                          className="flex-1 min-w-0 w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-800 outline-none focus:bg-white focus:border-brand transition-colors"
                         >
                           <option value="">Selecciona un insumo del inventario...</option>
                           {sortedIngredientsAlphabetical.map(ing => (
@@ -3753,7 +3753,7 @@ export default function InventoryView() {
               </div>
 
           {/* Bottom Action Footer with Live Summary */}
-          <div className="px-4 sm:px-7 py-4 border-t border-slate-100 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="px-4 sm:px-7 py-4 border-t border-slate-100 bg-slate-50/70 rounded-b-2xl sm:rounded-b-3xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="text-xs text-slate-500 font-medium flex flex-wrap items-center gap-1.5">
               <span className="font-mono tabular-nums font-bold text-slate-800">
                 {formatPrice(Number(dishForm.price) || 0)}
