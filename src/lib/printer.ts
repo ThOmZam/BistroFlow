@@ -7,6 +7,7 @@ export interface KitchenTicketItem {
   seatNumber?: number;
   excludedIngredients?: string[];
   extras?: Array<{ name: string; price?: number }>;
+  customOptions?: Array<{ groupName: string; name: string }>;
 }
 
 export interface KitchenTicketData {
@@ -196,6 +197,12 @@ export function printKitchenTicket(data: KitchenTicketData) {
               ${item.excludedIngredients && item.excludedIngredients.length > 0 ? `
                 <div class="item-details">
                   ${item.excludedIngredients.map(ing => `<span class="tag-no">SIN ${escapeHtml(ing.toUpperCase())}</span>`).join(' ')}
+                </div>
+              ` : ''}
+
+              ${item.customOptions && item.customOptions.length > 0 ? `
+                <div class="item-details" style="color: #000;">
+                  ${item.customOptions.map(co => `<span style="border: 1px solid #000; padding: 1px 4px; border-radius: 2px; font-weight: 900; margin-right: 3px; display: inline-block;">${escapeHtml(co.groupName.toUpperCase())}: ${escapeHtml(co.name.toUpperCase())}</span>`).join(' ')}
                 </div>
               ` : ''}
 

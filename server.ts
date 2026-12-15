@@ -1,21 +1,19 @@
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
 import path from 'path';
-import { fileURLToPath } from 'url';
 import fs from 'fs';
 import crypto from 'crypto';
 import { initializeApp, getApps } from 'firebase/app';
 import { getFirestore, collection, getDocs, addDoc, query, where } from 'firebase/firestore';
 import {
   fetchRestaurantSettings,
+  fetchSafeExternalImage,
   getRequestOrigin,
   buildSeoPayload,
   injectMetaTagsIntoHtml,
   parseDataImageUri,
   renderFallbackSvgLogo,
 } from './api/_seo-helper.js';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 async function startServer() {
   const app = express();
@@ -329,6 +327,17 @@ async function startServer() {
   const rateLimitMap = new Map<string, RateLimitEntry>();
   const MAX_LOGIN_ATTEMPTS = 5;
   const LOCKOUT_DURATION_MS = 15 * 60 * 1000; // 15 minutes lockout
+  const MAX_RATE_LIMIT_ENTRIES = 5000;
+
+  function pruneRateLimitMap(now: number) {
+    if (rateLimitMap.size <= MAX_RATE_LIMIT_ENTRIES) return;
+    for (const [key, entry] of rateLimitMap.entries()) {
+      if (entry.lockedUntil <= now && now - entry.firstAttemptAt > LOCKOUT_DURATION_MS) {
+        rateLimitMap.delete(key);
+      }
+      if (rateLimitMap.size <= MAX_RATE_LIMIT_ENTRIES) break;
+    }
+  }
 
   // Ensure Master Admin and base staff accounts exist
   async function ensureAdminExists() {
@@ -603,6 +612,7 @@ async function startServer() {
       if (record.attempts >= MAX_LOGIN_ATTEMPTS) {
         record.lockedUntil = now + LOCKOUT_DURATION_MS;
       }
+      pruneRateLimitMap(now);
       rateLimitMap.set(ip, record);
 
       // Audit Trail: Log failed attempt
@@ -652,6 +662,8 @@ async function startServer() {
       const settings = await fetchRestaurantSettings({ bypassCache });
       const rawLogo = typeof settings.logoUrl === 'string' ? settings.logoUrl.trim() : '';
 
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+
       if (rawLogo.startsWith('data:image/')) {
         const parsed = parseDataImageUri(rawLogo);
         if (parsed && parsed.buffer.length > 0) {
@@ -663,18 +675,12 @@ async function startServer() {
       }
 
       if (rawLogo.startsWith('https://') || rawLogo.startsWith('http://')) {
-        try {
-          const imgRes = await fetch(rawLogo, { signal: AbortSignal.timeout(3000) });
-          if (imgRes.ok) {
-            const contentType = imgRes.headers.get('content-type') || 'image/jpeg';
-            const buf = Buffer.from(await imgRes.arrayBuffer());
-            res.setHeader('Content-Type', contentType);
-            res.setHeader('Content-Length', String(buf.length));
-            res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
-            return res.status(200).send(buf);
-          }
-        } catch {
-          return res.redirect(302, rawLogo);
+        const safeImg = await fetchSafeExternalImage(rawLogo);
+        if (safeImg && safeImg.buffer.length > 0) {
+          res.setHeader('Content-Type', safeImg.contentType);
+          res.setHeader('Content-Length', String(safeImg.buffer.length));
+          res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+          return res.status(200).send(safeImg.buffer);
         }
       }
 

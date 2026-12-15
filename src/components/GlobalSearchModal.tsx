@@ -112,16 +112,21 @@ export default function GlobalSearchModal({ isOpen, onClose, onViewChange }: Glo
       const matchCredit = c.creditLimit && 'credito'.includes(q);
 
       if (matchName || matchPhone || matchEmail || matchCredit) {
-        const hasCredit = (c.creditBalance || 0) > 0;
+        const hasDebt = (c.debt || 0) > 0;
+        const hasAbono = (c.creditBalance || 0) > 0;
         results.push({
           id: `customer-${c.id}`,
-          type: hasCredit ? 'Cliente / CxC (Crédito)' : 'Cliente CRM',
+          type: hasDebt ? 'Cliente / CxC (Crédito)' : hasAbono ? 'Cliente / Saldo a Favor' : 'Cliente CRM',
           icon: Users,
-          badgeBg: hasCredit ? 'bg-emerald-100 text-emerald-800 border-emerald-200' : 'bg-blue-100 text-blue-800 border-blue-200',
+          badgeBg: hasDebt
+            ? 'bg-rose-100 text-rose-800 border-rose-200'
+            : hasAbono
+              ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+              : 'bg-blue-100 text-blue-800 border-blue-200',
           title: c.name || 'Cliente sin nombre',
-          subtitle: `Tel: ${c.phone || 'N/A'} ${c.creditBalance ? `• Saldo Pendiente: ${formatPrice(c.creditBalance)}` : ''}`,
+          subtitle: `Tel: ${c.phone || 'N/A'}${hasDebt ? ` • Deuda CxC: ${formatPrice(c.debt)}` : ''}${hasAbono ? ` • Saldo a Favor: ${formatPrice(c.creditBalance)}` : ''}`,
           action: () => {
-            if (hasCredit) {
+            if (hasDebt) {
               window.dispatchEvent(new CustomEvent('set_caja_tab', { detail: 'credits' }));
               onViewChange('caja');
             } else {

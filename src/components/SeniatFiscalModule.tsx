@@ -34,6 +34,7 @@ import {
   X
 } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { getCaracasIsoDate } from '../lib/dateUtils';
 import ERPSubMenuTabs from './ERPSubMenuTabs';
 import NumericInput from './NumericInput';
 import {
@@ -153,7 +154,7 @@ export default function SeniatFiscalModule({
   onSelectEntryDetail
 }: SeniatFiscalModuleProps) {
   const safeRate = exchangeRate > 0 ? exchangeRate : 1;
-  const currentMonth = new Date().toISOString().slice(0, 7);
+  const currentMonth = getCaracasIsoDate().slice(0, 7);
 
   // Navigation
   const [subTab, setSubTab] = useState<FiscalSubTab>('ventas');
@@ -603,7 +604,7 @@ export default function SeniatFiscalModule({
   const [showNoteForm, setShowNoteForm] = useState(false);
   const [noteForm, setNoteForm] = useState({
     kind: 'nota_credito' as 'nota_credito' | 'nota_debito',
-    date: new Date().toISOString().slice(0, 10),
+    date: getCaracasIsoDate(),
     rif: '',
     razonSocial: '',
     invoiceNumber: '',
@@ -619,7 +620,7 @@ export default function SeniatFiscalModule({
   // Inline Z Report creator
   const [showZForm, setShowZForm] = useState(false);
   const [zForm, setZForm] = useState({
-    date: new Date().toISOString().slice(0, 10),
+    date: getCaracasIsoDate(),
     machineSerial: fiscalSettings.fiscalPrinterSerial || 'Z1B0012456',
     zNumber: '',
     firstInvoice: '',
@@ -634,7 +635,7 @@ export default function SeniatFiscalModule({
   // Inline Forma Libre Voided/Damaged panel
   const [showVoidedPanel, setShowVoidedPanel] = useState(false);
   const [voidedForm, setVoidedForm] = useState({
-    date: new Date().toISOString().slice(0, 10),
+    date: getCaracasIsoDate(),
     docType: 'Forma Libre' as '01' | '02' | '03' | 'Forma Libre',
     controlNumber: '',
     invoiceNumber: '',
@@ -802,7 +803,7 @@ export default function SeniatFiscalModule({
       setShowNoteForm(false);
       setNoteForm({
         kind: 'nota_credito',
-        date: new Date().toISOString().slice(0, 10),
+        date: getCaracasIsoDate(),
         rif: '',
         razonSocial: '',
         invoiceNumber: '',
@@ -886,7 +887,7 @@ export default function SeniatFiscalModule({
         createdAt: new Date().toISOString()
       });
       setVoidedForm({
-        date: new Date().toISOString().slice(0, 10),
+        date: getCaracasIsoDate(),
         docType: 'Forma Libre',
         controlNumber: '',
         invoiceNumber: '',
@@ -919,7 +920,7 @@ export default function SeniatFiscalModule({
   const [showPurchaseForm, setShowPurchaseForm] = useState(false);
   const [editingPurchaseRow, setEditingPurchaseRow] = useState<SeniatPurchaseRow | null>(null);
   const [purchaseForm, setPurchaseForm] = useState({
-    date: new Date().toISOString().slice(0, 10),
+    date: getCaracasIsoDate(),
     docType: '01' as '01' | '02' | '03',
     affectedDoc: '',
     supplierRif: '',
@@ -1034,7 +1035,7 @@ export default function SeniatFiscalModule({
 
       setShowPurchaseForm(false);
       setPurchaseForm({
-        date: new Date().toISOString().slice(0, 10),
+        date: getCaracasIsoDate(),
         docType: '01',
         affectedDoc: '',
         supplierRif: '',

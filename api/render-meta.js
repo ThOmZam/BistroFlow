@@ -9,7 +9,7 @@ import {
 
 let cachedTemplateHtml = null;
 
-async function loadIndexHtml(origin) {
+async function loadIndexHtml() {
   if (cachedTemplateHtml) return cachedTemplateHtml;
 
   const candidatePaths = [
@@ -28,21 +28,28 @@ async function loadIndexHtml(origin) {
     }
   }
 
-  // Fallback: fetch static /index.html directly from CDN (excluded from rewrite loop)
-  try {
-    const res = await fetch(`${origin}/index.html`, {
-      headers: { Accept: 'text/html' },
-      signal: AbortSignal.timeout(3000),
-    });
-    if (res.ok) {
-      const html = await res.text();
-      if (html && html.includes('<div id="root">')) {
-        cachedTemplateHtml = html;
-        return html;
+  // Fallback: fetch static /index.html only from trusted deployment env URL (never untrusted request Host header)
+  const trustedBase =
+    (process.env.APP_URL && /^https?:\/\//i.test(process.env.APP_URL) ? process.env.APP_URL.replace(/\/+$/, '') : '') ||
+    (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL.replace(/^https?:\/\//i, '').replace(/\/+$/, '')}` : '');
+
+  if (trustedBase) {
+    try {
+      const res = await fetch(`${trustedBase}/index.html`, {
+        headers: { Accept: 'text/html' },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(3000),
+      });
+      if (res.ok) {
+        const html = await res.text();
+        if (html && html.includes('<div id="root">')) {
+          cachedTemplateHtml = html;
+          return html;
+        }
       }
+    } catch (err) {
+      console.warn('[SEO] Fallback index.html fetch failed:', err?.message || err);
     }
-  } catch (err) {
-    console.warn('[SEO] Fallback index.html fetch failed:', err?.message || err);
   }
 
   return null;
@@ -56,7 +63,7 @@ export default async function handler(req, res) {
     const bypassCache = req.query?.refresh === '1';
 
     const [templateHtml, settings] = await Promise.all([
-      loadIndexHtml(origin),
+      loadIndexHtml(),
       fetchRestaurantSettings({ bypassCache }),
     ]);
 

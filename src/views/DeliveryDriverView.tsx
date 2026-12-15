@@ -31,6 +31,7 @@ import {
 import { motion, AnimatePresence } from 'motion/react';
 import { playClickSound, playCashSound, playSuccessSound, playErrorSound } from '../lib/audio';
 import { logAction } from '../lib/logger';
+import { sanitizeExternalHttpUrl } from '../lib/urlUtils';
 
 interface DeliveryDriverViewProps {
   currentUser?: any;
@@ -280,7 +281,9 @@ export default function DeliveryDriverView({ currentUser, onViewChange }: Delive
               const isPaid = session.paymentStatus === 'validated';
               const isInTransit = session.deliveryStatus === 'in_transit';
               const cleanCustomerPhone = session.customerPhone ? session.customerPhone.replace(/[^0-9]/g, '') : '';
-              const mapsUrl = session.whatsappLocation || `https://maps.google.com/?q=${encodeURIComponent(session.customerAddress || 'Caracas')}`;
+              const mapsUrl =
+                sanitizeExternalHttpUrl(session.whatsappLocation) ||
+                `https://maps.google.com/?q=${encodeURIComponent(session.customerAddress || 'Caracas')}`;
               
               const whatsappGreeting = `¡Hola ${session.customerName || ''}! Soy tu repartidor de Q' Sandwich y voy en camino con tu pedido #${orderNum}.`;
 

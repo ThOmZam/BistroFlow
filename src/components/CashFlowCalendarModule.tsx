@@ -8,6 +8,7 @@ import {
   runTransaction,
   updateDoc
 } from 'firebase/firestore';
+import { getCaracasIsoDate } from '../lib/dateUtils';
 import {
   AlertTriangle,
   ArrowDownRight,
@@ -100,14 +101,14 @@ interface CashFlowCalendarModuleProps {
 
 function ddMmYyyyToIso(ddmmyyyy: string): string {
   const parts = ddmmyyyy.split('/');
-  if (parts.length !== 3) return new Date().toISOString().slice(0, 10);
+  if (parts.length !== 3) return getCaracasIsoDate();
   return `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
 }
 
 function addDaysIso(baseIso: string, days: number): string {
-  const dt = new Date(`${baseIso}T12:00:00`);
-  dt.setDate(dt.getDate() + days);
-  return dt.toISOString().slice(0, 10);
+  const dt = new Date(`${baseIso}T12:00:00Z`);
+  dt.setUTCDate(dt.getUTCDate() + days);
+  return getCaracasIsoDate(dt);
 }
 
 function diffDaysBetween(targetIso: string, todayIso: string): number {
@@ -141,7 +142,7 @@ export default function CashFlowCalendarModule({
   onNavigateTab
 }: CashFlowCalendarModuleProps) {
   const safeRate = exchangeRate > 0 ? exchangeRate : 1;
-  const todayIso = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const todayIso = useMemo(() => getCaracasIsoDate(), []);
   const currentMonth = todayIso.slice(0, 7);
 
   // Month & filter states
@@ -499,9 +500,9 @@ export default function CashFlowCalendarModule({
     });
 
     // D) SENIAT Taxes for selectedMonth, currentMonth, and nextMonth (for 60-day projection)
-    const nextMonthDate = new Date(`${currentMonth}-15T12:00:00`);
-    nextMonthDate.setMonth(nextMonthDate.getMonth() + 1);
-    const nextMonth = nextMonthDate.toISOString().slice(0, 7);
+    const nextMonthDate = new Date(`${currentMonth}-15T12:00:00Z`);
+    nextMonthDate.setUTCMonth(nextMonthDate.getUTCMonth() + 1);
+    const nextMonth = getCaracasIsoDate(nextMonthDate).slice(0, 7);
     const monthsForSeniat = Array.from(new Set([selectedMonth, currentMonth, nextMonth]));
 
     monthsForSeniat.forEach(ym => {

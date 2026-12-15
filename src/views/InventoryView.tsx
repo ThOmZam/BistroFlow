@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { collection, onSnapshot, doc, updateDoc, addDoc, writeBatch, deleteDoc, deleteField } from 'firebase/firestore';
+import { collection, onSnapshot, doc, updateDoc, addDoc, writeBatch, deleteDoc, deleteField, getDocs, query, where, runTransaction } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useRestaurantData } from '../hooks/useRestaurantData';
 import { useCurrency } from '../context/CurrencyContext';
@@ -7,7 +7,15 @@ import CurrencySelector from '../components/CurrencySelector';
 import NumericInput from '../components/NumericInput';
 import ERPPageHeader from '../components/ERPPageHeader';
 import ERPSubMenuTabs from '../components/ERPSubMenuTabs';
-import { Ingredient, MenuItem, ExtraOption, MenuItemVariant } from '../types';
+import UnifiedMenuManager from '../components/UnifiedMenuManager';
+import { Ingredient, IngredientProduction, MenuItem } from '../types';
+import {
+  computePreparedRecipeCost,
+  getEffectiveRecipeForVariant,
+  getMenuItemPriceSummary,
+  resolveIngredientUnitCost,
+  wouldCreateIngredientCycle
+} from '../lib/stockUtils';
 import { PAYMENT_METHOD_DEFINITIONS } from '../lib/financeAccounts';
 import { motion, AnimatePresence } from 'motion/react';
 import { playClickSound, playSuccessSound, playErrorSound } from '../lib/audio';
@@ -49,7 +57,9 @@ import {
   List,
   LayoutGrid,
   SlidersHorizontal,
-  Minus
+  Minus,
+  RotateCcw,
+  CheckCircle2
 } from 'lucide-react';
 
 interface IngredientWithCost extends Ingredient {
@@ -70,107 +80,13 @@ export default function InventoryView() {
   } = useCurrency();
   const exchangeRate = currentRateBs || 874.73;
   const [ingredients, setIngredients] = useState<IngredientWithCost[]>([]);
-  const [activeTab, setActiveTab] = useState<'menu' | 'stock' | 'recipes' | 'purchases' | 'waste'>('menu');
+  const [activeTab, setActiveTab] = useState<'menu' | 'stock' | 'recipes' | 'production' | 'purchases' | 'waste'>('menu');
   const [isSeeding, setIsSeeding] = useState(false);
 
-  // --- MENU MANAGEMENT STATES ---
-  const [menuSearchTerm, setMenuSearchTerm] = useState('');
-  const [menuCategoryFilter, setMenuCategoryFilter] = useState('all');
-  const [menuViewMode, setMenuViewMode] = useState<'list' | 'cards'>('list');
-  const [selectedMenuIds, setSelectedMenuIds] = useState<string[]>([]);
-  const [isBulkEditing, setIsBulkEditing] = useState(false);
-  const [isApplyingBulk, setIsApplyingBulk] = useState(false);
-  const [bulkCategoryEnabled, setBulkCategoryEnabled] = useState(false);
-  const [bulkCategoryValue, setBulkCategoryValue] = useState('');
-  const [bulkCustomCategory, setBulkCustomCategory] = useState('');
-  const [bulkPriceEnabled, setBulkPriceEnabled] = useState(false);
-  const [bulkPriceMode, setBulkPriceMode] = useState<'percent' | 'fixed_delta' | 'set'>('percent');
-  const [bulkPriceValue, setBulkPriceValue] = useState('');
-  const [bulkExtraEnabled, setBulkExtraEnabled] = useState(false);
-  const [bulkExtraName, setBulkExtraName] = useState('');
-  const [bulkExtraPrice, setBulkExtraPrice] = useState('');
-  const [bulkExtraIngId, setBulkExtraIngId] = useState('');
-  const [bulkExtraIngQty, setBulkExtraIngQty] = useState('1');
-  const [bulkPrepEnabled, setBulkPrepEnabled] = useState(false);
-  const [bulkPrepTime, setBulkPrepTime] = useState('12');
-  const [bulkScheduleEnabled, setBulkScheduleEnabled] = useState(false);
-  const [bulkScheduleType, setBulkScheduleType] = useState<'always' | 'breakfast' | 'lunch' | 'dinner' | 'custom'>('always');
-  const [bulkAvailableFrom, setBulkAvailableFrom] = useState('08:00');
-  const [bulkAvailableTo, setBulkAvailableTo] = useState('22:00');
-  const [editingDish, setEditingDish] = useState<MenuItem | null>(null);
-  const [isCreatingDish, setIsCreatingDish] = useState(false);
-  const [isSavingDish, setIsSavingDish] = useState(false);
-  const [dishForm, setDishForm] = useState<{
-    name: string;
-    price: number;
-    category: string;
-    description: string;
-    image: string;
-    preparationTime: number | '';
-    scheduleType: 'always' | 'breakfast' | 'lunch' | 'dinner' | 'custom';
-    availableFrom: string;
-    availableTo: string;
-    alerts: string[];
-    recipe: { ingredientId: string; quantity: number }[];
-    variants: MenuItemVariant[];
-    extras: ExtraOption[];
-  }>({
-    name: '',
-    price: 0,
-    category: 'Hamburguesas & Sandwiches',
-    description: '',
-    image: '',
-    preparationTime: 12,
-    scheduleType: 'always',
-    availableFrom: '08:00',
-    availableTo: '22:00',
-    alerts: [],
-    recipe: [],
-    variants: [],
-    extras: []
-  });
-
-  // Sub-form & UI states for dish modal (tabs, progressive disclosure, recipe, variants, extras)
-  const [dishModalTab, setDishModalTab] = useState<'general' | 'variants' | 'extras' | 'recipe'>('general');
-  const [showGeneralAdvanced, setShowGeneralAdvanced] = useState(false);
-  const [showImageUrlInput, setShowImageUrlInput] = useState(false);
-  const [expandedVariantStockIdx, setExpandedVariantStockIdx] = useState<number | null>(null);
-  const [expandedExtraStockIdx, setExpandedExtraStockIdx] = useState<number | null>(null);
-  const [extraLinkStock, setExtraLinkStock] = useState(false);
-  const [dishRecipeIngId, setDishRecipeIngId] = useState('');
-  const [dishRecipeQty, setDishRecipeQty] = useState('1');
-  const [variantFormName, setVariantFormName] = useState('');
-  const [variantFormPrice, setVariantFormPrice] = useState('');
-  const [variantFormIngId, setVariantFormIngId] = useState('');
-  const [variantFormQty, setVariantFormQty] = useState('1');
-  const [extraFormIngId, setExtraFormIngId] = useState('');
-  const [extraFormName, setExtraFormName] = useState('');
-  const [extraFormPrice, setExtraFormPrice] = useState('');
-  const [extraFormQty, setExtraFormQty] = useState('1');
-
-  // Combo Modal state
-  const [isCreatingCombo, setIsCreatingCombo] = useState(false);
-  const [editingComboId, setEditingComboId] = useState<string | null>(null);
-  const [comboForm, setComboForm] = useState<{
-    name: string;
-    price: number | '';
-    description: string;
-    image: string;
-    items: {
-      menuItemId: string;
-      name: string;
-      price: number;
-      quantity: number;
-    }[];
-  }>({
-    name: '',
-    price: '',
-    description: '',
-    image: '',
-    items: []
-  });
-  const [selectedMenuIdToAdd, setSelectedMenuIdToAdd] = useState('');
-  const [selectedQtyToAdd, setSelectedQtyToAdd] = useState<number>(1);
+  // --- UNIFIED MENU MANAGER COORDINATION STATES ---
+  const [isMenuSubViewOpen, setIsMenuSubViewOpen] = useState(false);
+  const [createDishTrigger, setCreateDishTrigger] = useState(0);
+  const [createComboTrigger, setCreateComboTrigger] = useState(0);
 
   // --- STOCK STATES ---
   const [editingIng, setEditingIng] = useState<IngredientWithCost | null>(null);
@@ -190,6 +106,9 @@ export default function InventoryView() {
     costEntryMode: 'per_purchase' | 'per_recipe' | 'total_stock';
     registerAsExpense: boolean;
     expensePaymentMethod: string;
+    isPrepared: boolean;
+    yieldQty: number;
+    recipe: { ingredientId: string; quantity: number }[];
   }>({
     name: '',
     unit: 'und',
@@ -203,8 +122,21 @@ export default function InventoryView() {
     stockEntryUnit: 'recipe',
     costEntryMode: 'per_recipe',
     registerAsExpense: false,
-    expensePaymentMethod: 'cash'
+    expensePaymentMethod: 'cash',
+    isPrepared: false,
+    yieldQty: 1,
+    recipe: []
   });
+  const [subRecipeIngId, setSubRecipeIngId] = useState('');
+  const [subRecipeQty, setSubRecipeQty] = useState('');
+
+  // --- PRODUCTION (SUB-RECIPE BATCHES) STATES ---
+  const [productions, setProductions] = useState<IngredientProduction[]>([]);
+  const [prodIngId, setProdIngId] = useState('');
+  const [prodInputMode, setProdInputMode] = useState<'batches' | 'qty'>('batches');
+  const [prodInputValue, setProdInputValue] = useState('1');
+  const [prodNote, setProdNote] = useState('');
+  const [isSubmittingProd, setIsSubmittingProd] = useState(false);
 
   // --- RECIPE STATES ---
   const [selectedRecipeItem, setSelectedRecipeItem] = useState<MenuItem | null>(null);
@@ -272,6 +204,18 @@ export default function InventoryView() {
     });
   }, []);
 
+  useEffect(() => {
+    return onSnapshot(collection(db, 'inventory_productions'), (snap) => {
+      const list = snap.docs.map(d => ({ ...d.data(), id: d.id } as IngredientProduction));
+      list.sort((a, b) => {
+        const timeA = a.timestamp ? new Date(a.timestamp).getTime() || 0 : 0;
+        const timeB = b.timestamp ? new Date(b.timestamp).getTime() || 0 : 0;
+        return timeB - timeA;
+      });
+      setProductions(list);
+    });
+  }, []);
+
   const seedData = async () => {
     setIsSeeding(true);
     try {
@@ -300,389 +244,6 @@ export default function InventoryView() {
       alert('Error al seedear data');
     }
     setIsSeeding(false);
-  };
-
-  // --- DISH & COMBO ACTIONS ---
-  const resetDishSubForms = () => {
-    setDishModalTab('general');
-    setShowGeneralAdvanced(false);
-    setShowImageUrlInput(false);
-    setExpandedVariantStockIdx(null);
-    setExpandedExtraStockIdx(null);
-    setExtraLinkStock(false);
-    setDishRecipeIngId('');
-    setDishRecipeQty('1');
-    setVariantFormName('');
-    setVariantFormPrice('');
-    setVariantFormIngId('');
-    setVariantFormQty('1');
-    setExtraFormIngId('');
-    setExtraFormName('');
-    setExtraFormPrice('');
-    setExtraFormQty('1');
-  };
-
-  const handleOpenCreateDish = () => {
-    setEditingDish(null);
-    setIsCreatingDish(true);
-    resetDishSubForms();
-    setDishForm({
-      name: '',
-      price: 0,
-      category: 'Hamburguesas & Sandwiches',
-      description: '',
-      image: '',
-      preparationTime: 12,
-      scheduleType: 'always',
-      availableFrom: '08:00',
-      availableTo: '22:00',
-      alerts: [],
-      recipe: [],
-      variants: [],
-      extras: []
-    });
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  const handleEditDish = (item: MenuItem) => {
-    if (item.isCombo || item.category === 'Combos & Promos') {
-      setEditingComboId(item.id);
-      setIsCreatingCombo(true);
-      setComboForm({
-        name: item.name,
-        price: item.price,
-        description: item.description || '',
-        image: item.image || '',
-        items: item.comboItems || []
-      });
-      return;
-    }
-    setEditingDish(item);
-    setIsCreatingDish(false);
-    resetDishSubForms();
-    setShowGeneralAdvanced(
-      (item.scheduleType && item.scheduleType !== 'always') || (item.alerts && item.alerts.length > 0) || false
-    );
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-    setDishForm({
-      name: item.name,
-      price: item.price,
-      category: item.category || 'Hamburguesas & Sandwiches',
-      description: item.description || '',
-      image: item.image || '',
-      preparationTime: item.preparationTime ?? 12,
-      scheduleType: item.scheduleType || 'always',
-      availableFrom: item.availableFrom || '08:00',
-      availableTo: item.availableTo || '22:00',
-      alerts: item.alerts || [],
-      recipe: item.recipe || [],
-      variants: item.variants || [],
-      extras: item.extras || []
-    });
-  };
-
-  const handleSaveDish = async () => {
-    if (isSavingDish) return;
-    if (!dishForm.name.trim()) return;
-    setIsSavingDish(true);
-    try {
-      const payload = {
-        name: dishForm.name.trim(),
-        price: Number(dishForm.price) || 0,
-        category: dishForm.category.trim() || 'General',
-        description: dishForm.description.trim(),
-        image: dishForm.image.trim() || 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?auto=format&fit=crop&q=80&w=600',
-        preparationTime: dishForm.preparationTime !== '' ? Number(dishForm.preparationTime) : 12,
-        scheduleType: dishForm.scheduleType || 'always',
-        availableFrom: dishForm.scheduleType === 'custom' ? dishForm.availableFrom : '',
-        availableTo: dishForm.scheduleType === 'custom' ? dishForm.availableTo : '',
-        alerts: dishForm.alerts || [],
-        recipe: dishForm.recipe || [],
-        variants: dishForm.variants || [],
-        extras: dishForm.extras || []
-      };
-
-      if (isCreatingDish) {
-        await addDoc(collection(db, 'menu'), payload);
-      } else if (editingDish) {
-        await updateDoc(doc(db, 'menu', editingDish.id), payload);
-      }
-      playSuccessSound();
-      setIsCreatingDish(false);
-      setEditingDish(null);
-    } catch (err) {
-      console.error(err);
-      playErrorSound();
-      alert('Error guardando el plato');
-    } finally {
-      setIsSavingDish(false);
-    }
-  };
-
-  const handleDeleteDish = async (id: string) => {
-    if (confirm('¿Estás seguro de eliminar este plato del menú?')) {
-      try {
-        await deleteDoc(doc(db, 'menu', id));
-        setSelectedMenuIds(prev => prev.filter(itemId => itemId !== id));
-        playSuccessSound();
-      } catch (err) {
-        playErrorSound();
-        alert('Error eliminando plato');
-      }
-    }
-  };
-
-  const handleSaveCombo = async () => {
-    if (!comboForm.name.trim()) return;
-    const finalPrice = typeof comboForm.price === 'number' ? comboForm.price : parseFloat(String(comboForm.price)) || 0;
-    if (finalPrice <= 0 || comboForm.items.length === 0) {
-      alert('Ingresa un nombre, precio válido e incluye al menos un plato en el combo.');
-      return;
-    }
-
-    try {
-      const aggregatedRecipe: { ingredientId: string; quantity: number }[] = [];
-      const itemNamesWithQty: string[] = [];
-
-      comboForm.items.forEach(ci => {
-        const menuItem = menu.find(m => m.id === ci.menuItemId);
-        itemNamesWithQty.push(`${ci.quantity > 1 ? `${ci.quantity}x ` : ''}${ci.name}`);
-
-        if (menuItem && menuItem.recipe && Array.isArray(menuItem.recipe)) {
-          menuItem.recipe.forEach(r => {
-            const qtyNeeded = r.quantity * (ci.quantity || 1);
-            const existing = aggregatedRecipe.find(ar => ar.ingredientId === r.ingredientId);
-            if (existing) {
-              existing.quantity += qtyNeeded;
-            } else {
-              aggregatedRecipe.push({ ingredientId: r.ingredientId, quantity: qtyNeeded });
-            }
-          });
-        }
-      });
-
-      const payload = {
-        name: comboForm.name.trim(),
-        price: finalPrice,
-        category: 'Combos & Promos',
-        image: comboForm.image || 'https://images.unsplash.com/photo-1550547660-d9450f859349?auto=format&fit=crop&q=80&w=600',
-        description: comboForm.description || `Combo con: ${itemNamesWithQty.join(', ')}`,
-        recipe: aggregatedRecipe,
-        scheduleType: 'always',
-        alerts: itemNamesWithQty,
-        preparationTime: 15,
-        isCombo: true,
-        comboItems: comboForm.items
-      };
-
-      if (editingComboId) {
-        await updateDoc(doc(db, 'menu', editingComboId), payload);
-      } else {
-        await addDoc(collection(db, 'menu'), payload);
-      }
-
-      playSuccessSound();
-      setIsCreatingCombo(false);
-      setEditingComboId(null);
-      setSelectedMenuIds([]);
-      setComboForm({ name: '', price: '', description: '', image: '', items: [] });
-    } catch (err) {
-      console.error(err);
-      playErrorSound();
-    }
-  };
-
-  // --- MULTI-SELECT & BULK ACTIONS ---
-  const selectedMenuItems = menu.filter((m) => selectedMenuIds.includes(m.id));
-  const selectedNonComboItems = selectedMenuItems.filter((m) => !m.isCombo && m.category !== 'Combos & Promos');
-
-  const toggleSelectMenuItem = (id: string) => {
-    playClickSound();
-    setSelectedMenuIds((prev) =>
-      prev.includes(id) ? prev.filter((itemId) => itemId !== id) : [...prev, id]
-    );
-  };
-
-  const computeBulkNewPrice = (oldPrice: number) => {
-    const val = parseFloat(bulkPriceValue);
-    if (isNaN(val)) return oldPrice;
-    if (bulkPriceMode === 'set') return Math.max(0.01, Math.round(val * 100) / 100);
-    if (bulkPriceMode === 'fixed_delta') return Math.max(0.01, Math.round((oldPrice + val) * 100) / 100);
-    return Math.max(0.01, Math.round(oldPrice * (1 + val / 100) * 100) / 100);
-  };
-
-  const handleCreateComboFromSelected = () => {
-    if (selectedNonComboItems.length === 0) {
-      alert('Selecciona al menos un plato individual (que no sea combo) para armar un combo.');
-      return;
-    }
-    playClickSound();
-    const items = selectedNonComboItems.map((m) => ({
-      menuItemId: m.id,
-      name: m.name,
-      price: m.price,
-      quantity: 1
-    }));
-    const regularSum = items.reduce((acc, item) => acc + item.price * item.quantity, 0);
-    const suggestedPrice =
-      items.length >= 2
-        ? Math.max(0.5, Math.round(regularSum * 0.9 * 100) / 100)
-        : Math.round(regularSum * 100) / 100;
-    const suggestedName =
-      items.length === 1
-        ? `Combo ${items[0].name}`
-        : items.length === 2
-          ? `Combo ${items[0].name} + ${items[1].name}`
-          : `Combo ${items[0].name} + ${items[1].name} (+${items.length - 2})`;
-    const firstWithImage = selectedNonComboItems.find((m) => Boolean(m.image));
-
-    setEditingComboId(null);
-    setComboForm({
-      name: suggestedName,
-      price: suggestedPrice,
-      description: `Combo especial con: ${items.map((i) => i.name).join(', ')}`,
-      image: firstWithImage?.image || '',
-      items
-    });
-    setIsCreatingCombo(true);
-  };
-
-  const handleOpenBulkEdit = () => {
-    if (selectedMenuItems.length === 0) return;
-    playClickSound();
-    setBulkCategoryEnabled(false);
-    setBulkCategoryValue(menuCategories[0] || 'Hamburguesas & Sandwiches');
-    setBulkCustomCategory('');
-    setBulkPriceEnabled(false);
-    setBulkPriceMode('percent');
-    setBulkPriceValue('');
-    setBulkExtraEnabled(false);
-    setBulkExtraName('');
-    setBulkExtraPrice('');
-    setBulkExtraIngId('');
-    setBulkExtraIngQty('1');
-    setBulkPrepEnabled(false);
-    setBulkPrepTime('12');
-    setBulkScheduleEnabled(false);
-    setBulkScheduleType('always');
-    setBulkAvailableFrom('08:00');
-    setBulkAvailableTo('22:00');
-    setIsBulkEditing(true);
-  };
-
-  const handleApplyBulkEdit = async () => {
-    if (selectedMenuItems.length === 0) return;
-    const hasAnyChange =
-      bulkCategoryEnabled ||
-      bulkPriceEnabled ||
-      bulkExtraEnabled ||
-      bulkPrepEnabled ||
-      bulkScheduleEnabled;
-
-    if (!hasAnyChange) {
-      alert('Activa al menos una propiedad para modificar en lote.');
-      return;
-    }
-
-    const resolvedCategory =
-      bulkCategoryValue === '__custom__' ? bulkCustomCategory.trim() : bulkCategoryValue;
-    if (bulkCategoryEnabled && !resolvedCategory) {
-      alert('Indica la categoría destino.');
-      return;
-    }
-
-    if (bulkPriceEnabled && (bulkPriceValue.trim() === '' || isNaN(parseFloat(bulkPriceValue)))) {
-      alert('Indica un valor numérico válido para el ajuste de precio.');
-      return;
-    }
-
-    if (bulkExtraEnabled && !bulkExtraName.trim()) {
-      alert('Indica el nombre del extra a agregar.');
-      return;
-    }
-
-    setIsApplyingBulk(true);
-    try {
-      const batch = writeBatch(db);
-      const extraPriceNum = Math.max(0, parseFloat(bulkExtraPrice) || 0);
-      const extraQtyNum = Math.max(0.01, parseFloat(bulkExtraIngQty) || 1);
-
-      selectedMenuItems.forEach((item) => {
-        const updates: Record<string, any> = {};
-
-        if (bulkCategoryEnabled && resolvedCategory) {
-          updates.category = resolvedCategory;
-        }
-
-        if (bulkPriceEnabled) {
-          updates.price = computeBulkNewPrice(item.price);
-        }
-
-        if (bulkPrepEnabled) {
-          updates.preparationTime = Math.max(1, Number(bulkPrepTime) || 12);
-        }
-
-        if (bulkScheduleEnabled) {
-          updates.scheduleType = bulkScheduleType;
-          if (bulkScheduleType === 'custom') {
-            updates.availableFrom = bulkAvailableFrom;
-            updates.availableTo = bulkAvailableTo;
-          }
-        }
-
-        if (bulkExtraEnabled && bulkExtraName.trim()) {
-          const existingExtras: ExtraOption[] = Array.isArray(item.extras) ? [...item.extras] : [];
-          const normalizedNew = bulkExtraName.trim().toLowerCase();
-          const alreadyExists = existingExtras.some(
-            (e) => e.name.trim().toLowerCase() === normalizedNew
-          );
-          if (!alreadyExists) {
-            const newExtra: ExtraOption = {
-              name: bulkExtraName.trim(),
-              price: extraPriceNum,
-              ...(bulkExtraIngId ? { ingredientId: bulkExtraIngId, quantity: extraQtyNum } : {})
-            };
-            existingExtras.push(newExtra);
-          }
-          updates.extras = existingExtras;
-        }
-
-        if (Object.keys(updates).length > 0) {
-          batch.update(doc(db, 'menu', item.id), updates);
-        }
-      });
-
-      await batch.commit();
-      playSuccessSound();
-      setIsBulkEditing(false);
-      setSelectedMenuIds([]);
-    } catch (err) {
-      console.error('Error aplicando edición en lote:', err);
-      playErrorSound();
-      alert('Error aplicando cambios en lote.');
-    } finally {
-      setIsApplyingBulk(false);
-    }
-  };
-
-  const handleBulkDeleteSelected = async () => {
-    if (selectedMenuItems.length === 0) return;
-    if (!confirm(`¿Eliminar ${selectedMenuItems.length} plato(s) seleccionados del menú? Esta acción no se puede deshacer.`)) {
-      return;
-    }
-    try {
-      const batch = writeBatch(db);
-      selectedMenuItems.forEach((item) => {
-        batch.delete(doc(db, 'menu', item.id));
-      });
-      await batch.commit();
-      playSuccessSound();
-      setSelectedMenuIds([]);
-    } catch (err) {
-      console.error('Error eliminando en lote:', err);
-      playErrorSound();
-      alert('Error eliminando platos seleccionados.');
-    }
   };
 
   const handleGoToRecipe = (item: MenuItem) => {
@@ -752,11 +313,31 @@ export default function InventoryView() {
     };
   };
 
+  // Propagate unit cost updates to any prepared ingredients depending on a changed ingredient
+  const collectDependentPreparedCostUpdates = (changedIng: IngredientWithCost) => {
+    const nextList = ingredients.some(i => i.id === changedIng.id)
+      ? ingredients.map(i => (i.id === changedIng.id ? changedIng : i))
+      : [...ingredients, changedIng];
+
+    const updates: { id: string; cost: number }[] = [];
+    for (const item of nextList) {
+      if (item.id === changedIng.id || !item.isPrepared || !item.recipe || item.recipe.length === 0) continue;
+      const recalculated = resolveIngredientUnitCost(item.id, nextList);
+      if (Math.abs(recalculated - (Number(item.cost) || 0)) > 0.00001) {
+        updates.push({ id: item.id, cost: recalculated });
+      }
+    }
+    return updates;
+  };
+
   // --- INGREDIENT ACTIONS ---
   const handleEditIng = (ing: IngredientWithCost) => {
-    const hasConv = Boolean(ing.purchaseUnit && ing.conversionFactor && ing.conversionFactor > 0);
+    const isPrepared = Boolean(ing.isPrepared);
+    const hasConv = !isPrepared && Boolean(ing.purchaseUnit && ing.conversionFactor && ing.conversionFactor > 0);
     setEditingIng(ing);
     setIsCreatingIng(false);
+    setSubRecipeIngId('');
+    setSubRecipeQty('');
     setIngForm({
       name: ing.name,
       unit: ing.unit,
@@ -770,18 +351,23 @@ export default function InventoryView() {
       stockEntryUnit: 'recipe',
       costEntryMode: 'per_recipe',
       registerAsExpense: false,
-      expensePaymentMethod: 'cash'
+      expensePaymentMethod: 'cash',
+      isPrepared,
+      yieldQty: Number(ing.yieldQty) > 0 ? Number(ing.yieldQty) : 1,
+      recipe: Array.isArray(ing.recipe) ? ing.recipe.map(r => ({ ...r })) : []
     });
   };
 
-  const handleOpenCreateIng = () => {
+  const handleOpenCreateIng = (presetPrepared: boolean = false) => {
     setIsCreatingIng(true);
     setEditingIng(null);
+    setSubRecipeIngId('');
+    setSubRecipeQty('');
     setIngForm({
       name: '',
-      unit: 'und',
+      unit: presetPrepared ? 'ml' : 'und',
       stock: 0,
-      minStock: 5,
+      minStock: presetPrepared ? 200 : 5,
       cost: 0,
       hasConversion: false,
       purchaseUnit: 'kg',
@@ -790,13 +376,115 @@ export default function InventoryView() {
       stockEntryUnit: 'recipe',
       costEntryMode: 'per_recipe',
       registerAsExpense: false,
-      expensePaymentMethod: 'cash'
+      expensePaymentMethod: 'cash',
+      isPrepared: presetPrepared,
+      yieldQty: presetPrepared ? 1000 : 1,
+      recipe: []
     });
+  };
+
+  const handleAddSubRecipeIngredient = () => {
+    const qty = Number(subRecipeQty);
+    if (!subRecipeIngId || !Number.isFinite(qty) || qty <= 0) return;
+    if (editingIng && wouldCreateIngredientCycle(editingIng.id, subRecipeIngId, ingredients)) {
+      alert('No puedes agregar este insumo porque generaría una dependencia circular en la receta.');
+      return;
+    }
+    if (ingForm.recipe.some(ri => ri.ingredientId === subRecipeIngId)) {
+      alert('Este insumo ya forma parte de la receta del insumo preparado.');
+      return;
+    }
+    setIngForm(prev => ({
+      ...prev,
+      recipe: [...prev.recipe, { ingredientId: subRecipeIngId, quantity: qty }]
+    }));
+    setSubRecipeIngId('');
+    setSubRecipeQty('');
+  };
+
+  const handleUpdateSubRecipeIngredientQty = (ingId: string, nextQty: number) => {
+    setIngForm(prev => ({
+      ...prev,
+      recipe: prev.recipe.map(ri => (ri.ingredientId === ingId ? { ...ri, quantity: Math.max(0, nextQty) } : ri))
+    }));
+  };
+
+  const handleRemoveSubRecipeIngredient = (ingId: string) => {
+    setIngForm(prev => ({
+      ...prev,
+      recipe: prev.recipe.filter(ri => ri.ingredientId !== ingId)
+    }));
   };
 
   const handleSaveIng = async () => {
     if (isSavingIng) return;
     if (!ingForm.name.trim()) return;
+
+    if (ingForm.isPrepared) {
+      const yieldNum = Number(ingForm.yieldQty);
+      if (!Number.isFinite(yieldNum) || yieldNum <= 0) {
+        alert('Indica un rendimiento válido mayor a 0 para 1 lote de este insumo preparado.');
+        return;
+      }
+      const cleanRecipe = ingForm.recipe.filter(r => r.ingredientId && Number(r.quantity) > 0);
+      if (cleanRecipe.length === 0) {
+        alert('Agrega al menos un ingrediente a la receta del insumo preparado.');
+        return;
+      }
+      if (editingIng && cleanRecipe.some(r => wouldCreateIngredientCycle(editingIng.id, r.ingredientId, ingredients))) {
+        alert('La receta contiene una dependencia circular no permitida.');
+        return;
+      }
+      const stockNum = roundQty(Math.max(0, Number(ingForm.stock) || 0));
+      const minStockNum = Math.max(0, Number(ingForm.minStock) || 0);
+      const { unitCost } = computePreparedRecipeCost(cleanRecipe, yieldNum, ingredients, editingIng?.id);
+
+      setIsSavingIng(true);
+      try {
+        const preparedData: Record<string, any> = {
+          name: ingForm.name.trim(),
+          unit: ingForm.unit,
+          stock: stockNum,
+          minStock: minStockNum,
+          cost: unitCost,
+          isPrepared: true,
+          yieldQty: roundQty(yieldNum),
+          recipe: cleanRecipe.map(r => ({ ingredientId: r.ingredientId, quantity: roundQty(Number(r.quantity)) }))
+        };
+
+        const batch = writeBatch(db);
+        if (isCreatingIng) {
+          const invRef = doc(collection(db, 'inventory'));
+          batch.set(invRef, preparedData);
+        } else if (editingIng) {
+          batch.update(doc(db, 'inventory', editingIng.id), {
+            ...preparedData,
+            purchaseUnit: deleteField(),
+            conversionFactor: deleteField(),
+            yieldSamplePurchaseQty: deleteField(),
+            yieldSampleRecipeQty: deleteField()
+          });
+          const depUpdates = collectDependentPreparedCostUpdates({
+            ...editingIng,
+            ...preparedData,
+            id: editingIng.id
+          } as IngredientWithCost);
+          depUpdates.forEach(u => batch.update(doc(db, 'inventory', u.id), { cost: u.cost }));
+        }
+        await batch.commit();
+
+        playSuccessSound();
+        setIsCreatingIng(false);
+        setEditingIng(null);
+      } catch (err) {
+        console.error(err);
+        playErrorSound();
+        alert('Error guardando insumo preparado');
+      } finally {
+        setIsSavingIng(false);
+      }
+      return;
+    }
 
     const preview = computeIngFormPreview(ingForm);
     if (ingForm.hasConversion) {
@@ -863,6 +551,9 @@ export default function InventoryView() {
       } else if (editingIng) {
         const updateData: Record<string, any> = {
           ...baseData,
+          isPrepared: deleteField(),
+          yieldQty: deleteField(),
+          recipe: deleteField(),
           ...(ingForm.hasConversion
             ? {
                 purchaseUnit: ingForm.purchaseUnit.trim(),
@@ -877,7 +568,16 @@ export default function InventoryView() {
                 yieldSampleRecipeQty: deleteField()
               })
         };
-        await updateDoc(doc(db, 'inventory', editingIng.id), updateData);
+        const batch = writeBatch(db);
+        batch.update(doc(db, 'inventory', editingIng.id), updateData);
+        const depUpdates = collectDependentPreparedCostUpdates({
+          ...editingIng,
+          ...baseData,
+          isPrepared: false,
+          id: editingIng.id
+        } as IngredientWithCost);
+        depUpdates.forEach(u => batch.update(doc(db, 'inventory', u.id), { cost: u.cost }));
+        await batch.commit();
       }
 
       playSuccessSound();
@@ -991,6 +691,14 @@ export default function InventoryView() {
         minStock: newMinStock
       });
 
+      const depUpdates = collectDependentPreparedCostUpdates({
+        ...selectedIng,
+        stock: newStock,
+        cost: newUnitCost,
+        minStock: newMinStock
+      });
+      depUpdates.forEach(u => batch.update(doc(db, 'inventory', u.id), { cost: u.cost }));
+
       batch.set(doc(collection(db, 'finance_entries')), {
         type: 'expense',
         category: 'Insumos',
@@ -1089,38 +797,304 @@ export default function InventoryView() {
   };
 
   const handleDeleteWaste = async (waste: any) => {
+    if (!waste?.id) return;
     if (!confirm(`¿Estás seguro de cancelar esta merma? Se devolverán ${waste.quantity} ${waste.unit} al stock de ${waste.ingredientName}.`)) return;
 
     try {
-      const ing = ingredients.find(i => i.id === waste.ingredientId);
-      if (ing) {
-        await updateDoc(doc(db, 'inventory', waste.ingredientId), {
-          stock: ing.stock + waste.quantity
+      const financeQuery = query(collection(db, 'finance_entries'), where('wasteRefId', '==', waste.id));
+      const financeSnap = await getDocs(financeQuery);
+
+      // Prepare offsetting accounting reversal payloads before executing atomic stock/waste mutation
+      const reversalsToCreate: Array<Record<string, any>> = [];
+      for (const docSnapshot of financeSnap.docs) {
+        const existingRevQuery = query(collection(db, 'finance_entries'), where('reversedEntryId', '==', docSnapshot.id));
+        const existingRevSnap = await getDocs(existingRevQuery);
+        if (!existingRevSnap.empty) continue;
+
+        const orig = docSnapshot.data() as any;
+        reversalsToCreate.push({
+          type: orig.type === 'income' ? 'expense' : 'income',
+          category: 'Anulación / Reverso',
+          amount: Number(orig.amount ?? waste.totalLoss ?? 0),
+          description: `Reverso contable de merma: ${waste.quantity} ${waste.unit} de ${waste.ingredientName} (Ref #${docSnapshot.id.slice(0, 8)})`,
+          timestamp: new Date().toISOString(),
+          paymentMethod: orig.paymentMethod || 'cash',
+          ...(orig.accountId ? { accountId: orig.accountId } : {}),
+          isFiscal: false,
+          reversedEntryId: docSnapshot.id
         });
       }
 
-      await deleteDoc(doc(db, 'inventory_wastes', waste.id));
+      await runTransaction(db, async (transaction) => {
+        const wasteRef = doc(db, 'inventory_wastes', waste.id);
+        const wasteSnap = await transaction.get(wasteRef);
+        if (!wasteSnap.exists()) {
+          throw new Error('WASTE_ALREADY_CANCELLED');
+        }
 
-      const { getDocs, query, where, collection: firestoreCollection } = await import('firebase/firestore');
-      const financeQuery = query(firestoreCollection(db, 'finance_entries'), where('wasteRefId', '==', waste.id));
-      const financeSnap = await getDocs(financeQuery);
-      for (const docSnapshot of financeSnap.docs) {
-        await deleteDoc(doc(db, 'finance_entries', docSnapshot.id));
-      }
+        const ingRef = waste.ingredientId ? doc(db, 'inventory', waste.ingredientId) : null;
+        const ingSnap = ingRef ? await transaction.get(ingRef) : null;
+
+        if (ingRef && ingSnap?.exists()) {
+          const currentStock = Number(ingSnap.data()?.stock || 0);
+          transaction.update(ingRef, {
+            stock: currentStock + Number(waste.quantity || 0)
+          });
+        }
+
+        for (const reversalData of reversalsToCreate) {
+          const reversalRef = doc(collection(db, 'finance_entries'));
+          transaction.set(reversalRef, reversalData);
+        }
+
+        transaction.delete(wasteRef);
+      });
 
       playSuccessSound();
-      alert('Merma cancelada y stock restaurado.');
-    } catch (err) {
+      alert('Merma cancelada, stock restaurado y contra-asiento contable de reverso registrado.');
+    } catch (err: any) {
+      if (err?.message === 'WASTE_ALREADY_CANCELLED') {
+        alert('Esta merma ya fue cancelada previamente.');
+        return;
+      }
       console.error(err);
       playErrorSound();
       alert('Error al cancelar la merma.');
     }
   };
 
-  // Cost calculations helpers
+  // --- PRODUCTION (SUB-RECIPE BATCHES) ACTIONS ---
+  const preparedIngredients = useMemo(
+    () =>
+      ingredients
+        .filter(i => Boolean(i.isPrepared))
+        .sort((a, b) => a.name.localeCompare(b.name, 'es', { sensitivity: 'base' })),
+    [ingredients]
+  );
+
+  const handleOpenProductionFor = (ing: IngredientWithCost) => {
+    setProdIngId(ing.id);
+    setProdInputMode('batches');
+    setProdInputValue('1');
+    setProdNote('');
+    setActiveTab('production');
+  };
+
+  const handleRegisterProduction = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSubmittingProd) return;
+
+    const targetPrepId = prodIngId || preparedIngredients[0]?.id || '';
+    const selectedPrep = ingredients.find(i => i.id === targetPrepId && i.isPrepared);
+    if (!selectedPrep || !Array.isArray(selectedPrep.recipe) || selectedPrep.recipe.length === 0) {
+      alert('Selecciona un insumo preparado que tenga una receta configurada.');
+      return;
+    }
+
+    const yieldPerBatch = Number(selectedPrep.yieldQty) > 0 ? Number(selectedPrep.yieldQty) : 1;
+    const rawInput = Number(prodInputValue);
+    if (!Number.isFinite(rawInput) || rawInput <= 0) {
+      alert('Ingresa una cantidad válida mayor a 0.');
+      return;
+    }
+
+    const batches = prodInputMode === 'batches' ? roundQty(rawInput) : roundQty(rawInput / yieldPerBatch);
+    const producedQty = prodInputMode === 'batches' ? roundQty(rawInput * yieldPerBatch) : roundQty(rawInput);
+
+    if (batches <= 0 || producedQty <= 0) {
+      alert('La cantidad a producir debe ser mayor a 0.');
+      return;
+    }
+
+    setIsSubmittingProd(true);
+    try {
+      await runTransaction(db, async (transaction) => {
+        const prepRef = doc(db, 'inventory', selectedPrep.id);
+        const prepSnap = await transaction.get(prepRef);
+        if (!prepSnap.exists()) {
+          throw new Error('PREPARED_NOT_FOUND');
+        }
+        const prepFresh = prepSnap.data() as IngredientWithCost;
+        const freshYield = Number(prepFresh.yieldQty) > 0 ? Number(prepFresh.yieldQty) : yieldPerBatch;
+        const freshRecipe = Array.isArray(prepFresh.recipe) ? prepFresh.recipe : selectedPrep.recipe!;
+        const freshBatches = roundQty(producedQty / freshYield);
+
+        const baseRefs = freshRecipe.map(ri => ({
+          ri,
+          ref: doc(db, 'inventory', ri.ingredientId)
+        }));
+
+        const baseSnaps = [];
+        for (const item of baseRefs) {
+          const snap = await transaction.get(item.ref);
+          if (!snap.exists()) {
+            throw new Error(`MISSING_BASE:${item.ri.ingredientId}`);
+          }
+          baseSnaps.push({
+            ri: item.ri,
+            ref: item.ref,
+            data: snap.data() as IngredientWithCost
+          });
+        }
+
+        let totalBatchCost = 0;
+        const consumedList: IngredientProduction['consumedIngredients'] = [];
+
+        for (const entry of baseSnaps) {
+          const requiredQty = roundQty(Number(entry.ri.quantity) * freshBatches);
+          const currentStock = Number(entry.data.stock) || 0;
+          if (currentStock + 0.00001 < requiredQty) {
+            throw new Error(`INSUFFICIENT_STOCK:${entry.data.name}:${formatQty(currentStock)} ${entry.data.unit}:${formatQty(requiredQty)} ${entry.data.unit}`);
+          }
+          const baseUnitCost = Number(entry.data.cost) || 0;
+          totalBatchCost += baseUnitCost * requiredQty;
+          consumedList.push({
+            ingredientId: entry.ri.ingredientId,
+            ingredientName: entry.data.name,
+            unit: entry.data.unit,
+            quantity: requiredQty,
+            unitCost: baseUnitCost
+          });
+        }
+
+        const roundedTotalCost = Math.round(totalBatchCost * 10000) / 10000;
+        const unitCost = roundCost(roundedTotalCost / producedQty);
+        const nextPreparedStock = roundQty((Number(prepFresh.stock) || 0) + producedQty);
+
+        for (const entry of baseSnaps) {
+          const requiredQty = roundQty(Number(entry.ri.quantity) * freshBatches);
+          const currentStock = Number(entry.data.stock) || 0;
+          transaction.update(entry.ref, {
+            stock: Math.max(0, roundQty(currentStock - requiredQty))
+          });
+        }
+
+        transaction.update(prepRef, {
+          stock: nextPreparedStock,
+          cost: unitCost
+        });
+
+        const prodRef = doc(collection(db, 'inventory_productions'));
+        transaction.set(prodRef, {
+          preparedIngredientId: selectedPrep.id,
+          preparedIngredientName: prepFresh.name,
+          unit: prepFresh.unit,
+          batches: freshBatches,
+          producedQty,
+          totalCost: roundedTotalCost,
+          unitCost,
+          consumedIngredients: consumedList,
+          note: prodNote.trim(),
+          timestamp: new Date().toISOString()
+        });
+      });
+
+      playSuccessSound();
+      alert(`Producción registrada: +${formatQty(producedQty)} ${selectedPrep.unit} de ${selectedPrep.name} agregados al stock.`);
+      setProdInputValue('1');
+      setProdNote('');
+    } catch (err: any) {
+      const msg = String(err?.message || '');
+      if (msg.startsWith('INSUFFICIENT_STOCK:')) {
+        const [, ingName, available, needed] = msg.split(':');
+        playErrorSound();
+        alert(`Stock insuficiente de ${ingName}. Disponible: ${available} · Necesario: ${needed}.`);
+        return;
+      }
+      if (msg.startsWith('MISSING_BASE:')) {
+        playErrorSound();
+        alert('Uno de los ingredientes de esta sub-receta ya no existe en el inventario. Edita la receta del insumo preparado.');
+        return;
+      }
+      console.error(err);
+      playErrorSound();
+      alert('Error registrando la producción.');
+    } finally {
+      setIsSubmittingProd(false);
+    }
+  };
+
+  const handleReverseProduction = async (prod: IngredientProduction) => {
+    if (!prod?.id) return;
+    if (!confirm(`¿Anular esta producción de ${formatQty(prod.producedQty)} ${prod.unit} de ${prod.preparedIngredientName}? Se restará del stock preparado y se devolverán los insumos base.`)) {
+      return;
+    }
+
+    try {
+      await runTransaction(db, async (transaction) => {
+        const prodRef = doc(db, 'inventory_productions', prod.id);
+        const prodSnap = await transaction.get(prodRef);
+        if (!prodSnap.exists()) {
+          throw new Error('ALREADY_REVERSED');
+        }
+
+        const prepRef = doc(db, 'inventory', prod.preparedIngredientId);
+        const prepSnap = await transaction.get(prepRef);
+        if (!prepSnap.exists()) {
+          throw new Error('PREP_MISSING');
+        }
+
+        const currentPrepStock = Number(prepSnap.data()?.stock || 0);
+        if (currentPrepStock + 0.00001 < prod.producedQty) {
+          throw new Error(`ALREADY_CONSUMED:${formatQty(currentPrepStock)} ${prod.unit}:${formatQty(prod.producedQty)} ${prod.unit}`);
+        }
+
+        const baseReads: Array<{ ref: any; stock: number; addQty: number }> = [];
+        for (const c of prod.consumedIngredients || []) {
+          const bRef = doc(db, 'inventory', c.ingredientId);
+          const bSnap = await transaction.get(bRef);
+          if (bSnap.exists()) {
+            baseReads.push({
+              ref: bRef,
+              stock: Number(bSnap.data()?.stock || 0),
+              addQty: Number(c.quantity) || 0
+            });
+          }
+        }
+
+        for (const br of baseReads) {
+          transaction.update(br.ref, {
+            stock: roundQty(br.stock + br.addQty)
+          });
+        }
+
+        transaction.update(prepRef, {
+          stock: Math.max(0, roundQty(currentPrepStock - prod.producedQty))
+        });
+
+        transaction.delete(prodRef);
+      });
+
+      playSuccessSound();
+      alert('Producción anulada: insumos base restaurados y lote descontado.');
+    } catch (err: any) {
+      const msg = String(err?.message || '');
+      if (msg === 'ALREADY_REVERSED') {
+        alert('Esta producción ya fue anulada previamente.');
+        return;
+      }
+      if (msg.startsWith('ALREADY_CONSUMED:')) {
+        const [, currentStr, batchStr] = msg.split(':');
+        playErrorSound();
+        alert(`No se puede anular este lote porque parte de lo producido ya fue vendido o consumido (stock actual: ${currentStr}, lote: ${batchStr}).`);
+        return;
+      }
+      console.error(err);
+      playErrorSound();
+      alert('Error al anular la producción.');
+    }
+  };
+
+  // Cost calculations helpers (includes base recipe or first variant effective recipe)
   const calculateFoodCost = (item: MenuItem) => {
-    if (!item.recipe || item.recipe.length === 0) return 0;
-    return item.recipe.reduce((total, ri) => {
+    const recipe =
+      item.recipe && item.recipe.length > 0
+        ? item.recipe
+        : item.variants && item.variants.length > 0
+          ? getEffectiveRecipeForVariant(item, item.variants[0])
+          : [];
+    if (!recipe || recipe.length === 0) return 0;
+    return recipe.reduce((total, ri) => {
       const ingredient = ingredients.find(ing => ing.id === ri.ingredientId);
       const ingCost = ingredient?.cost || 0;
       return total + (ingCost * ri.quantity);
@@ -1167,16 +1141,7 @@ export default function InventoryView() {
   );
 
   // Categories
-  const menuCategories = Array.from(new Set(menu.map(i => i.category))).filter(Boolean);
-  const recipeCategories = menuCategories;
-
-  // Filtered Menu Items
-  const filteredMenuItems = menu.filter((item) => {
-    const term = menuSearchTerm.trim().toLowerCase();
-    const matchesSearch = !term || item.name.toLowerCase().includes(term) || item.category.toLowerCase().includes(term);
-    if (menuCategoryFilter !== 'all' && item.category !== menuCategoryFilter) return false;
-    return matchesSearch;
-  });
+  const recipeCategories = Array.from(new Set(menu.map(i => i.category))).filter(Boolean);
 
   const normalizeSearchText = (text: string) =>
     text
@@ -1246,23 +1211,9 @@ export default function InventoryView() {
     return getDishIngredientMatches(item, normalizedRecipeTerm).length > 0;
   });
 
-  const allFilteredSelected =
-    filteredMenuItems.length > 0 &&
-    filteredMenuItems.every((m) => selectedMenuIds.includes(m.id));
-
-  const toggleSelectAllFiltered = () => {
-    playClickSound();
-    const filteredIds = filteredMenuItems.map((m) => m.id);
-    if (allFilteredSelected) {
-      setSelectedMenuIds((prev) => prev.filter((id) => !filteredIds.includes(id)));
-    } else {
-      setSelectedMenuIds((prev) => Array.from(new Set([...prev, ...filteredIds])));
-    }
-  };
-
   return (
     <div className="w-full flex-1 flex flex-col space-y-5 pb-16 min-h-full">
-      {!(isCreatingDish || editingDish || isBulkEditing || isCreatingCombo || isCreatingIng || editingIng || selectedRecipeItem) && (
+      {!(isMenuSubViewOpen || isCreatingIng || editingIng || selectedRecipeItem) && (
         <>
           <ERPPageHeader
             icon={<UtensilsCrossed size={20} />}
@@ -1273,18 +1224,14 @@ export default function InventoryView() {
             {activeTab === 'menu' && (
               <>
                 <button
-                  onClick={() => {
-                    setComboForm({ name: '', price: '', description: '', image: '', items: [] });
-                    setEditingComboId(null);
-                    setIsCreatingCombo(true);
-                  }}
+                  onClick={() => setCreateComboTrigger(prev => prev + 1)}
                   className="flex items-center gap-2 px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 rounded-xl font-bold text-xs border border-slate-200/80 shadow-2xs transition-all cursor-pointer"
                 >
                   <Layers size={15} className="text-brand" />
                   <span>Nuevo Combo</span>
                 </button>
                 <button
-                  onClick={handleOpenCreateDish}
+                  onClick={() => setCreateDishTrigger(prev => prev + 1)}
                   className="flex items-center gap-2 px-4 py-2 btn-brand rounded-xl font-bold text-xs cursor-pointer"
                 >
                   <Plus size={15} />
@@ -1306,13 +1253,23 @@ export default function InventoryView() {
                   </button>
                 )}
                 <button
-                  onClick={handleOpenCreateIng}
+                  onClick={() => handleOpenCreateIng(false)}
                   className="flex items-center gap-2 px-4 py-2 btn-brand rounded-xl font-bold text-xs cursor-pointer"
                 >
                   <Plus size={15} />
                   <span>Nuevo Insumo</span>
                 </button>
               </>
+            )}
+
+            {activeTab === 'production' && (
+              <button
+                onClick={() => handleOpenCreateIng(true)}
+                className="flex items-center gap-2 px-4 py-2 btn-brand rounded-xl font-bold text-xs cursor-pointer"
+              >
+                <FlaskConical size={15} />
+                <span>Nuevo Insumo Preparado</span>
+              </button>
             )}
           </>
         }
@@ -1341,505 +1298,14 @@ export default function InventoryView() {
         tabs={[
           { id: 'menu', label: 'Menú & Carta', icon: <UtensilsCrossed size={14} />, badge: menu.length > 0 ? menu.length : undefined },
           { id: 'stock', label: 'Insumos (Stock)', icon: <ClipboardList size={14} />, badge: ingredients.length > 0 ? ingredients.length : undefined },
+          { id: 'production', label: 'Producción (Lotes)', icon: <FlaskConical size={14} />, badge: preparedIngredients.length > 0 ? preparedIngredients.length : undefined },
           { id: 'recipes', label: 'Costos & Recetas', icon: <TrendingUp size={14} />, badge: menu.length > 0 ? menu.length : undefined },
           { id: 'purchases', label: 'Registrar Compra', icon: <ShoppingBag size={14} /> },
           { id: 'waste', label: 'Mermas y Bajas', icon: <Trash2 size={14} />, badge: wastes.length > 0 ? wastes.length : undefined }
         ]}
       />
 
-      {/* --- TAB 1: MENÚ & CARTA (PLATOS & COMBOS) --- */}
-      {activeTab === 'menu' && (
-        <div className="space-y-4">
-          {/* Controls: Search, View Toggle & Category Filter */}
-          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-4 space-y-3">
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-              <div className="relative flex-1">
-                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
-                <input 
-                  type="text"
-                  value={menuSearchTerm}
-                  onChange={(e) => setMenuSearchTerm(e.target.value)}
-                  placeholder="Buscar plato, combo o categoría..."
-                  className="w-full pl-10 pr-10 py-2.5 bg-slate-50 border border-slate-200/80 rounded-xl text-xs font-medium placeholder:text-slate-400 outline-none focus:border-black focus:bg-white transition-all"
-                />
-                {menuSearchTerm && (
-                  <button 
-                    onClick={() => setMenuSearchTerm('')}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-1 cursor-pointer"
-                  >
-                    <X size={14} />
-                  </button>
-                )}
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                {filteredMenuItems.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={toggleSelectAllFiltered}
-                    className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                      allFilteredSelected
-                        ? 'bg-brand-soft text-brand border-brand/30'
-                        : 'bg-slate-50 text-slate-600 border-slate-200/80 hover:bg-slate-100'
-                    }`}
-                  >
-                    <span
-                      className={`w-4 h-4 rounded-md flex items-center justify-center border transition-colors ${
-                        allFilteredSelected
-                          ? 'bg-brand border-brand text-white'
-                          : 'bg-white border-slate-300'
-                      }`}
-                    >
-                      {allFilteredSelected && <Check size={11} strokeWidth={3} />}
-                    </span>
-                    <span>{allFilteredSelected ? 'Quitar selección' : `Seleccionar (${filteredMenuItems.length})`}</span>
-                  </button>
-                )}
-
-                {/* Vista Lista / Tarjetas Toggle */}
-                <div className="inline-flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200/70">
-                  <button
-                    type="button"
-                    onClick={() => { playClickSound(); setMenuViewMode('list'); }}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                      menuViewMode === 'list'
-                        ? 'bg-white text-slate-900 shadow-2xs'
-                        : 'text-slate-500 hover:text-slate-800'
-                    }`}
-                    title="Vista en Lista"
-                  >
-                    <List size={14} />
-                    <span>Lista</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => { playClickSound(); setMenuViewMode('cards'); }}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                      menuViewMode === 'cards'
-                        ? 'bg-white text-slate-900 shadow-2xs'
-                        : 'text-slate-500 hover:text-slate-800'
-                    }`}
-                    title="Vista en Tarjetas"
-                  >
-                    <LayoutGrid size={14} />
-                    <span>Tarjetas</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 scrollbar-none">
-              <button
-                onClick={() => setMenuCategoryFilter('all')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
-                  menuCategoryFilter === 'all'
-                    ? 'tab-brand-active'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                }`}
-              >
-                Todas ({menu.length})
-              </button>
-              {menuCategories.map(cat => (
-                <button
-                  key={cat}
-                  onClick={() => setMenuCategoryFilter(cat)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
-                    menuCategoryFilter === cat
-                      ? 'tab-brand-active'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                  }`}
-                >
-                  {cat}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Contextual Bulk Selection Toolbar */}
-          {selectedMenuIds.length > 0 && (
-            <div className="bg-slate-900 text-white rounded-2xl px-4 py-3 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-3 flex-wrap">
-                <span className="inline-flex items-center justify-center px-2.5 py-1 rounded-lg bg-white/15 text-xs font-black tracking-wide">
-                  {selectedMenuIds.length} {selectedMenuIds.length === 1 ? 'seleccionado' : 'seleccionados'}
-                </span>
-                {!allFilteredSelected && filteredMenuItems.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={toggleSelectAllFiltered}
-                    className="text-xs font-semibold text-slate-300 hover:text-white underline underline-offset-2 cursor-pointer"
-                  >
-                    Seleccionar visibles ({filteredMenuItems.length})
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => { playClickSound(); setSelectedMenuIds([]); }}
-                  className="text-xs font-semibold text-slate-400 hover:text-white cursor-pointer"
-                >
-                  Limpiar
-                </button>
-              </div>
-
-              <div className="flex items-center gap-2 flex-wrap">
-                <button
-                  type="button"
-                  onClick={handleCreateComboFromSelected}
-                  disabled={selectedNonComboItems.length === 0}
-                  className="flex items-center gap-1.5 px-3.5 py-2 btn-brand rounded-xl text-xs font-bold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                  title={selectedNonComboItems.length === 0 ? 'Selecciona platos individuales para armar un combo' : 'Armar un combo con los platos seleccionados'}
-                >
-                  <Layers size={14} />
-                  <span>Armar Combo ({selectedNonComboItems.length})</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleOpenBulkEdit}
-                  className="flex items-center gap-1.5 px-3.5 py-2 bg-white text-slate-900 hover:bg-slate-100 rounded-xl text-xs font-bold transition-colors cursor-pointer"
-                >
-                  <SlidersHorizontal size={14} />
-                  <span>Editar en Lote</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleBulkDeleteSelected}
-                  className="flex items-center gap-1.5 px-3 py-2 bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 hover:text-white border border-rose-400/30 rounded-xl text-xs font-bold transition-colors cursor-pointer"
-                  title="Eliminar platos seleccionados"
-                >
-                  <Trash2 size={14} />
-                  <span>Eliminar</span>
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Menu Items List or Cards */}
-          {filteredMenuItems.length === 0 ? (
-            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-12 text-center space-y-3">
-              <UtensilsCrossed size={40} className="text-slate-300 mx-auto" />
-              <h4 className="font-bold text-slate-800 text-base">No hay platos en esta categoría</h4>
-              <p className="text-slate-400 text-xs max-w-sm mx-auto">Comienza agregando un nuevo plato o combo para armar tu carta digital.</p>
-              <button
-                onClick={handleOpenCreateDish}
-                className="mt-2 px-5 py-2.5 btn-brand rounded-xl text-xs font-bold cursor-pointer"
-              >
-                + Crear Plato
-              </button>
-            </div>
-          ) : menuViewMode === 'list' ? (
-            /* --- VISTA EN LISTA --- */
-            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-100 bg-slate-50/80 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                      <th className="py-3 pl-4 pr-2 w-10">
-                        <button
-                          type="button"
-                          onClick={toggleSelectAllFiltered}
-                          aria-label="Seleccionar todos los platos visibles"
-                          className={`w-5 h-5 rounded-md border flex items-center justify-center transition-colors cursor-pointer ${
-                            allFilteredSelected
-                              ? 'bg-brand border-brand text-white'
-                              : 'bg-white border-slate-300 hover:border-slate-500'
-                          }`}
-                        >
-                          {allFilteredSelected && <Check size={12} strokeWidth={3} />}
-                        </button>
-                      </th>
-                      <th className="py-3 px-3">Plato / Combo</th>
-                      <th className="py-3 px-3">Categoría</th>
-                      <th className="py-3 px-3 text-right">Precio</th>
-                      <th className="py-3 px-3 text-right">Food Cost</th>
-                      <th className="py-3 px-3 text-right">Margen Bruto</th>
-                      <th className="py-3 px-3 text-center">Receta</th>
-                      <th className="py-3 pl-3 pr-4 text-right">Acciones</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-xs">
-                    {filteredMenuItems.map((item) => {
-                      const foodCost = calculateFoodCost(item);
-                      const grossMargin = item.price - foodCost;
-                      const marginPercent = item.price > 0 ? (grossMargin / item.price) * 100 : 0;
-                      const recipeCount = item.recipe?.length || 0;
-                      const isSelected = selectedMenuIds.includes(item.id);
-                      const variantCount = item.variants?.length || 0;
-                      const extraCount = item.extras?.length || 0;
-
-                      return (
-                        <tr
-                          key={item.id}
-                          onClick={() => toggleSelectMenuItem(item.id)}
-                          className={`transition-colors cursor-pointer ${
-                            isSelected
-                              ? 'bg-brand-soft/40 hover:bg-brand-soft/60'
-                              : 'hover:bg-slate-50/90'
-                          }`}
-                        >
-                          <td className="py-3 pl-4 pr-2 align-middle">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                toggleSelectMenuItem(item.id);
-                              }}
-                              aria-label={`Seleccionar ${item.name}`}
-                              className={`w-5 h-5 rounded-md border flex items-center justify-center transition-colors cursor-pointer ${
-                                isSelected
-                                  ? 'bg-brand border-brand text-white'
-                                  : 'bg-white border-slate-300 hover:border-slate-500'
-                              }`}
-                            >
-                              {isSelected && <Check size={12} strokeWidth={3} />}
-                            </button>
-                          </td>
-
-                          <td className="py-3 px-3 align-middle">
-                            <div className="flex items-center gap-3 min-w-[220px]">
-                              <div className="w-11 h-11 rounded-xl bg-slate-100 overflow-hidden shrink-0 border border-slate-200/70">
-                                {item.image ? (
-                                  <img src={item.image} alt={item.name} className="w-full h-full object-cover" />
-                                ) : (
-                                  <div className="w-full h-full flex items-center justify-center text-slate-300">
-                                    <UtensilsCrossed size={16} />
-                                  </div>
-                                )}
-                              </div>
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="font-bold text-slate-900 truncate max-w-[240px]">{item.name}</span>
-                                  {item.isCombo && (
-                                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[10px] font-black uppercase shrink-0">
-                                      <Layers size={10} /> Combo
-                                    </span>
-                                  )}
-                                </div>
-                                {(variantCount > 0 || extraCount > 0 || item.description) && (
-                                  <div className="text-[11px] text-slate-400 truncate max-w-[260px] mt-0.5">
-                                    {variantCount > 0 || extraCount > 0 ? (
-                                      <span className="font-medium text-slate-500">
-                                        {variantCount > 0 ? `${variantCount} ${variantCount === 1 ? 'variante' : 'variantes'}` : ''}
-                                        {variantCount > 0 && extraCount > 0 ? ' · ' : ''}
-                                        {extraCount > 0 ? `${extraCount} ${extraCount === 1 ? 'extra' : 'extras'}` : ''}
-                                      </span>
-                                    ) : (
-                                      item.description
-                                    )}
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-                          </td>
-
-                          <td className="py-3 px-3 align-middle whitespace-nowrap">
-                            <span className="inline-block px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-semibold text-[11px]">
-                              {item.category}
-                            </span>
-                          </td>
-
-                          <td className="py-3 px-3 align-middle text-right whitespace-nowrap">
-                            <div className="font-mono font-black text-sm text-slate-900">{formatPrice(item.price)}</div>
-                            <div className="font-mono text-[10px] text-slate-400">{formatBs(toBolivares(item.price))}</div>
-                          </td>
-
-                          <td className="py-3 px-3 align-middle text-right whitespace-nowrap font-mono font-bold text-slate-700">
-                            {formatPrice(foodCost)}
-                          </td>
-
-                          <td className="py-3 px-3 align-middle text-right whitespace-nowrap">
-                            <span className={`font-mono font-bold ${grossMargin > 0 ? 'text-emerald-600' : 'text-rose-500'}`}>
-                              {formatPrice(grossMargin)} <span className="text-[11px] opacity-80">({marginPercent.toFixed(0)}%)</span>
-                            </span>
-                          </td>
-
-                          <td className="py-3 px-3 align-middle text-center whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                            <button
-                              type="button"
-                              onClick={() => handleGoToRecipe(item)}
-                              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg font-bold text-[11px] transition-colors cursor-pointer ${
-                                recipeCount > 0
-                                  ? 'bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200/80'
-                                  : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200/80'
-                              }`}
-                              title="Ver / Asignar Insumos Escandallo"
-                            >
-                              <FlaskConical size={12} />
-                              <span>{recipeCount > 0 ? `${recipeCount} Insumos` : '+ Escandallo'}</span>
-                            </button>
-                          </td>
-
-                          <td className="py-3 pl-3 pr-4 align-middle text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                            <div className="inline-flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => handleEditDish(item)}
-                                className="p-2 hover:bg-slate-200/80 text-slate-600 rounded-lg transition-colors cursor-pointer"
-                                title="Editar Plato"
-                              >
-                                <Edit size={15} />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteDish(item.id)}
-                                className="p-2 hover:bg-rose-100 text-rose-600 rounded-lg transition-colors cursor-pointer"
-                                title="Eliminar Plato"
-                              >
-                                <Trash2 size={15} />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          ) : (
-            /* --- VISTA EN TARJETAS --- */
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-              {filteredMenuItems.map((item) => {
-                const foodCost = calculateFoodCost(item);
-                const grossMargin = item.price - foodCost;
-                const marginPercent = item.price > 0 ? (grossMargin / item.price) * 100 : 0;
-                const recipeCount = item.recipe?.length || 0;
-                const isSelected = selectedMenuIds.includes(item.id);
-
-                return (
-                  <div
-                    key={item.id}
-                    className={`bg-white rounded-3xl border shadow-xs overflow-hidden hover:shadow-md transition-all flex flex-col justify-between group ${
-                      isSelected
-                        ? 'border-brand ring-2 ring-brand/25'
-                        : 'border-slate-100'
-                    }`}
-                  >
-                    <div>
-                      {/* Image header */}
-                      <div className="relative h-40 bg-slate-100 overflow-hidden">
-                        {item.image ? (
-                          <img src={item.image} alt={item.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
-                        ) : (
-                          <div className="w-full h-full flex items-center justify-center text-slate-300">
-                            <UtensilsCrossed size={36} />
-                          </div>
-                        )}
-
-                        {/* Multi-select checkbox on card */}
-                        <button
-                          type="button"
-                          onClick={() => toggleSelectMenuItem(item.id)}
-                          aria-label={`Seleccionar ${item.name}`}
-                          className={`absolute top-3 left-3 w-7 h-7 rounded-xl border flex items-center justify-center shadow-sm transition-all cursor-pointer ${
-                            isSelected
-                              ? 'bg-brand border-brand text-white scale-105'
-                              : 'bg-white/90 backdrop-blur-sm border-slate-200 text-transparent hover:border-slate-400'
-                          }`}
-                        >
-                          <Check size={14} strokeWidth={3} />
-                        </button>
-
-                        <span className="absolute bottom-3 left-3 bg-black/75 backdrop-blur-md text-white font-bold text-[10px] px-2.5 py-1 rounded-full uppercase tracking-wider">
-                          {item.category}
-                        </span>
-
-                        {item.isCombo && (
-                          <span className="absolute top-3 right-3 bg-amber-500 text-white font-black text-[10px] px-2.5 py-1 rounded-full uppercase tracking-wider flex items-center gap-1 shadow-xs">
-                            <Layers size={11} /> Combo
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Content */}
-                      <div className="p-5 space-y-3">
-                        <div className="flex items-start justify-between gap-2">
-                          <h3 className="font-black text-slate-900 text-base leading-snug">{item.name}</h3>
-                          <div className="text-right shrink-0">
-                            <span className="font-mono font-black text-lg text-slate-900 block">{formatPrice(item.price)}</span>
-                            <span className="text-[10px] text-slate-400 font-mono block">{formatBs(toBolivares(item.price))}</span>
-                          </div>
-                        </div>
-
-                        {item.description && (
-                          <p className="text-xs text-slate-500 line-clamp-2 leading-relaxed">{item.description}</p>
-                        )}
-
-                        {/* Variants & Extras clean metadata line */}
-                        {((item.variants && item.variants.length > 0) || (item.extras && item.extras.length > 0)) && (
-                          <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-500">
-                            {item.variants && item.variants.length > 0 && (
-                              <span>
-                                {item.variants.length} {item.variants.length === 1 ? 'variante' : 'variantes'}
-                              </span>
-                            )}
-                            {item.variants && item.variants.length > 0 && item.extras && item.extras.length > 0 && (
-                              <span aria-hidden="true" className="text-slate-300">·</span>
-                            )}
-                            {item.extras && item.extras.length > 0 && (
-                              <span>
-                                {item.extras.length} {item.extras.length === 1 ? 'extra' : 'extras'}
-                              </span>
-                            )}
-                          </div>
-                        )}
-
-                        {/* Costing & Margins Bar */}
-                        <div className="bg-slate-50 border border-slate-100 rounded-2xl p-3 grid grid-cols-2 gap-2 text-xs">
-                          <div>
-                            <span className="text-[9.5px] uppercase font-bold text-slate-400 block tracking-wider">Food Cost (Receta)</span>
-                            <span className="font-mono font-bold text-slate-800">
-                              {formatPrice(foodCost)}
-                            </span>
-                          </div>
-                          <div>
-                            <span className="text-[9.5px] uppercase font-bold text-slate-400 block tracking-wider">Margen Bruto</span>
-                            <span className={`font-mono font-bold ${grossMargin > 0 ? 'text-emerald-600' : 'text-rose-500'}`}>
-                              {formatPrice(grossMargin)} ({marginPercent.toFixed(0)}%)
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Footer Actions */}
-                    <div className="p-4 bg-slate-50/50 border-t border-slate-100 flex items-center justify-between gap-2">
-                      <button
-                        onClick={() => handleGoToRecipe(item)}
-                        className={`flex-1 py-2 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-                          recipeCount > 0
-                            ? 'bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200'
-                            : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200'
-                        }`}
-                        title="Ver / Asignar Insumos Escandallo"
-                      >
-                        <FlaskConical size={14} />
-                        <span>{recipeCount > 0 ? `${recipeCount} Insumos` : '+ Escandallo'}</span>
-                      </button>
-
-                      <button
-                        onClick={() => handleEditDish(item)}
-                        className="p-2 hover:bg-slate-200 text-slate-600 rounded-xl transition-colors cursor-pointer"
-                        title="Editar Plato"
-                      >
-                        <Edit size={16} />
-                      </button>
-
-                      <button
-                        onClick={() => handleDeleteDish(item.id)}
-                        className="p-2 hover:bg-rose-100 text-rose-600 rounded-xl transition-colors cursor-pointer"
-                        title="Eliminar Plato"
-                      >
-                        <Trash2 size={16} />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
+      {/* TAB 1 MOVED TO UNIFIED MENU MANAGER BELOW */}
 
       {/* --- TAB 2: INSUMOS (STOCK) --- */}
       {activeTab === 'stock' && (
@@ -2002,11 +1468,24 @@ export default function InventoryView() {
                       return (
                         <tr key={ing.id} className="border-b border-slate-50 hover:bg-slate-50/30 transition-colors">
                           <td className="p-6">
-                            <div className="font-bold text-slate-900">{ing.name}</div>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-bold text-slate-900">{ing.name}</span>
+                              {ing.isPrepared && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-violet-50 text-violet-700 border border-violet-200/80 text-[10px] font-bold">
+                                  <FlaskConical size={10} />
+                                  Preparado ({ing.recipe?.length || 0} ing.)
+                                </span>
+                              )}
+                            </div>
                             <div className="text-[10px] text-slate-400 font-mono uppercase">
                               Unidad receta: {ing.unit}
                             </div>
-                            {hasConv && (
+                            {ing.isPrepared && (ing.yieldQty || 0) > 0 && (
+                              <div className="text-[10px] text-violet-600 font-bold mt-0.5">
+                                1 lote = {formatQty(Number(ing.yieldQty))} {ing.unit}
+                              </div>
+                            )}
+                            {!ing.isPrepared && hasConv && (
                               <div className="text-[10px] text-indigo-600 font-bold mt-0.5">
                                 Compra: 1 {ing.purchaseUnit} = {formatQty(factor)} {ing.unit}
                               </div>
@@ -2017,7 +1496,7 @@ export default function InventoryView() {
                               {activeCurrency === 'EUR' ? `${(ing.cost || 0).toFixed(ing.unit === 'ml' || ing.unit === 'g' ? 4 : 2)} €` : `${currencySymbol}${(ing.cost || 0).toFixed(ing.unit === 'ml' || ing.unit === 'g' ? 4 : 2)}`}
                               <span className="text-[10px] text-slate-400 font-normal"> / {ing.unit}</span>
                             </div>
-                            {hasConv && costPerPurchaseUnit !== null && (
+                            {!ing.isPrepared && hasConv && costPerPurchaseUnit !== null && (
                               <div className="text-[10px] text-indigo-600 font-mono font-bold">
                                 {formatPrice(costPerPurchaseUnit)} / {ing.purchaseUnit}
                               </div>
@@ -2030,7 +1509,7 @@ export default function InventoryView() {
                             <div className={`font-mono font-bold text-lg ${isLow ? 'text-rose-500' : 'text-slate-900'}`}>
                               {formatQty(ing.stock)} <span className="text-xs text-slate-400 font-bold uppercase">{ing.unit}</span>
                             </div>
-                            {hasConv && stockInPurchaseUnit !== null && (
+                            {!ing.isPrepared && hasConv && stockInPurchaseUnit !== null && (
                               <div className="text-[10px] text-slate-500 font-mono">
                                 ≈ {formatQty(stockInPurchaseUnit)} {ing.purchaseUnit}
                               </div>
@@ -2053,7 +1532,17 @@ export default function InventoryView() {
                             )}
                           </td>
                           <td className="p-6 text-right">
-                            <div className="flex gap-2 justify-end">
+                            <div className="flex gap-1.5 justify-end items-center">
+                              {ing.isPrepared && (
+                                <button
+                                  onClick={() => handleOpenProductionFor(ing)}
+                                  className="px-2.5 py-1.5 bg-violet-50 hover:bg-violet-100 text-violet-700 border border-violet-200/80 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                                  title="Preparar lote en cocina"
+                                >
+                                  <FlaskConical size={13} />
+                                  <span>Preparar</span>
+                                </button>
+                              )}
                               <button 
                                 onClick={() => handleEditIng(ing)}
                                 className="p-2 hover:bg-slate-100 rounded-lg text-slate-500 hover:text-black transition-colors cursor-pointer"
@@ -2138,9 +1627,11 @@ export default function InventoryView() {
                       </td>
                     </tr>
                   ) : filteredRecipes.map((item) => {
+                    const priceSummary = getMenuItemPriceSummary(item);
+                    const refPrice = priceSummary.displayPrice || item.price;
                     const foodCost = calculateFoodCost(item);
-                    const grossMargin = item.price - foodCost;
-                    const marginPercent = item.price > 0 ? (grossMargin / item.price) * 100 : 0;
+                    const grossMargin = refPrice - foodCost;
+                    const marginPercent = refPrice > 0 ? (grossMargin / refPrice) * 100 : 0;
                     const matchedIngredients = normalizedRecipeTerm
                       ? getDishIngredientMatches(item, normalizedRecipeTerm)
                       : [];
@@ -2156,6 +1647,7 @@ export default function InventoryView() {
                             <div className="text-[10px] text-slate-400 font-mono uppercase">{item.category}</div>
                             <div className="text-[10px] text-slate-400 block mt-0.5">
                               Receta: {item.recipe?.length || 0} ingredientes
+                              {item.variants && item.variants.length > 0 ? ` · ${item.variants.length} variantes` : ''}
                             </div>
                             {matchedIngredients.length > 0 && (
                               <div className="flex flex-wrap gap-1 mt-1">
@@ -2172,8 +1664,10 @@ export default function InventoryView() {
                           </div>
                         </td>
                         <td className="p-6">
-                          <div className="font-mono font-bold text-slate-900">{formatPrice(item.price)}</div>
-                          <div className="text-[10px] text-slate-400 font-mono">{formatBs(toBolivares(item.price))}</div>
+                          <div className="font-mono font-bold text-slate-900">
+                            {priceSummary.hasPriceRange ? `Desde ${formatPrice(refPrice)}` : formatPrice(refPrice)}
+                          </div>
+                          <div className="text-[10px] text-slate-400 font-mono">{formatBs(toBolivares(refPrice))}</div>
                         </td>
                         <td className="p-6">
                           <div className="font-mono font-bold text-slate-800">{formatPrice(foodCost)}</div>
@@ -2256,7 +1750,7 @@ export default function InventoryView() {
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-medium outline-none focus:border-black"
                   >
                     <option value="">Selecciona...</option>
-                    {sortedIngredientsAlphabetical.map(i => (
+                    {sortedIngredientsAlphabetical.filter(i => !i.isPrepared).map(i => (
                       <option key={i.id} value={i.id}>
                         {i.name} ({i.purchaseUnit && i.conversionFactor ? `${i.purchaseUnit} → ${i.unit}` : i.unit})
                       </option>
@@ -2590,1825 +2084,406 @@ export default function InventoryView() {
           </div>
         </div>
       )}
+      {/* --- TAB 6: PRODUCCIÓN (INSUMOS PREPARADOS / SUB-RECETAS) --- */}
+      {activeTab === 'production' && (() => {
+        const selectedPrep = preparedIngredients.find(i => i.id === prodIngId) || preparedIngredients[0] || null;
+        const yieldPerBatch = selectedPrep && Number(selectedPrep.yieldQty) > 0 ? Number(selectedPrep.yieldQty) : 1;
+        const rawVal = Number(prodInputValue) || 0;
+        const calcBatches = prodInputMode === 'batches' ? roundQty(rawVal) : roundQty(rawVal / yieldPerBatch);
+        const calcProducedQty = prodInputMode === 'batches' ? roundQty(rawVal * yieldPerBatch) : roundQty(rawVal);
+
+        const recipeBreakdown = (selectedPrep?.recipe || []).map(ri => {
+          const baseIng = ingredients.find(i => i.id === ri.ingredientId);
+          const needed = roundQty((Number(ri.quantity) || 0) * calcBatches);
+          const available = Number(baseIng?.stock) || 0;
+          const missing = Math.max(0, roundQty(needed - available));
+          const costLine = (Number(baseIng?.cost) || 0) * needed;
+          return {
+            ingredientId: ri.ingredientId,
+            name: baseIng?.name || 'Insumo eliminado',
+            unit: baseIng?.unit || '',
+            perBatch: Number(ri.quantity) || 0,
+            needed,
+            available,
+            missing,
+            isEnough: Boolean(baseIng) && available + 0.00001 >= needed,
+            costLine
+          };
+        });
+
+        const hasMissingStock = recipeBreakdown.some(r => !r.isEnough);
+        const estimatedBatchCost = Math.round(recipeBreakdown.reduce((s, r) => s + r.costLine, 0) * 10000) / 10000;
+        const estimatedUnitCost = calcProducedQty > 0 ? roundCost(estimatedBatchCost / calcProducedQty) : 0;
+
+        return (
+          <div className="space-y-6">
+            {preparedIngredients.length === 0 ? (
+              <div className="bg-white rounded-[32px] border border-slate-100 shadow-sm p-10 text-center space-y-4">
+                <div className="w-14 h-14 bg-violet-50 text-violet-600 rounded-2xl flex items-center justify-center mx-auto">
+                  <FlaskConical size={26} />
+                </div>
+                <div className="space-y-1 max-w-md mx-auto">
+                  <h3 className="font-black text-slate-900 text-lg">Aún no tienes insumos preparados con receta</h3>
+                  <p className="text-xs text-slate-500 leading-relaxed">
+                    Crea salsas, carnes adobadas o masas que se elaboran en cocina a partir de otros insumos. Luego podrás registrar cada lote preparado aquí y usarlos directo en tus platos.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleOpenCreateIng(true)}
+                  className="inline-flex items-center gap-2 px-5 py-3 btn-brand rounded-xl font-bold text-xs cursor-pointer"
+                >
+                  <Plus size={15} />
+                  <span>Crear Primer Insumo Preparado</span>
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                {/* Left: Registrar Lote */}
+                <div className="lg:col-span-5 bg-white rounded-[32px] border border-slate-100 shadow-sm p-6 h-fit space-y-5">
+                  <div className="flex items-center gap-3">
+                    <div className="w-9 h-9 bg-violet-600 text-white rounded-xl flex items-center justify-center shrink-0">
+                      <FlaskConical size={18} />
+                    </div>
+                    <div>
+                      <h3 className="font-bold text-slate-900">Preparar Lote en Cocina</h3>
+                      <p className="text-[11px] text-slate-400">Descuenta los ingredientes base y suma el preparado</p>
+                    </div>
+                  </div>
+
+                  <form onSubmit={handleRegisterProduction} className="space-y-4">
+                    <div>
+                      <label className="text-xs font-bold text-slate-400 uppercase tracking-widest block mb-2">
+                        Insumo Preparado
+                      </label>
+                      <select
+                        value={selectedPrep?.id || ''}
+                        onChange={e => {
+                          setProdIngId(e.target.value);
+                          setProdInputMode('batches');
+                          setProdInputValue('1');
+                        }}
+                        required
+                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-semibold outline-none focus:border-black"
+                      >
+                        <option value="">Selecciona qué se va a preparar...</option>
+                        {preparedIngredients.map(pi => (
+                          <option key={pi.id} value={pi.id}>
+                            {pi.name} (Stock: {formatQty(pi.stock)} {pi.unit} · 1 lote = {formatQty(Number(pi.yieldQty) || 1)} {pi.unit})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {selectedPrep && (
+                      <>
+                        {/* Mode Toggle: Lotes vs Cantidad */}
+                        <div className="bg-violet-50/70 border border-violet-200/70 rounded-2xl p-3 space-y-2.5">
+                          <div className="flex items-center justify-between text-[10px] font-bold text-violet-900 uppercase tracking-wider">
+                            <span>¿Cómo deseas registrar lo preparado?</span>
+                            <span>1 lote = {formatQty(yieldPerBatch)} {selectedPrep.unit}</span>
+                          </div>
+                          <div className="grid grid-cols-2 gap-1.5 bg-white p-1 rounded-xl border border-violet-100">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (prodInputMode !== 'batches') {
+                                  setProdInputMode('batches');
+                                  setProdInputValue(String(calcBatches > 0 ? calcBatches : 1));
+                                }
+                              }}
+                              className={`py-1.5 px-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                                prodInputMode === 'batches'
+                                  ? 'bg-black text-white shadow-2xs'
+                                  : 'text-slate-600 hover:bg-slate-50'
+                              }`}
+                            >
+                              Por Lotes
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (prodInputMode !== 'qty') {
+                                  setProdInputMode('qty');
+                                  setProdInputValue(String(calcProducedQty > 0 ? calcProducedQty : yieldPerBatch));
+                                }
+                              }}
+                              className={`py-1.5 px-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                                prodInputMode === 'qty'
+                                  ? 'bg-black text-white shadow-2xs'
+                                  : 'text-slate-600 hover:bg-slate-50'
+                              }`}
+                            >
+                              Por {selectedPrep.unit} obtenidos
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-4 gap-1.5">
+                            {[0.5, 1, 2, 3].map(preset => (
+                              <button
+                                key={preset}
+                                type="button"
+                                onClick={() => {
+                                  setProdInputMode('batches');
+                                  setProdInputValue(String(preset));
+                                }}
+                                className={`py-1.5 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
+                                  prodInputMode === 'batches' && Number(prodInputValue) === preset
+                                    ? 'bg-violet-600 text-white border-violet-600'
+                                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                                }`}
+                              >
+                                {preset === 0.5 ? '½ lote' : `${preset} ${preset === 1 ? 'lote' : 'lotes'}`}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="text-xs font-bold text-slate-400 uppercase tracking-widest block mb-2">
+                            {prodInputMode === 'batches'
+                              ? 'Cantidad de lotes a preparar'
+                              : `Cantidad total producida (${selectedPrep.unit})`}
+                          </label>
+                          <div className="relative">
+                            <NumericInput
+                              step="any"
+                              value={prodInputValue}
+                              onChange={e => setProdInputValue(e.target.value)}
+                              required
+                              placeholder="1"
+                              className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-4 pr-20 py-3 text-sm font-bold outline-none focus:border-black font-mono"
+                            />
+                            <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400 uppercase">
+                              {prodInputMode === 'batches' ? 'lotes' : selectedPrep.unit}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Live Ingredient Deduction Breakdown */}
+                        <div className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3.5 space-y-2.5">
+                          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                            <span>Ingredientes que se descontarán</span>
+                            <span>{recipeBreakdown.length} insumos</span>
+                          </div>
+                          {recipeBreakdown.length === 0 ? (
+                            <p className="text-xs text-rose-600 font-semibold">
+                              Este insumo no tiene ingredientes configurados. Edítalo primero para agregar su receta.
+                            </p>
+                          ) : (
+                            <div className="space-y-1.5">
+                              {recipeBreakdown.map(row => (
+                                <div
+                                  key={row.ingredientId}
+                                  className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs border ${
+                                    row.isEnough
+                                      ? 'bg-white border-slate-200/80'
+                                      : 'bg-rose-50 border-rose-200 text-rose-900'
+                                  }`}
+                                >
+                                  <div>
+                                    <div className="font-bold text-slate-900">{row.name}</div>
+                                    <div className="text-[10px] text-slate-500">
+                                      Hay: <span className="font-mono font-bold">{formatQty(row.available)} {row.unit}</span>
+                                    </div>
+                                  </div>
+                                  <div className="text-right">
+                                    <div className="font-mono font-bold text-slate-900">
+                                      -{formatQty(row.needed)} {row.unit}
+                                    </div>
+                                    {row.isEnough ? (
+                                      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-600">
+                                        <CheckCircle2 size={10} /> OK
+                                      </span>
+                                    ) : (
+                                      <span className="text-[10px] font-bold text-rose-600">
+                                        Falta {formatQty(row.missing)} {row.unit}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          {calcProducedQty > 0 && (
+                            <div className="pt-2 border-t border-slate-200/80 text-xs space-y-1">
+                              <div className="flex items-center justify-between text-slate-600">
+                                <span>Se sumará al preparado:</span>
+                                <span className="font-mono font-black text-emerald-700">
+                                  +{formatQty(calcProducedQty)} {selectedPrep.unit}
+                                </span>
+                              </div>
+                              <div className="flex items-center justify-between text-slate-600">
+                                <span>Stock resultante:</span>
+                                <span className="font-mono font-bold text-slate-900">
+                                  {formatQty(roundQty((selectedPrep.stock || 0) + calcProducedQty))} {selectedPrep.unit}
+                                </span>
+                              </div>
+                              <div className="flex items-center justify-between text-slate-600">
+                                <span>Costo del lote ({formatUnitCost(estimatedUnitCost, selectedPrep.unit)}/{selectedPrep.unit}):</span>
+                                <span className="font-mono font-bold text-slate-900">
+                                  {formatPrice(estimatedBatchCost)}
+                                </span>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        <div>
+                          <label className="text-xs font-bold text-slate-400 uppercase tracking-widest block mb-2">
+                            Nota (Opcional)
+                          </label>
+                          <input
+                            type="text"
+                            value={prodNote}
+                            onChange={e => setProdNote(e.target.value)}
+                            placeholder="Ej. Turno mañana, preparación fin de semana..."
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-xs font-medium outline-none focus:border-black"
+                          />
+                        </div>
+
+                        <div className="p-3 bg-slate-50 border border-slate-200/80 rounded-xl text-[11px] text-slate-600 leading-relaxed">
+                          Esta operación transfiere stock de tus insumos base al insumo preparado sin duplicar egresos en Finanzas.
+                        </div>
+
+                        <button
+                          type="submit"
+                          disabled={isSubmittingProd || hasMissingStock || calcProducedQty <= 0 || recipeBreakdown.length === 0}
+                          className="w-full bg-black text-white py-3.5 rounded-xl font-bold text-xs uppercase tracking-wider hover:bg-slate-800 transition-all shadow-sm flex items-center justify-center gap-2 disabled:opacity-40 cursor-pointer"
+                        >
+                          <FlaskConical size={15} />
+                          <span>
+                            {isSubmittingProd
+                              ? 'Registrando producción...'
+                              : hasMissingStock
+                                ? 'Stock insuficiente de ingredientes'
+                                : `Confirmar Producción (+${formatQty(calcProducedQty)} ${selectedPrep.unit})`}
+                          </span>
+                        </button>
+                      </>
+                    )}
+                  </form>
+                </div>
+
+                {/* Right: Historial de Producciones */}
+                <div className="lg:col-span-7 bg-white rounded-[32px] border border-slate-100 shadow-sm p-6">
+                  <div className="flex items-center justify-between mb-4">
+                    <div>
+                      <h3 className="font-bold text-slate-900 text-sm">Historial de Lotes Preparados</h3>
+                      <p className="text-[11px] text-slate-400">Trazabilidad de producción y consumo interno de materia prima</p>
+                    </div>
+                    <span className="text-xs font-bold text-slate-500 bg-slate-100 px-2.5 py-1 rounded-lg">
+                      {productions.length} registros
+                    </span>
+                  </div>
+
+                  {productions.length === 0 ? (
+                    <div className="py-14 text-center text-slate-400 text-xs italic">
+                      Todavía no se han registrado lotes de producción en cocina.
+                    </div>
+                  ) : (
+                    <div className="space-y-3 max-h-[640px] overflow-y-auto pr-1">
+                      {productions.map(prod => (
+                        <div
+                          key={prod.id}
+                          className="p-4 rounded-2xl border border-slate-100 bg-slate-50/50 hover:bg-slate-50 transition-colors space-y-2.5"
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div>
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-bold text-slate-900 text-sm">{prod.preparedIngredientName}</span>
+                                <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200/80 text-[11px] font-mono font-bold">
+                                  +{formatQty(prod.producedQty)} {prod.unit}
+                                </span>
+                                <span className="text-[11px] text-slate-500 font-medium">
+                                  ({formatQty(prod.batches)} {prod.batches === 1 ? 'lote' : 'lotes'})
+                                </span>
+                              </div>
+                              <div className="text-[10px] text-slate-400 mt-0.5">
+                                {new Date(prod.timestamp).toLocaleString('es-VE', { timeZone: 'America/Caracas' })}
+                                {prod.note ? ` · ${prod.note}` : ''}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-3 shrink-0">
+                              <div className="text-right">
+                                <div className="font-mono font-bold text-slate-900 text-xs">
+                                  {formatPrice(prod.totalCost || 0)}
+                                </div>
+                                <div className="font-mono text-[10px] text-slate-400">
+                                  {formatUnitCost(prod.unitCost || 0, prod.unit)}/{prod.unit}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleReverseProduction(prod)}
+                                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                                title="Anular producción y devolver insumos base"
+                              >
+                                <RotateCcw size={14} />
+                              </button>
+                            </div>
+                          </div>
+
+                          {Array.isArray(prod.consumedIngredients) && prod.consumedIngredients.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5 pt-1 border-t border-slate-200/60">
+                              {prod.consumedIngredients.map((ci, idx) => (
+                                <span
+                                  key={`${prod.id}-${ci.ingredientId}-${idx}`}
+                                  className="inline-flex items-center px-2 py-0.5 rounded-md bg-white border border-slate-200/80 text-[10px] font-medium text-slate-600"
+                                >
+                                  {ci.ingredientName}: <strong className="font-mono ml-1 text-slate-800">-{formatQty(ci.quantity)} {ci.unit}</strong>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
         </>
       )}
 
-      {/* --- FULL-SCREEN INLINE EDITOR: CREATE / EDIT DISH (NO FLOATING MODAL) --- */}
-      {(isCreatingDish || editingDish) && (
-        <motion.div
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-          className="w-full flex flex-col bg-white rounded-2xl sm:rounded-3xl border border-slate-200/80 shadow-xs shrink-0"
-        >
-          {/* Full-Page Header */}
-          <div className="px-4 sm:px-7 pt-5 pb-4 border-b border-slate-100 bg-white rounded-t-2xl sm:rounded-t-3xl space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <button
-                  type="button"
-                  onClick={() => { setIsCreatingDish(false); setEditingDish(null); }}
-                  className="px-3 py-2 bg-slate-100 hover:bg-slate-200/80 text-slate-700 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
-                >
-                  <ArrowLeft size={15} />
-                  <span>Volver</span>
-                </button>
-                <div className="min-w-0">
-                  <h2 className="font-extrabold text-lg sm:text-xl text-slate-900 leading-tight truncate">
-                    {isCreatingDish ? 'Nuevo Plato' : editingDish?.name || 'Editar Plato'}
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    {isCreatingDish
-                      ? 'Completa los datos básicos y usa las pestañas solo si necesitas variantes, extras o receta.'
-                      : 'Navega por las pestañas para editar datos, variantes, extras o receta.'}
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
-                <button
-                  type="button"
-                  onClick={() => { setIsCreatingDish(false); setEditingDish(null); }}
-                  className="hidden sm:inline-flex px-4 py-2.5 border border-slate-200 bg-white text-slate-600 rounded-xl font-bold text-xs hover:bg-slate-50 transition-colors cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSaveDish}
-                  disabled={!dishForm.name.trim() || isSavingDish}
-                  className="px-5 py-2.5 btn-brand rounded-xl font-bold text-xs flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-                >
-                  <Save size={15} />
-                  <span>{isSavingDish ? 'Guardando...' : 'Guardar Plato'}</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Clean 4-Tab Segmented Switcher */}
-            <div className="grid grid-cols-4 gap-1 p-1 bg-slate-100/90 rounded-xl max-w-2xl">
-              {[
-                { id: 'general' as const, label: 'General', count: 0 },
-                { id: 'variants' as const, label: 'Variantes', count: dishForm.variants.length },
-                { id: 'extras' as const, label: 'Extras', count: dishForm.extras.length },
-                { id: 'recipe' as const, label: 'Receta', count: dishForm.recipe.length }
-              ].map((tab) => {
-                const isActive = dishModalTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => {
-                      playClickSound();
-                      setDishModalTab(tab.id);
-                    }}
-                    className={`py-2.5 px-2 sm:px-3 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer ${
-                      isActive
-                        ? 'tab-brand-active shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
-                    }`}
-                  >
-                    <span>{tab.label}</span>
-                    {tab.count > 0 && (
-                      <span className={`text-[10px] font-mono tabular-nums ${isActive ? 'opacity-90' : 'text-slate-400'}`}>
-                        ({tab.count})
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Spacious Full-Page Form Body */}
-          <div className="p-4 sm:p-7 max-w-4xl w-full">
-                {/* ==================== TAB 1: GENERAL ==================== */}
-                {dishModalTab === 'general' && (
-                  <div className="space-y-5">
-                    {/* Photo + Main Fields */}
-                    <div className="flex flex-col sm:flex-row gap-5 items-start">
-                      {/* Clickable Photo Uploader */}
-                      <div className="flex sm:flex-col items-center gap-2.5 shrink-0 w-full sm:w-28">
-                        <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl bg-slate-50 border border-dashed border-slate-300 overflow-hidden flex items-center justify-center relative group shrink-0">
-                          {dishForm.image ? (
-                            <>
-                              <img src={dishForm.image} alt="Vista previa del platillo" className="w-full h-full object-cover" />
-                              <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center gap-1.5">
-                                <label className="text-[11px] font-bold text-white cursor-pointer hover:underline">
-                                  Cambiar
-                                  <input
-                                    type="file"
-                                    accept="image/*"
-                                    className="hidden"
-                                    onChange={(e) => {
-                                      const file = e.target.files?.[0];
-                                      if (!file) return;
-                                      const reader = new FileReader();
-                                      reader.onload = (ev) => {
-                                        const img = new Image();
-                                        img.onload = () => {
-                                          const canvas = document.createElement('canvas');
-                                          const maxSize = 600;
-                                          let { width, height } = img;
-                                          if (width > height && width > maxSize) {
-                                            height = Math.round((height * maxSize) / width);
-                                            width = maxSize;
-                                          } else if (height > maxSize) {
-                                            width = Math.round((width * maxSize) / height);
-                                            height = maxSize;
-                                          }
-                                          canvas.width = width;
-                                          canvas.height = height;
-                                          const ctx = canvas.getContext('2d');
-                                          if (ctx) {
-                                            ctx.drawImage(img, 0, 0, width, height);
-                                            setDishForm(prev => ({ ...prev, image: canvas.toDataURL('image/jpeg', 0.85) }));
-                                          }
-                                        };
-                                        img.src = ev.target?.result as string;
-                                      };
-                                      reader.readAsDataURL(file);
-                                    }}
-                                  />
-                                </label>
-                                <button
-                                  type="button"
-                                  onClick={() => setDishForm(prev => ({ ...prev, image: '' }))}
-                                  className="text-[10px] font-semibold text-rose-200 hover:text-white cursor-pointer"
-                                >
-                                  Quitar
-                                </button>
-                              </div>
-                            </>
-                          ) : (
-                            <label className="w-full h-full flex flex-col items-center justify-center gap-1 text-slate-400 hover:text-brand hover:bg-brand-soft/30 transition-colors cursor-pointer p-2 text-center">
-                              <ImageIcon size={22} />
-                              <span className="text-[11px] font-semibold leading-tight">Subir foto</span>
-                              <input
-                                type="file"
-                                accept="image/*"
-                                className="hidden"
-                                onChange={(e) => {
-                                  const file = e.target.files?.[0];
-                                  if (!file) return;
-                                  const reader = new FileReader();
-                                  reader.onload = (ev) => {
-                                    const img = new Image();
-                                    img.onload = () => {
-                                      const canvas = document.createElement('canvas');
-                                      const maxSize = 600;
-                                      let { width, height } = img;
-                                      if (width > height && width > maxSize) {
-                                        height = Math.round((height * maxSize) / width);
-                                        width = maxSize;
-                                      } else if (height > maxSize) {
-                                        width = Math.round((width * maxSize) / height);
-                                        height = maxSize;
-                                      }
-                                      canvas.width = width;
-                                      canvas.height = height;
-                                      const ctx = canvas.getContext('2d');
-                                      if (ctx) {
-                                        ctx.drawImage(img, 0, 0, width, height);
-                                        setDishForm(prev => ({ ...prev, image: canvas.toDataURL('image/jpeg', 0.85) }));
-                                      }
-                                    };
-                                    img.src = ev.target?.result as string;
-                                  };
-                                  reader.readAsDataURL(file);
-                                }}
-                              />
-                            </label>
-                          )}
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => setShowImageUrlInput(prev => !prev)}
-                          className="text-[11px] font-semibold text-slate-500 hover:text-slate-800 flex items-center gap-1 cursor-pointer"
-                        >
-                          <Link2 size={12} />
-                          <span>{showImageUrlInput ? 'Ocultar enlace' : 'Usar enlace'}</span>
-                        </button>
-                      </div>
-
-                      {/* Core Fields: Name, Category, Price */}
-                      <div className="flex-1 w-full space-y-3.5">
-                        <div>
-                          <label className="text-xs font-semibold text-slate-700 block mb-1.5">Nombre del plato</label>
-                          <input
-                            type="text"
-                            value={dishForm.name}
-                            onChange={e => setDishForm({ ...dishForm, name: e.target.value })}
-                            placeholder="Ej. Burger Smash Doble Queso"
-                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-slate-900 outline-none focus:bg-white focus:border-brand transition-colors"
-                          />
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                          <div>
-                            <label className="text-xs font-semibold text-slate-700 block mb-1.5">Categoría</label>
-                            <input
-                              type="text"
-                              list="inventory-dish-categories"
-                              value={dishForm.category}
-                              onChange={e => setDishForm({ ...dishForm, category: e.target.value })}
-                              placeholder="Ej. Hamburguesas"
-                              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-900 outline-none focus:bg-white focus:border-brand transition-colors"
-                            />
-                            <datalist id="inventory-dish-categories">
-                              {menuCategories.map(cat => (
-                                <option key={cat} value={cat} />
-                              ))}
-                            </datalist>
-                          </div>
-
-                          <div>
-                            <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                              Precio base ({currencySymbol})
-                            </label>
-                            <NumericInput
-                              step="any"
-                              min="0"
-                              value={dishForm.price}
-                              onChange={e => setDishForm({ ...dishForm, price: Number(e.target.value) })}
-                              placeholder="0.00"
-                              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-bold font-mono tabular-nums text-right text-slate-900 outline-none focus:bg-white focus:border-brand transition-colors"
-                            />
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
-                    {showImageUrlInput && (
-                      <div>
-                        <label className="text-xs font-semibold text-slate-600 block mb-1">Enlace de imagen (URL)</label>
-                        <input
-                          type="text"
-                          value={dishForm.image.startsWith('data:image') ? '' : dishForm.image}
-                          onChange={e => setDishForm({ ...dishForm, image: e.target.value })}
-                          placeholder="https://..."
-                          className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-medium outline-none focus:bg-white focus:border-brand transition-colors"
-                        />
-                      </div>
-                    )}
-
-                    {/* Description + Prep Time */}
-                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
-                      <div className="sm:col-span-8">
-                        <label className="text-xs font-semibold text-slate-700 block mb-1.5">Descripción (opcional)</label>
-                        <input
-                          type="text"
-                          value={dishForm.description}
-                          onChange={e => setDishForm({ ...dishForm, description: e.target.value })}
-                          placeholder="Pan brioche, doble carne, queso cheddar y salsa especial..."
-                          className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-800 outline-none focus:bg-white focus:border-brand transition-colors"
-                        />
-                      </div>
-                      <div className="sm:col-span-4">
-                        <label className="text-xs font-semibold text-slate-700 block mb-1.5">Preparación (min)</label>
-                        <NumericInput
-                          allowDecimal={false}
-                          min="1"
-                          value={dishForm.preparationTime}
-                          onChange={e => setDishForm({ ...dishForm, preparationTime: e.target.value ? Number(e.target.value) : '' })}
-                          placeholder="12"
-                          className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-medium font-mono tabular-nums text-slate-900 outline-none focus:bg-white focus:border-brand transition-colors"
-                        />
-                      </div>
-                    </div>
-
-                    {/* Collapsible: Horario y Etiquetas */}
-                    <div className="pt-3 border-t border-slate-100">
-                      <button
-                        type="button"
-                        onClick={() => setShowGeneralAdvanced(prev => !prev)}
-                        className="w-full flex items-center justify-between py-1.5 text-left cursor-pointer group"
-                      >
-                        <div>
-                          <span className="text-xs font-bold text-slate-700 group-hover:text-slate-900">
-                            Horario y etiquetas
-                          </span>
-                          <span className="text-xs text-slate-400 ml-2">
-                            {dishForm.scheduleType === 'always' ? 'Siempre disponible' :
-                              dishForm.scheduleType === 'breakfast' ? 'Desayuno' :
-                              dishForm.scheduleType === 'lunch' ? 'Almuerzo' :
-                              dishForm.scheduleType === 'dinner' ? 'Cena' :
-                              `${dishForm.availableFrom}–${dishForm.availableTo}`}
-                            {dishForm.alerts.length > 0 ? ` · ${dishForm.alerts.length} etiquetas` : ''}
-                          </span>
-                        </div>
-                        {showGeneralAdvanced ? (
-                          <ChevronUp size={16} className="text-slate-400" />
-                        ) : (
-                          <ChevronDown size={16} className="text-slate-400" />
-                        )}
-                      </button>
-
-                      {showGeneralAdvanced && (
-                        <div className="mt-3.5 space-y-4">
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                            <div>
-                              <label className="text-xs font-semibold text-slate-600 block mb-1.5">Disponibilidad</label>
-                              <select
-                                value={dishForm.scheduleType}
-                                onChange={e => setDishForm({ ...dishForm, scheduleType: e.target.value as any })}
-                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-semibold text-slate-800 outline-none focus:bg-white focus:border-brand"
-                              >
-                                <option value="always">Siempre disponible</option>
-                                <option value="breakfast">Desayuno (06:00 - 11:30)</option>
-                                <option value="lunch">Almuerzo (11:30 - 17:00)</option>
-                                <option value="dinner">Cena (17:00 - 23:59)</option>
-                                <option value="custom">Horario personalizado</option>
-                              </select>
-                            </div>
-                            {dishForm.scheduleType === 'custom' && (
-                              <div className="grid grid-cols-2 gap-2.5">
-                                <div>
-                                  <label className="text-xs font-semibold text-slate-600 block mb-1.5">Desde</label>
-                                  <input
-                                    type="time"
-                                    value={dishForm.availableFrom}
-                                    onChange={e => setDishForm({ ...dishForm, availableFrom: e.target.value })}
-                                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold outline-none focus:border-brand"
-                                  />
-                                </div>
-                                <div>
-                                  <label className="text-xs font-semibold text-slate-600 block mb-1.5">Hasta</label>
-                                  <input
-                                    type="time"
-                                    value={dishForm.availableTo}
-                                    onChange={e => setDishForm({ ...dishForm, availableTo: e.target.value })}
-                                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold outline-none focus:border-brand"
-                                  />
-                                </div>
-                              </div>
-                            )}
-                          </div>
-
-                          <div>
-                            <label className="text-xs font-semibold text-slate-600 block mb-2">Etiquetas del plato</label>
-                            <div className="flex flex-wrap gap-1.5">
-                              {[
-                                { id: 'Popular', label: 'Más vendido' },
-                                { id: 'Chef-Special', label: 'Recomendado' },
-                                { id: 'New', label: 'Nuevo' },
-                                { id: 'Spicy', label: 'Picante' },
-                                { id: 'Gluten-Free', label: 'Sin gluten' },
-                                { id: 'Lactose-Free', label: 'Sin lactosa' },
-                                { id: 'Vegan', label: 'Vegano' },
-                                { id: 'Vegetarian', label: 'Vegetariano' },
-                                { id: 'Slow-Prep', label: 'Prep. lenta' }
-                              ].map(tag => {
-                                const isSelected = dishForm.alerts.includes(tag.id);
-                                return (
-                                  <button
-                                    type="button"
-                                    key={tag.id}
-                                    onClick={() => {
-                                      setDishForm(prev => ({
-                                        ...prev,
-                                        alerts: prev.alerts.includes(tag.id)
-                                          ? prev.alerts.filter(id => id !== tag.id)
-                                          : [...prev.alerts, tag.id]
-                                      }));
-                                    }}
-                                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all border cursor-pointer ${
-                                      isSelected
-                                        ? 'tab-brand-active border-brand'
-                                        : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
-                                    }`}
-                                  >
-                                    {tag.label}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                {/* ==================== TAB 2: VARIANTES ==================== */}
-                {dishModalTab === 'variants' && (
-                  <div className="space-y-5">
-                    <div>
-                      <h4 className="text-sm font-bold text-slate-900">Tamaños, sabores o presentaciones</h4>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        Cada variante reemplaza el precio base. Solo necesitas nombre y precio.
-                      </p>
-                    </div>
-
-                    {/* Simple 2-Field Quick Add Row */}
-                    <div className="flex flex-col sm:flex-row gap-2.5">
-                      <input
-                        type="text"
-                        placeholder="Nombre (ej. Pequeño, Grande, Con Pollo...)"
-                        value={variantFormName}
-                        onChange={e => setVariantFormName(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            const name = variantFormName.trim();
-                            if (!name) return;
-                            const price = variantFormPrice !== '' ? parseFloat(variantFormPrice) || 0 : Number(dishForm.price) || 0;
-                            setDishForm(prev => ({
-                              ...prev,
-                              variants: [...prev.variants, { id: `var-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, name, price }]
-                            }));
-                            setVariantFormName('');
-                            setVariantFormPrice('');
-                          }
-                        }}
-                        className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-medium outline-none focus:bg-white focus:border-brand transition-colors"
-                      />
-                      <div className="flex gap-2">
-                        <div className="relative w-32 shrink-0">
-                          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">
-                            {currencySymbol}
-                          </span>
-                          <NumericInput
-                            step="0.01"
-                            min="0"
-                            placeholder={Number(dishForm.price || 0).toFixed(2)}
-                            value={variantFormPrice}
-                            onChange={e => setVariantFormPrice(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
-                                e.preventDefault();
-                                const name = variantFormName.trim();
-                                if (!name) return;
-                                const price = variantFormPrice !== '' ? parseFloat(variantFormPrice) || 0 : Number(dishForm.price) || 0;
-                                setDishForm(prev => ({
-                                  ...prev,
-                                  variants: [...prev.variants, { id: `var-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, name, price }]
-                                }));
-                                setVariantFormName('');
-                                setVariantFormPrice('');
-                              }
-                            }}
-                            className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-7 pr-3 py-2.5 text-sm font-bold font-mono tabular-nums text-right outline-none focus:bg-white focus:border-brand transition-colors"
-                          />
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const name = variantFormName.trim();
-                            if (!name) return;
-                            const price = variantFormPrice !== '' ? parseFloat(variantFormPrice) || 0 : Number(dishForm.price) || 0;
-                            setDishForm(prev => ({
-                              ...prev,
-                              variants: [...prev.variants, { id: `var-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, name, price }]
-                            }));
-                            setVariantFormName('');
-                            setVariantFormPrice('');
-                          }}
-                          disabled={!variantFormName.trim()}
-                          className="px-4 py-2.5 btn-brand rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-40"
-                        >
-                          <Plus size={15} />
-                          <span>Agregar</span>
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Quick Presets Bar */}
-                    <div className="flex flex-wrap items-center gap-2 text-xs">
-                      <span className="text-slate-400 font-medium">Plantillas rápidas:</span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const base = Number(dishForm.price) || 8;
-                          const p30 = Math.round(base * 1.35 * 10) / 10;
-                          setDishForm(prev => ({
-                            ...prev,
-                            variants: [
-                              ...prev.variants,
-                              { id: `var-${Date.now()}-1`, name: '15 cm (Regular)', price: base },
-                              { id: `var-${Date.now()}-2`, name: '30 cm (Grande)', price: p30 }
-                            ]
-                          }));
-                        }}
-                        className="px-2.5 py-1 bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-lg font-semibold cursor-pointer transition-colors"
-                      >
-                        + 15cm / 30cm
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const base = Number(dishForm.price) || 10;
-                          setDishForm(prev => ({
-                            ...prev,
-                            variants: [
-                              ...prev.variants,
-                              { id: `var-${Date.now()}-p`, name: 'Pequeño', price: Math.round(base * 0.8 * 10) / 10 },
-                              { id: `var-${Date.now()}-m`, name: 'Mediano', price: base },
-                              { id: `var-${Date.now()}-g`, name: 'Grande', price: Math.round(base * 1.4 * 10) / 10 }
-                            ]
-                          }));
-                        }}
-                        className="px-2.5 py-1 bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-lg font-semibold cursor-pointer transition-colors"
-                      >
-                        + Pequeño / Mediano / Grande
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const base = Number(dishForm.price) || 12;
-                          setDishForm(prev => ({
-                            ...prev,
-                            variants: [
-                              ...prev.variants,
-                              { id: `var-${Date.now()}-pol`, name: 'Con Pollo', price: base },
-                              { id: `var-${Date.now()}-cam`, name: 'Con Camarón', price: base + 3 },
-                              { id: `var-${Date.now()}-mix`, name: 'Mixto', price: base + 5 }
-                            ]
-                          }));
-                        }}
-                        className="px-2.5 py-1 bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-lg font-semibold cursor-pointer transition-colors"
-                      >
-                        + Pollo / Camarón / Mixto
-                      </button>
-                    </div>
-
-                    {/* Clean Variants List */}
-                    {dishForm.variants.length === 0 ? (
-                      <div className="py-10 text-center border border-dashed border-slate-200 rounded-2xl">
-                        <p className="text-sm font-semibold text-slate-600">Sin variantes agregadas</p>
-                        <p className="text-xs text-slate-400 mt-1">
-                          Este plato se venderá al precio único de {formatPrice(Number(dishForm.price) || 0)}.
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="divide-y divide-slate-100 border border-slate-200/80 rounded-2xl overflow-hidden">
-                        {dishForm.variants.map((variant, vIdx) => {
-                          const linkedCount = variant.recipe?.length || 0;
-                          const isStockOpen = expandedVariantStockIdx === vIdx;
-                          return (
-                            <div key={variant.id || vIdx} className="bg-white">
-                              <div className="px-3.5 py-2.5 flex items-center gap-2.5">
-                                <input
-                                  type="text"
-                                  value={variant.name}
-                                  onChange={(e) => {
-                                    const updated = [...dishForm.variants];
-                                    updated[vIdx] = { ...updated[vIdx], name: e.target.value };
-                                    setDishForm(prev => ({ ...prev, variants: updated }));
-                                  }}
-                                  className="flex-1 min-w-0 bg-transparent hover:bg-slate-50 focus:bg-slate-50 rounded-lg px-2 py-1.5 text-sm font-semibold text-slate-800 outline-none transition-colors"
-                                />
-                                <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 shrink-0">
-                                  <span className="text-xs font-bold text-slate-400">{currencySymbol}</span>
-                                  <NumericInput
-                                    step="0.01"
-                                    min="0"
-                                    value={variant.price}
-                                    onChange={(e) => {
-                                      const val = parseFloat(e.target.value) || 0;
-                                      const updated = [...dishForm.variants];
-                                      updated[vIdx] = { ...updated[vIdx], price: val };
-                                      setDishForm(prev => ({ ...prev, variants: updated }));
-                                    }}
-                                    className="w-16 bg-transparent font-mono tabular-nums text-xs font-bold text-slate-900 outline-none text-right"
-                                  />
-                                </div>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setExpandedVariantStockIdx(isStockOpen ? null : vIdx);
-                                    setVariantFormIngId('');
-                                    setVariantFormQty('1');
-                                  }}
-                                  className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
-                                    linkedCount > 0 || isStockOpen
-                                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                      : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800'
-                                  }`}
-                                  title="Configurar descuento de inventario para esta variante"
-                                >
-                                  <Package size={13} />
-                                  <span className="hidden sm:inline">
-                                    {linkedCount > 0 ? `Stock (${linkedCount})` : 'Stock'}
-                                  </span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    if (expandedVariantStockIdx === vIdx) setExpandedVariantStockIdx(null);
-                                    setDishForm(prev => ({ ...prev, variants: prev.variants.filter((_, i) => i !== vIdx) }));
-                                  }}
-                                  className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer shrink-0"
-                                  title="Eliminar variante"
-                                >
-                                  <Trash2 size={15} />
-                                </button>
-                              </div>
-
-                              {/* Optional Per-Variant Inventory Drawer */}
-                              {isStockOpen && (
-                                <div className="px-4 py-3 bg-slate-50/80 border-t border-slate-100 space-y-2.5">
-                                  <div className="flex items-center justify-between">
-                                    <span className="text-xs font-semibold text-slate-600">
-                                      Insumos que descuenta "{variant.name}" (opcional)
-                                    </span>
-                                    <button
-                                      type="button"
-                                      onClick={() => setExpandedVariantStockIdx(null)}
-                                      className="text-xs font-semibold text-slate-400 hover:text-slate-700 cursor-pointer"
-                                    >
-                                      Listo
-                                    </button>
-                                  </div>
-
-                                  {variant.recipe && variant.recipe.length > 0 ? (
-                                    <div className="space-y-1.5">
-                                      {variant.recipe.map((ri, riIdx) => {
-                                        const ing = ingredients.find(i => i.id === ri.ingredientId);
-                                        return (
-                                          <div key={riIdx} className="flex items-center justify-between gap-2 text-xs bg-white border border-slate-200/80 rounded-lg px-2.5 py-1.5">
-                                            <span className="font-semibold text-slate-700 truncate">
-                                              {ing ? ing.name : 'Insumo'}
-                                            </span>
-                                            <div className="flex items-center gap-2 shrink-0">
-                                              <NumericInput
-                                                step="any"
-                                                min="0.01"
-                                                value={ri.quantity}
-                                                onChange={(e) => {
-                                                  const val = parseFloat(e.target.value) || 0;
-                                                  const updated = [...dishForm.variants];
-                                                  const rec = [...(updated[vIdx].recipe || [])];
-                                                  rec[riIdx] = { ...rec[riIdx], quantity: val };
-                                                  updated[vIdx] = { ...updated[vIdx], recipe: rec };
-                                                  setDishForm(prev => ({ ...prev, variants: updated }));
-                                                }}
-                                                className="w-16 bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5 text-center font-mono tabular-nums font-bold text-slate-800 outline-none"
-                                              />
-                                              <span className="text-slate-500 w-8">{ing ? ing.unit : 'und'}</span>
-                                              <button
-                                                type="button"
-                                                onClick={() => {
-                                                  const updated = [...dishForm.variants];
-                                                  updated[vIdx] = { ...updated[vIdx], recipe: (updated[vIdx].recipe || []).filter((_, i) => i !== riIdx) };
-                                                  setDishForm(prev => ({ ...prev, variants: updated }));
-                                                }}
-                                                className="text-slate-400 hover:text-rose-600 cursor-pointer"
-                                              >
-                                                <X size={14} />
-                                              </button>
-                                            </div>
-                                          </div>
-                                        );
-                                      })}
-                                    </div>
-                                  ) : (
-                                    <p className="text-xs text-slate-400">
-                                      Si no agregas insumos aquí, usará la receta base del plato.
-                                    </p>
-                                  )}
-
-                                  <div className="flex flex-wrap sm:flex-nowrap gap-2">
-                                    <select
-                                      value={variantFormIngId}
-                                      onChange={e => setVariantFormIngId(e.target.value)}
-                                      className="flex-1 min-w-0 w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-700 outline-none focus:border-brand"
-                                    >
-                                      <option value="">Elegir insumo del inventario...</option>
-                                      {sortedIngredientsAlphabetical.map(ing => (
-                                        <option key={ing.id} value={ing.id}>{ing.name} ({ing.unit})</option>
-                                      ))}
-                                    </select>
-                                    <NumericInput
-                                      step="any"
-                                      min="0.01"
-                                      value={variantFormQty}
-                                      onChange={e => setVariantFormQty(e.target.value)}
-                                      placeholder="Cant."
-                                      className="w-20 bg-white border border-slate-200 rounded-lg px-2 py-1.5 text-xs font-bold font-mono tabular-nums text-center outline-none focus:border-brand"
-                                    />
-                                    <button
-                                      type="button"
-                                      disabled={!variantFormIngId}
-                                      onClick={() => {
-                                        if (!variantFormIngId) return;
-                                        const qty = parseFloat(variantFormQty) || 1;
-                                        const updated = [...dishForm.variants];
-                                        const currentRecipe = [...(updated[vIdx].recipe || [])];
-                                        const existingIdx = currentRecipe.findIndex(r => r.ingredientId === variantFormIngId);
-                                        if (existingIdx >= 0) {
-                                          currentRecipe[existingIdx] = { ...currentRecipe[existingIdx], quantity: currentRecipe[existingIdx].quantity + qty };
-                                        } else {
-                                          currentRecipe.push({ ingredientId: variantFormIngId, quantity: qty });
-                                        }
-                                        updated[vIdx] = { ...updated[vIdx], recipe: currentRecipe };
-                                        setDishForm(prev => ({ ...prev, variants: updated }));
-                                        setVariantFormIngId('');
-                                        setVariantFormQty('1');
-                                      }}
-                                      className="px-3 py-1.5 btn-brand rounded-lg text-xs font-bold cursor-pointer disabled:opacity-40"
-                                    >
-                                      Añadir
-                                    </button>
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* ==================== TAB 3: EXTRAS / ADICIONALES ==================== */}
-                {dishModalTab === 'extras' && (
-                  <div className="space-y-5">
-                    <div>
-                      <h4 className="text-sm font-bold text-slate-900">Extras y adicionales</h4>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        Opciones que el cliente o mesero puede sumar al plato por un costo extra.
-                      </p>
-                    </div>
-
-                    {/* Simple 2-Field Quick Add Row */}
-                    <div className="space-y-2.5">
-                      <div className="flex flex-col sm:flex-row gap-2.5">
-                        <input
-                          type="text"
-                          placeholder="Nombre del extra (ej. Tocineta, Queso Cheddar, Huevo...)"
-                          value={extraFormName}
-                          onChange={e => setExtraFormName(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              const name = extraFormName.trim();
-                              if (!name) return;
-                              const price = parseFloat(extraFormPrice) || 0;
-                              const qty = parseFloat(extraFormQty) || 1;
-                              const newExtra: ExtraOption = {
-                                name,
-                                price,
-                                ...(extraLinkStock && extraFormIngId ? { ingredientId: extraFormIngId, quantity: qty } : {})
-                              };
-                              setDishForm(prev => ({ ...prev, extras: [...prev.extras, newExtra] }));
-                              setExtraFormIngId('');
-                              setExtraFormName('');
-                              setExtraFormPrice('');
-                              setExtraFormQty('1');
-                            }
-                          }}
-                          className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-medium outline-none focus:bg-white focus:border-brand transition-colors"
-                        />
-                        <div className="flex gap-2">
-                          <div className="relative w-32 shrink-0">
-                            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">
-                              +{currencySymbol}
-                            </span>
-                            <NumericInput
-                              step="0.01"
-                              min="0"
-                              placeholder="1.50"
-                              value={extraFormPrice}
-                              onChange={e => setExtraFormPrice(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  e.preventDefault();
-                                  const name = extraFormName.trim();
-                                  if (!name) return;
-                                  const price = parseFloat(extraFormPrice) || 0;
-                                  const qty = parseFloat(extraFormQty) || 1;
-                                  const newExtra: ExtraOption = {
-                                    name,
-                                    price,
-                                    ...(extraLinkStock && extraFormIngId ? { ingredientId: extraFormIngId, quantity: qty } : {})
-                                  };
-                                  setDishForm(prev => ({ ...prev, extras: [...prev.extras, newExtra] }));
-                                  setExtraFormIngId('');
-                                  setExtraFormName('');
-                                  setExtraFormPrice('');
-                                  setExtraFormQty('1');
-                                }
-                              }}
-                              className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-3 py-2.5 text-sm font-bold font-mono tabular-nums text-right outline-none focus:bg-white focus:border-brand transition-colors"
-                            />
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const name = extraFormName.trim();
-                              if (!name) return;
-                              const price = parseFloat(extraFormPrice) || 0;
-                              const qty = parseFloat(extraFormQty) || 1;
-                              const newExtra: ExtraOption = {
-                                name,
-                                price,
-                                ...(extraLinkStock && extraFormIngId ? { ingredientId: extraFormIngId, quantity: qty } : {})
-                              };
-                              setDishForm(prev => ({ ...prev, extras: [...prev.extras, newExtra] }));
-                              setExtraFormIngId('');
-                              setExtraFormName('');
-                              setExtraFormPrice('');
-                              setExtraFormQty('1');
-                            }}
-                            disabled={!extraFormName.trim()}
-                            className="px-4 py-2.5 btn-brand rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-40"
-                          >
-                            <Plus size={15} />
-                            <span>Agregar</span>
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Optional Inventory Link Toggle */}
-                      <div className="space-y-2">
-                        <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 cursor-pointer select-none">
-                          <input
-                            type="checkbox"
-                            checked={extraLinkStock}
-                            onChange={(e) => {
-                              setExtraLinkStock(e.target.checked);
-                              if (!e.target.checked) setExtraFormIngId('');
-                            }}
-                            className="rounded border-slate-300 text-brand focus:ring-0 cursor-pointer"
-                          />
-                          <span>Vincular a un insumo del inventario para descontar stock</span>
-                        </label>
-
-                        {extraLinkStock && (
-                          <div className="flex flex-wrap sm:flex-nowrap gap-2 items-center bg-slate-50 border border-slate-200/80 rounded-xl p-2.5">
-                            <select
-                              value={extraFormIngId}
-                              onChange={(e) => {
-                                const ingId = e.target.value;
-                                setExtraFormIngId(ingId);
-                                const sel = ingredients.find(i => i.id === ingId);
-                                if (sel && !extraFormName) setExtraFormName(sel.name);
-                              }}
-                              className="flex-1 min-w-0 w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-brand"
-                            >
-                              <option value="">Selecciona un insumo...</option>
-                              {sortedIngredientsAlphabetical.map(ing => (
-                                <option key={ing.id} value={ing.id}>
-                                  {ing.name} ({ing.stock} {ing.unit})
-                                </option>
-                              ))}
-                            </select>
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <NumericInput
-                                step="any"
-                                min="0.01"
-                                value={extraFormQty}
-                                onChange={e => setExtraFormQty(e.target.value)}
-                                className="w-16 bg-white border border-slate-200 rounded-lg px-2 py-1.5 text-xs font-bold font-mono tabular-nums text-center outline-none focus:border-brand"
-                              />
-                              <span className="text-xs text-slate-500 font-medium">
-                                {ingredients.find(i => i.id === extraFormIngId)?.unit || 'und'}
-                              </span>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Clean Extras List */}
-                    {dishForm.extras.length === 0 ? (
-                      <div className="py-10 text-center border border-dashed border-slate-200 rounded-2xl">
-                        <p className="text-sm font-semibold text-slate-600">Sin extras configurados</p>
-                        <p className="text-xs text-slate-400 mt-1">
-                          Agrega toppings, salsas o porciones adicionales arriba.
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="divide-y divide-slate-100 border border-slate-200/80 rounded-2xl overflow-hidden">
-                        {dishForm.extras.map((extra, idx) => {
-                          const linkedIng = ingredients.find(i => i.id === extra.ingredientId);
-                          const isStockOpen = expandedExtraStockIdx === idx;
-                          return (
-                            <div key={idx} className="bg-white">
-                              <div className="px-3.5 py-2.5 flex items-center gap-2.5">
-                                <input
-                                  type="text"
-                                  value={extra.name}
-                                  onChange={(e) => {
-                                    const updated = [...dishForm.extras];
-                                    updated[idx] = { ...updated[idx], name: e.target.value };
-                                    setDishForm(prev => ({ ...prev, extras: updated }));
-                                  }}
-                                  className="flex-1 min-w-0 bg-transparent hover:bg-slate-50 focus:bg-slate-50 rounded-lg px-2 py-1.5 text-sm font-semibold text-slate-800 outline-none transition-colors"
-                                />
-                                <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 shrink-0">
-                                  <span className="text-xs font-bold text-slate-400">+{currencySymbol}</span>
-                                  <NumericInput
-                                    step="0.01"
-                                    min="0"
-                                    value={extra.price}
-                                    onChange={(e) => {
-                                      const val = parseFloat(e.target.value) || 0;
-                                      const updated = [...dishForm.extras];
-                                      updated[idx] = { ...updated[idx], price: val };
-                                      setDishForm(prev => ({ ...prev, extras: updated }));
-                                    }}
-                                    className="w-16 bg-transparent font-mono tabular-nums text-xs font-bold text-slate-900 outline-none text-right"
-                                  />
-                                </div>
-                                <button
-                                  type="button"
-                                  onClick={() => setExpandedExtraStockIdx(isStockOpen ? null : idx)}
-                                  className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
-                                    linkedIng || isStockOpen
-                                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                      : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800'
-                                  }`}
-                                  title="Vincular con inventario"
-                                >
-                                  <Package size={13} />
-                                  <span className="hidden sm:inline">
-                                    {linkedIng ? `${extra.quantity ?? 1} ${linkedIng.unit}` : 'Stock'}
-                                  </span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    if (expandedExtraStockIdx === idx) setExpandedExtraStockIdx(null);
-                                    setDishForm(prev => ({ ...prev, extras: prev.extras.filter((_, i) => i !== idx) }));
-                                  }}
-                                  className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer shrink-0"
-                                  title="Eliminar extra"
-                                >
-                                  <Trash2 size={15} />
-                                </button>
-                              </div>
-
-                              {/* Optional Per-Extra Stock Drawer */}
-                              {isStockOpen && (
-                                <div className="px-4 py-3 bg-slate-50/80 border-t border-slate-100 flex flex-wrap items-center gap-2">
-                                  <select
-                                    value={extra.ingredientId || ''}
-                                    onChange={(e) => {
-                                      const ingId = e.target.value;
-                                      const updated = [...dishForm.extras];
-                                      if (!ingId) {
-                                        const { ingredientId: _removedId, quantity: _removedQty, ...rest } = updated[idx];
-                                        updated[idx] = rest;
-                                      } else {
-                                        updated[idx] = { ...updated[idx], ingredientId: ingId, quantity: updated[idx].quantity ?? 1 };
-                                      }
-                                      setDishForm(prev => ({ ...prev, extras: updated }));
-                                    }}
-                                    className="flex-1 min-w-[180px] bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-brand"
-                                  >
-                                    <option value="">Sin descontar inventario</option>
-                                    {sortedIngredientsAlphabetical.map(ing => (
-                                      <option key={ing.id} value={ing.id}>{ing.name} ({ing.unit})</option>
-                                    ))}
-                                  </select>
-                                  {extra.ingredientId && (
-                                    <div className="flex items-center gap-1.5">
-                                      <span className="text-xs text-slate-500">Descontar:</span>
-                                      <NumericInput
-                                        step="any"
-                                        min="0.01"
-                                        value={extra.quantity ?? 1}
-                                        onChange={(e) => {
-                                          const val = parseFloat(e.target.value) || 0;
-                                          const updated = [...dishForm.extras];
-                                          updated[idx] = { ...updated[idx], quantity: val };
-                                          setDishForm(prev => ({ ...prev, extras: updated }));
-                                        }}
-                                        className="w-16 bg-white border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold font-mono tabular-nums text-center outline-none focus:border-brand"
-                                      />
-                                      <span className="text-xs font-semibold text-slate-600">
-                                        {linkedIng?.unit || 'und'}
-                                      </span>
-                                    </div>
-                                  )}
-                                  <button
-                                    type="button"
-                                    onClick={() => setExpandedExtraStockIdx(null)}
-                                    className="text-xs font-semibold text-slate-500 hover:text-slate-800 ml-auto cursor-pointer"
-                                  >
-                                    Listo
-                                  </button>
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* ==================== TAB 4: RECETA (ESCANDALLO) ==================== */}
-                {dishModalTab === 'recipe' && (() => {
-                  const baseFoodCost = dishForm.recipe.reduce((acc, ri) => {
-                    const ing = ingredients.find(i => i.id === ri.ingredientId);
-                    return acc + ((ing?.cost || 0) * ri.quantity);
-                  }, 0);
-                  const salePrice = Number(dishForm.price) || 0;
-                  const marginAmount = salePrice - baseFoodCost;
-                  const marginPct = salePrice > 0 ? (marginAmount / salePrice) * 100 : 0;
-                  const selectedRecipeIng = ingredients.find(i => i.id === dishRecipeIngId);
-
-                  return (
-                    <div className="space-y-5">
-                      {/* Live Cost & Margin Bar */}
-                      <div className="grid grid-cols-3 divide-x divide-slate-200/80 bg-slate-50 border border-slate-200/80 rounded-2xl p-3.5 text-center">
-                        <div>
-                          <span className="text-[11px] font-medium text-slate-500 block">Precio venta</span>
-                          <span className="text-sm font-extrabold font-mono tabular-nums text-slate-900">
-                            {formatPrice(salePrice)}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-[11px] font-medium text-slate-500 block">Costo insumos</span>
-                          <span className="text-sm font-extrabold font-mono tabular-nums text-slate-900">
-                            {formatPrice(baseFoodCost)}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-[11px] font-medium text-slate-500 block">Margen bruto</span>
-                          <span className={`text-sm font-extrabold font-mono tabular-nums ${marginAmount >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
-                            {formatPrice(marginAmount)} ({marginPct.toFixed(0)}%)
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* Simple 1-Line Ingredient Picker */}
-                      <div className="flex flex-col sm:flex-row gap-2.5">
-                        <select
-                          value={dishRecipeIngId}
-                          onChange={e => setDishRecipeIngId(e.target.value)}
-                          className="flex-1 min-w-0 w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-800 outline-none focus:bg-white focus:border-brand transition-colors"
-                        >
-                          <option value="">Selecciona un insumo del inventario...</option>
-                          {sortedIngredientsAlphabetical.map(ing => (
-                            <option key={ing.id} value={ing.id}>
-                              {ing.name} (Stock: {ing.stock} {ing.unit})
-                            </option>
-                          ))}
-                        </select>
-                        <div className="flex gap-2">
-                          <div className="relative w-28 shrink-0">
-                            <NumericInput
-                              step="any"
-                              min="0.01"
-                              placeholder="1"
-                              value={dishRecipeQty}
-                              onChange={e => setDishRecipeQty(e.target.value)}
-                              className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-3 pr-10 py-2.5 text-sm font-bold font-mono tabular-nums outline-none focus:bg-white focus:border-brand transition-colors"
-                            />
-                            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-400">
-                              {selectedRecipeIng ? selectedRecipeIng.unit : 'und'}
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            disabled={!dishRecipeIngId}
-                            onClick={() => {
-                              if (!dishRecipeIngId) return;
-                              const qty = parseFloat(dishRecipeQty) || 1;
-                              const existingIdx = dishForm.recipe.findIndex(r => r.ingredientId === dishRecipeIngId);
-                              const updated = [...dishForm.recipe];
-                              if (existingIdx >= 0) {
-                                updated[existingIdx] = { ...updated[existingIdx], quantity: updated[existingIdx].quantity + qty };
-                              } else {
-                                updated.push({ ingredientId: dishRecipeIngId, quantity: qty });
-                              }
-                              setDishForm(prev => ({ ...prev, recipe: updated }));
-                              setDishRecipeIngId('');
-                              setDishRecipeQty('1');
-                            }}
-                            className="px-4 py-2.5 btn-brand rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-40"
-                          >
-                            <Plus size={15} />
-                            <span>Agregar</span>
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Recipe Ingredients List */}
-                      {dishForm.recipe.length === 0 ? (
-                        <div className="py-10 text-center border border-dashed border-slate-200 rounded-2xl">
-                          <p className="text-sm font-semibold text-slate-600">Sin receta asignada</p>
-                          <p className="text-xs text-slate-400 mt-1">
-                            Agrega los insumos que se descuentan automáticamente al vender este plato.
-                          </p>
-                        </div>
-                      ) : (
-                        <div className="divide-y divide-slate-100 border border-slate-200/80 rounded-2xl overflow-hidden">
-                          {dishForm.recipe.map((recipeItem, idx) => {
-                            const ing = ingredients.find(i => i.id === recipeItem.ingredientId);
-                            const ingCost = (ing?.cost || 0) * recipeItem.quantity;
-                            return (
-                              <div key={idx} className="px-4 py-2.5 bg-white flex items-center justify-between gap-3">
-                                <div className="min-w-0">
-                                  <span className="text-sm font-semibold text-slate-800 block truncate">
-                                    {ing ? ing.name : 'Insumo'}
-                                  </span>
-                                  {ing && (
-                                    <span className="text-xs text-slate-400">
-                                      Disponible: {ing.stock} {ing.unit}
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="flex items-center gap-2.5 shrink-0">
-                                  <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1">
-                                    <NumericInput
-                                      step="any"
-                                      min="0.01"
-                                      value={recipeItem.quantity}
-                                      onChange={(e) => {
-                                        const val = parseFloat(e.target.value) || 0;
-                                        const updated = [...dishForm.recipe];
-                                        updated[idx] = { ...updated[idx], quantity: val };
-                                        setDishForm(prev => ({ ...prev, recipe: updated }));
-                                      }}
-                                      className="w-16 bg-transparent font-mono tabular-nums text-xs font-bold text-slate-900 outline-none text-center"
-                                    />
-                                    <span className="text-xs font-medium text-slate-500">{ing ? ing.unit : 'und'}</span>
-                                  </div>
-                                  <span className="text-xs font-bold font-mono tabular-nums text-slate-600 w-16 text-right">
-                                    {formatPrice(ingCost)}
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => setDishForm(prev => ({ ...prev, recipe: prev.recipe.filter((_, i) => i !== idx) }))}
-                                    className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                                    title="Quitar insumo"
-                                  >
-                                    <Trash2 size={15} />
-                                  </button>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })()}
-              </div>
-
-          {/* Bottom Action Footer with Live Summary */}
-          <div className="px-4 sm:px-7 py-4 border-t border-slate-100 bg-slate-50/70 rounded-b-2xl sm:rounded-b-3xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="text-xs text-slate-500 font-medium flex flex-wrap items-center gap-1.5">
-              <span className="font-mono tabular-nums font-bold text-slate-800">
-                {formatPrice(Number(dishForm.price) || 0)}
-              </span>
-              {dishForm.variants.length > 0 && (
-                <>
-                  <span aria-hidden="true" className="text-slate-300">·</span>
-                  <span>{dishForm.variants.length} {dishForm.variants.length === 1 ? 'variante' : 'variantes'}</span>
-                </>
-              )}
-              {dishForm.extras.length > 0 && (
-                <>
-                  <span aria-hidden="true" className="text-slate-300">·</span>
-                  <span>{dishForm.extras.length} {dishForm.extras.length === 1 ? 'extra' : 'extras'}</span>
-                </>
-              )}
-              {dishForm.recipe.length > 0 && (
-                <>
-                  <span aria-hidden="true" className="text-slate-300">·</span>
-                  <span>{dishForm.recipe.length} {dishForm.recipe.length === 1 ? 'insumo' : 'insumos'}</span>
-                </>
-              )}
-            </div>
-
-            <div className="flex items-center justify-end gap-2.5">
-              <button
-                type="button"
-                onClick={() => { setIsCreatingDish(false); setEditingDish(null); }}
-                className="px-4 py-2.5 border border-slate-200 bg-white text-slate-600 rounded-xl font-bold text-xs hover:bg-slate-50 transition-colors cursor-pointer"
-              >
-                Cancelar y Volver
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveDish}
-                disabled={!dishForm.name.trim() || isSavingDish}
-                className="px-5 py-2.5 btn-brand rounded-xl font-bold text-xs flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-              >
-                <Save size={15} />
-                <span>{isSavingDish ? 'Guardando...' : 'Guardar Plato'}</span>
-              </button>
-            </div>
-          </div>
-        </motion.div>
+      {/* --- TAB 1 UNIFICADO: MENÚ & CARTA (PLATOS, VARIANTES & COMBOS) --- */}
+      {activeTab === 'menu' && !selectedRecipeItem && !isCreatingIng && !editingIng && (
+        <UnifiedMenuManager
+          mode="inventory"
+          menu={menu}
+          ingredients={ingredients}
+          onGoToRecipe={handleGoToRecipe}
+          onEditingStateChange={setIsMenuSubViewOpen}
+          createDishTrigger={createDishTrigger}
+          createComboTrigger={createComboTrigger}
+        />
       )}
 
-      {/* --- FULL-SCREEN INLINE VIEW: EDICIÓN EN LOTE --- */}
-      {isBulkEditing && (
-        <motion.div
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="space-y-5"
-        >
-          {/* Top Header */}
-          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => { playClickSound(); setIsBulkEditing(false); }}
-                className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors cursor-pointer"
-              >
-                <ArrowLeft size={15} />
-                <span>Volver al Menú</span>
-              </button>
-              <div>
-                <h2 className="text-lg font-black text-slate-900">Edición en Lote</h2>
-                <p className="text-xs text-slate-500">
-                  Aplicar cambios simultáneos a <span className="font-bold text-slate-800">{selectedMenuItems.length}</span> {selectedMenuItems.length === 1 ? 'plato seleccionado' : 'platos seleccionados'}. Solo se actualizarán los bloques activados.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setIsBulkEditing(false)}
-                className="px-4 py-2.5 border border-slate-200 bg-white text-slate-600 rounded-xl font-bold text-xs hover:bg-slate-50 transition-colors cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={handleApplyBulkEdit}
-                disabled={
-                  isApplyingBulk ||
-                  selectedMenuItems.length === 0 ||
-                  !(bulkCategoryEnabled || bulkPriceEnabled || bulkExtraEnabled || bulkPrepEnabled || bulkScheduleEnabled)
-                }
-                className="px-5 py-2.5 btn-brand rounded-xl font-bold text-xs flex items-center gap-2 cursor-pointer disabled:opacity-50"
-              >
-                <Save size={15} />
-                <span>{isApplyingBulk ? 'Aplicando...' : `Aplicar a ${selectedMenuItems.length} platos`}</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-            {/* Left: Toggleable Bulk Controls */}
-            <div className="lg:col-span-7 space-y-4">
-              {/* 1. Categoría */}
-              <div className={`bg-white rounded-2xl border transition-all p-5 space-y-4 ${bulkCategoryEnabled ? 'border-brand ring-1 ring-brand/20' : 'border-slate-200/80'}`}>
-                <label className="flex items-center justify-between gap-3 cursor-pointer">
-                  <div className="flex items-center gap-3">
-                    <input
-                      type="checkbox"
-                      checked={bulkCategoryEnabled}
-                      onChange={(e) => setBulkCategoryEnabled(e.target.checked)}
-                      className="w-4 h-4 accent-black rounded cursor-pointer"
-                    />
-                    <div>
-                      <div className="text-sm font-black text-slate-900">Cambiar Categoría</div>
-                      <div className="text-xs text-slate-500">Mueve todos los platos seleccionados a una categoría existente o nueva.</div>
-                    </div>
-                  </div>
-                  <Tag size={16} className="text-slate-400 shrink-0" />
-                </label>
-
-                {bulkCategoryEnabled && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100">
-                    <select
-                      value={bulkCategoryValue}
-                      onChange={(e) => setBulkCategoryValue(e.target.value)}
-                      className="bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold text-slate-800 outline-none focus:border-black"
-                    >
-                      {menuCategories.map((cat) => (
-                        <option key={cat} value={cat}>{cat}</option>
-                      ))}
-                      <option value="__custom__">+ Nueva categoría...</option>
-                    </select>
-                    {bulkCategoryValue === '__custom__' && (
-                      <input
-                        type="text"
-                        value={bulkCustomCategory}
-                        onChange={(e) => setBulkCustomCategory(e.target.value)}
-                        placeholder="Ej. Especiales de Temporada"
-                        className="bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-semibold outline-none focus:border-black"
-                      />
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* 2. Precios */}
-              <div className={`bg-white rounded-2xl border transition-all p-5 space-y-4 ${bulkPriceEnabled ? 'border-brand ring-1 ring-brand/20' : 'border-slate-200/80'}`}>
-                <label className="flex items-center justify-between gap-3 cursor-pointer">
-                  <div className="flex items-center gap-3">
-                    <input
-                      type="checkbox"
-                      checked={bulkPriceEnabled}
-                      onChange={(e) => setBulkPriceEnabled(e.target.checked)}
-                      className="w-4 h-4 accent-black rounded cursor-pointer"
-                    />
-                    <div>
-                      <div className="text-sm font-black text-slate-900">Ajustar Precios en Lote</div>
-                      <div className="text-xs text-slate-500">Aumenta o reduce por porcentaje, suma/resta un monto o fija un precio único.</div>
-                    </div>
-                  </div>
-                  <DollarSign size={16} className="text-slate-400 shrink-0" />
-                </label>
-
-                {bulkPriceEnabled && (
-                  <div className="space-y-3 pt-2 border-t border-slate-100">
-                    <div className="grid grid-cols-3 gap-2">
-                      {[
-                        { id: 'percent', label: '% Porcentaje' },
-                        { id: 'fixed_delta', label: `${currencySymbol} Sumar / Restar` },
-                        { id: 'set', label: 'Precio Fijo' }
-                      ].map((mode) => (
-                        <button
-                          key={mode.id}
-                          type="button"
-                          onClick={() => setBulkPriceMode(mode.id as any)}
-                          className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                            bulkPriceMode === mode.id
-                              ? 'tab-brand-active border-transparent'
-                              : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-                          }`}
-                        >
-                          {mode.label}
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                      <NumericInput
-                        allowNegative
-                        step="any"
-                        value={bulkPriceValue}
-                        onChange={(e) => setBulkPriceValue(e.target.value)}
-                        placeholder={
-                          bulkPriceMode === 'percent'
-                            ? 'Ej. 10 para +10% o -15 para -15%'
-                            : bulkPriceMode === 'fixed_delta'
-                              ? 'Ej. 1.5 para +$1.50 o -1 para -$1.00'
-                              : 'Ej. 9.99'
-                        }
-                        className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-mono font-bold outline-none focus:border-black"
-                      />
-
-                      {bulkPriceMode === 'percent' && (
-                        <div className="flex items-center gap-1.5">
-                          {['-10', '-5', '5', '10', '15'].map((preset) => (
-                            <button
-                              key={preset}
-                              type="button"
-                              onClick={() => setBulkPriceValue(preset)}
-                              className="px-2.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
-                            >
-                              {Number(preset) > 0 ? `+${preset}%` : `${preset}%`}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-
-                      {bulkPriceMode === 'fixed_delta' && (
-                        <div className="flex items-center gap-1.5">
-                          {['-1', '-0.5', '0.5', '1', '2'].map((preset) => (
-                            <button
-                              key={preset}
-                              type="button"
-                              onClick={() => setBulkPriceValue(preset)}
-                              className="px-2.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
-                            >
-                              {Number(preset) > 0 ? `+${currencySymbol}${preset}` : `-${currencySymbol}${Math.abs(Number(preset))}`}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* 3. Agregar Extra en Lote */}
-              <div className={`bg-white rounded-2xl border transition-all p-5 space-y-4 ${bulkExtraEnabled ? 'border-brand ring-1 ring-brand/20' : 'border-slate-200/80'}`}>
-                <label className="flex items-center justify-between gap-3 cursor-pointer">
-                  <div className="flex items-center gap-3">
-                    <input
-                      type="checkbox"
-                      checked={bulkExtraEnabled}
-                      onChange={(e) => setBulkExtraEnabled(e.target.checked)}
-                      className="w-4 h-4 accent-black rounded cursor-pointer"
-                    />
-                    <div>
-                      <div className="text-sm font-black text-slate-900">Agregar Extra Compartido</div>
-                      <div className="text-xs text-slate-500">Añade un extra (ej. Queso Amarillo, Tocineta) a todos los platos sin borrar sus extras actuales.</div>
-                    </div>
-                  </div>
-                  <Plus size={16} className="text-slate-400 shrink-0" />
-                </label>
-
-                {bulkExtraEnabled && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100">
-                    <input
-                      type="text"
-                      value={bulkExtraName}
-                      onChange={(e) => setBulkExtraName(e.target.value)}
-                      placeholder="Nombre del extra (ej. Extra Tocineta)"
-                      className="bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-semibold outline-none focus:border-black"
-                    />
-                    <NumericInput
-                      step="any"
-                      min="0"
-                      value={bulkExtraPrice}
-                      onChange={(e) => setBulkExtraPrice(e.target.value)}
-                      placeholder={`Precio extra (${currencySymbol})`}
-                      className="bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-mono font-bold outline-none focus:border-black"
-                    />
-                    <select
-                      value={bulkExtraIngId}
-                      onChange={(e) => setBulkExtraIngId(e.target.value)}
-                      className="bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-semibold text-slate-700 outline-none focus:border-black"
-                    >
-                      <option value="">Sin vincular a insumo (opcional)</option>
-                      {ingredients.map((ing) => (
-                        <option key={ing.id} value={ing.id}>{ing.name} ({ing.unit})</option>
-                      ))}
-                    </select>
-                    {bulkExtraIngId && (
-                      <NumericInput
-                        step="any"
-                        min="0.01"
-                        value={bulkExtraIngQty}
-                        onChange={(e) => setBulkExtraIngQty(e.target.value)}
-                        placeholder="Cantidad a descontar"
-                        className="bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-mono font-bold outline-none focus:border-black"
-                      />
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* 4. Tiempo de preparación y horario */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className={`bg-white rounded-2xl border transition-all p-5 space-y-3 ${bulkPrepEnabled ? 'border-brand ring-1 ring-brand/20' : 'border-slate-200/80'}`}>
-                  <label className="flex items-center gap-2.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={bulkPrepEnabled}
-                      onChange={(e) => setBulkPrepEnabled(e.target.checked)}
-                      className="w-4 h-4 accent-black rounded cursor-pointer"
-                    />
-                    <div className="text-sm font-black text-slate-900">Tiempo Prep. (min)</div>
-                  </label>
-                  {bulkPrepEnabled && (
-                    <NumericInput
-                      allowDecimal={false}
-                      min="1"
-                      value={bulkPrepTime}
-                      onChange={(e) => setBulkPrepTime(e.target.value)}
-                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-mono font-bold outline-none focus:border-black"
-                    />
-                  )}
-                </div>
-
-                <div className={`bg-white rounded-2xl border transition-all p-5 space-y-3 ${bulkScheduleEnabled ? 'border-brand ring-1 ring-brand/20' : 'border-slate-200/80'}`}>
-                  <label className="flex items-center gap-2.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={bulkScheduleEnabled}
-                      onChange={(e) => setBulkScheduleEnabled(e.target.checked)}
-                      className="w-4 h-4 accent-black rounded cursor-pointer"
-                    />
-                    <div className="text-sm font-black text-slate-900">Disponibilidad / Horario</div>
-                  </label>
-                  {bulkScheduleEnabled && (
-                    <div className="space-y-2">
-                      <select
-                        value={bulkScheduleType}
-                        onChange={(e) => setBulkScheduleType(e.target.value as any)}
-                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold outline-none focus:border-black"
-                      >
-                        <option value="always">Todo el día</option>
-                        <option value="breakfast">Solo Desayuno</option>
-                        <option value="lunch">Solo Almuerzo</option>
-                        <option value="dinner">Solo Cena</option>
-                        <option value="custom">Horario Personalizado</option>
-                      </select>
-                      {bulkScheduleType === 'custom' && (
-                        <div className="grid grid-cols-2 gap-2">
-                          <input
-                            type="time"
-                            value={bulkAvailableFrom}
-                            onChange={(e) => setBulkAvailableFrom(e.target.value)}
-                            className="bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-mono font-bold"
-                          />
-                          <input
-                            type="time"
-                            value={bulkAvailableTo}
-                            onChange={(e) => setBulkAvailableTo(e.target.value)}
-                            className="bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-mono font-bold"
-                          />
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Right: Live Preview of Selected Dishes */}
-            <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden">
-              <div className="px-5 py-4 border-b border-slate-100 bg-slate-50/70 flex items-center justify-between">
-                <div>
-                  <h3 className="text-sm font-black text-slate-900">Vista Previa ({selectedMenuItems.length})</h3>
-                  <p className="text-[11px] text-slate-500">Revisa cómo quedarán tus platos antes de aplicar.</p>
-                </div>
-              </div>
-
-              <div className="divide-y divide-slate-100 max-h-[540px] overflow-y-auto">
-                {selectedMenuItems.map((item) => {
-                  const previewPrice = bulkPriceEnabled && bulkPriceValue.trim() !== ''
-                    ? computeBulkNewPrice(item.price)
-                    : item.price;
-                  const priceDiff = previewPrice - item.price;
-                  const resolvedCat =
-                    bulkCategoryEnabled
-                      ? (bulkCategoryValue === '__custom__' ? bulkCustomCategory.trim() || item.category : bulkCategoryValue)
-                      : item.category;
-
-                  return (
-                    <div key={item.id} className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50/70">
-                      <div className="min-w-0 flex-1">
-                        <div className="text-xs font-bold text-slate-900 truncate">{item.name}</div>
-                        <div className="text-[11px] text-slate-500 flex items-center gap-1.5 flex-wrap mt-0.5">
-                          <span>{item.category}</span>
-                          {bulkCategoryEnabled && resolvedCat !== item.category && (
-                            <span className="font-bold text-brand">→ {resolvedCat}</span>
-                          )}
-                          {bulkExtraEnabled && bulkExtraName.trim() && (
-                            <span className="text-emerald-700 font-semibold">+ Extra: {bulkExtraName.trim()}</span>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="text-right shrink-0">
-                        {bulkPriceEnabled && priceDiff !== 0 ? (
-                          <div>
-                            <span className="text-[10px] font-mono text-slate-400 line-through mr-1.5">
-                              {formatPrice(item.price)}
-                            </span>
-                            <span className="text-xs font-mono font-black text-slate-900">
-                              {formatPrice(previewPrice)}
-                            </span>
-                            <div className={`text-[10px] font-mono font-bold ${priceDiff > 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
-                              {priceDiff > 0 ? `+${formatPrice(priceDiff)}` : formatPrice(priceDiff)}
-                            </div>
-                          </div>
-                        ) : (
-                          <span className="text-xs font-mono font-bold text-slate-700">{formatPrice(item.price)}</span>
-                        )}
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const next = selectedMenuIds.filter((id) => id !== item.id);
-                          setSelectedMenuIds(next);
-                          if (next.length === 0) setIsBulkEditing(false);
-                        }}
-                        className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                        title="Quitar de este lote"
-                      >
-                        <X size={14} />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        </motion.div>
-      )}
-
-      {/* --- FULL-SCREEN INLINE VIEW: CREATE / EDIT COMBO --- */}
-      {isCreatingCombo && (() => {
-        const regularSum = comboForm.items.reduce((acc, ci) => acc + (ci.price || 0) * (ci.quantity || 1), 0);
-        const comboNumericPrice = typeof comboForm.price === 'number' ? comboForm.price : parseFloat(String(comboForm.price)) || 0;
-        const savings = regularSum - comboNumericPrice;
-        const savingsPct = regularSum > 0 ? (savings / regularSum) * 100 : 0;
-
-        return (
-          <motion.div
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="space-y-5"
-          >
-            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => setIsCreatingCombo(false)}
-                  className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors cursor-pointer"
-                >
-                  <ArrowLeft size={15} />
-                  <span>Volver al Menú</span>
-                </button>
-                <div>
-                  <h2 className="text-lg font-black text-slate-900">
-                    {editingComboId ? 'Editar Combo' : 'Nuevo Combo / Promoción'}
-                  </h2>
-                  <p className="text-xs text-slate-500">Agrupa platos y calcula el ahorro automático para el cliente.</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setIsCreatingCombo(false)}
-                  className="px-4 py-2.5 border border-slate-200 bg-white text-slate-600 rounded-xl font-bold text-xs hover:bg-slate-50 transition-colors cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSaveCombo}
-                  className="px-5 py-2.5 btn-brand rounded-xl font-bold text-xs flex items-center gap-2 cursor-pointer"
-                >
-                  <Save size={15} />
-                  <span>Guardar Combo</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-6 max-w-3xl space-y-5">
-              <div>
-                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block mb-2">Nombre del Combo</label>
-                <input 
-                  type="text" 
-                  value={comboForm.name}
-                  onChange={e => setComboForm({ ...comboForm, name: e.target.value })}
-                  placeholder="Ej. Combo Familiar Q' Sandwich (2 Burgers + Papas + Bebida)"
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-medium outline-none focus:border-black"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block mb-2">Precio Combo ({currencySymbol} {activeCurrency})</label>
-                  <NumericInput 
-                    step="any"
-                    value={comboForm.price}
-                    onChange={e => setComboForm({ ...comboForm, price: e.target.value !== '' ? Number(e.target.value) : '' })}
-                    placeholder="12.00"
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-bold text-right font-mono outline-none focus:border-black"
-                  />
-                </div>
-                <div>
-                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block mb-2">URL Foto Combo</label>
-                  <input 
-                    type="text" 
-                    value={comboForm.image}
-                    onChange={e => setComboForm({ ...comboForm, image: e.target.value })}
-                    placeholder="https://..."
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-medium outline-none focus:border-black"
-                  />
-                </div>
-              </div>
-
-              {comboForm.items.length > 0 && (
-                <div className="bg-slate-50 border border-slate-200/70 rounded-2xl px-4 py-3 flex items-center justify-between text-xs">
-                  <div>
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Valor por separado</span>
-                    <span className="font-mono font-black text-slate-800">{formatPrice(regularSum)}</span>
-                  </div>
-                  {comboNumericPrice > 0 && (
-                    <div className="text-right">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                        {savings >= 0 ? 'Ahorro para el cliente' : 'Sobreprecio'}
-                      </span>
-                      <span className={`font-mono font-black ${savings >= 0 ? 'text-emerald-600' : 'text-amber-600'}`}>
-                        {savings >= 0 ? `${formatPrice(savings)} (${savingsPct.toFixed(0)}%)` : `+${formatPrice(Math.abs(savings))}`}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <div>
-                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block mb-2">Platos que componen el combo</label>
-                <div className="flex gap-2 mb-3">
-                  <select
-                    value={selectedMenuIdToAdd}
-                    onChange={e => setSelectedMenuIdToAdd(e.target.value)}
-                    className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold outline-none focus:border-black"
-                  >
-                    <option value="">Selecciona plato de la carta...</option>
-                    {menu.filter(m => !m.isCombo && m.category !== 'Combos & Promos').map(m => (
-                      <option key={m.id} value={m.id}>{m.name} ({formatPrice(m.price)})</option>
-                    ))}
-                  </select>
-                  <NumericInput
-                    allowDecimal={false}
-                    min="1"
-                    value={selectedQtyToAdd}
-                    onChange={e => setSelectedQtyToAdd(Number(e.target.value) || 1)}
-                    className="w-16 bg-slate-50 border border-slate-200 rounded-xl px-2 py-2 text-xs text-center font-bold outline-none focus:border-black"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!selectedMenuIdToAdd) return;
-                      const itemToAdd = menu.find(m => m.id === selectedMenuIdToAdd);
-                      if (!itemToAdd) return;
-                      const existingIdx = comboForm.items.findIndex(ci => ci.menuItemId === itemToAdd.id);
-                      if (existingIdx >= 0) {
-                        const updated = [...comboForm.items];
-                        updated[existingIdx] = {
-                          ...updated[existingIdx],
-                          quantity: updated[existingIdx].quantity + selectedQtyToAdd
-                        };
-                        setComboForm({ ...comboForm, items: updated });
-                      } else {
-                        setComboForm({
-                          ...comboForm,
-                          items: [
-                            ...comboForm.items,
-                            { menuItemId: itemToAdd.id, name: itemToAdd.name, price: itemToAdd.price, quantity: selectedQtyToAdd }
-                          ]
-                        });
-                      }
-                      setSelectedMenuIdToAdd('');
-                      setSelectedQtyToAdd(1);
-                    }}
-                    className="bg-black text-white px-4 py-2 rounded-xl text-xs font-bold cursor-pointer"
-                  >
-                    Añadir
-                  </button>
-                </div>
-
-                {comboForm.items.length > 0 && (
-                  <div className="space-y-2">
-                    {comboForm.items.map((ci, idx) => (
-                      <div key={ci.menuItemId || idx} className="flex items-center justify-between gap-2 p-3 bg-slate-50 border border-slate-100 rounded-xl text-xs font-bold">
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-slate-900">{ci.name}</div>
-                          <div className="text-[10px] font-mono text-slate-400">
-                            {formatPrice(ci.price)} c/u · Subtotal {formatPrice(ci.price * ci.quantity)}
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const updated = [...comboForm.items];
-                              if (updated[idx].quantity <= 1) {
-                                updated.splice(idx, 1);
-                              } else {
-                                updated[idx] = { ...updated[idx], quantity: updated[idx].quantity - 1 };
-                              }
-                              setComboForm({ ...comboForm, items: updated });
-                            }}
-                            className="w-6 h-6 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-100 cursor-pointer"
-                          >
-                            <Minus size={12} />
-                          </button>
-                          <span className="w-6 text-center font-mono">{ci.quantity}</span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const updated = [...comboForm.items];
-                              updated[idx] = { ...updated[idx], quantity: updated[idx].quantity + 1 };
-                              setComboForm({ ...comboForm, items: updated });
-                            }}
-                            className="w-6 h-6 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-100 cursor-pointer"
-                          >
-                            <Plus size={12} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setComboForm({
-                                ...comboForm,
-                                items: comboForm.items.filter((_, i) => i !== idx)
-                              });
-                            }}
-                            className="text-rose-500 hover:text-rose-700 p-1 ml-1 cursor-pointer"
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          </motion.div>
-        );
-      })()}
+      {/* DISH / BULK / COMBO EDITORS HANDLED BY UnifiedMenuManager */}
 
       {/* --- FULL-SCREEN INLINE VIEW: CREATE / EDIT INGREDIENT --- */}
       {(isCreatingIng || editingIng) && (() => {
         const preview = computeIngFormPreview(ingForm);
         const purchaseUnitOptions = ['kg', 'g', 'lt', 'ml', 'caja', 'bulto', 'paquete', 'saco', 'bandeja', 'botella', 'lata', 'und'];
+        const preparedPreview = computePreparedRecipeCost(
+          ingForm.recipe,
+          ingForm.yieldQty,
+          ingredients,
+          editingIng?.id
+        );
+        const availableSubRecipeChoices = sortedIngredientsAlphabetical.filter(
+          candidate =>
+            candidate.id !== editingIng?.id &&
+            !wouldCreateIngredientCycle(editingIng?.id, candidate.id, ingredients) &&
+            !ingForm.recipe.some(r => r.ingredientId === candidate.id)
+        );
+        const selectedSubIng = ingredients.find(i => i.id === subRecipeIngId);
+
         return (
           <motion.div
             initial={{ opacity: 0, y: 8 }}
@@ -4429,7 +2504,11 @@ export default function InventoryView() {
                   <h2 className="text-lg font-black text-slate-900">
                     {isCreatingIng ? 'Nuevo Insumo' : 'Editar Insumo'}
                   </h2>
-                  <p className="text-xs text-slate-500">Configura unidad en receta, conversión de compra/rendimiento, costo y stock.</p>
+                  <p className="text-xs text-slate-500">
+                    {ingForm.isPrepared
+                      ? 'Configura un insumo preparado en cocina con su sub-receta, rendimiento por lote y stock.'
+                      : 'Configura unidad en receta, conversión de compra/rendimiento, costo y stock.'}
+                  </p>
                 </div>
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -4453,6 +2532,63 @@ export default function InventoryView() {
             </div>
 
             <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-6 max-w-3xl space-y-5">
+              {/* Selector intuitivo de origen: Comprado vs Preparado en Cocina */}
+              <div>
+                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block mb-2">
+                  ¿Cómo se obtiene este insumo?
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setIngForm(prev => ({
+                        ...prev,
+                        isPrepared: false
+                      }))
+                    }
+                    className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
+                      !ingForm.isPrepared
+                        ? 'border-black bg-slate-900 text-white shadow-xs'
+                        : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 font-bold text-xs">
+                      <ShoppingBag size={14} />
+                      <span>Insumo Comprado</span>
+                    </div>
+                    <p className={`text-[11px] mt-1 ${!ingForm.isPrepared ? 'text-slate-300' : 'text-slate-500'}`}>
+                      Se compra directo a proveedor (ej. pan, carne, queso, mayonesa).
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setIngForm(prev => ({
+                        ...prev,
+                        isPrepared: true,
+                        hasConversion: false,
+                        registerAsExpense: false,
+                        yieldQty: Number(prev.yieldQty) > 0 ? prev.yieldQty : 1000
+                      }))
+                    }
+                    className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
+                      ingForm.isPrepared
+                        ? 'border-violet-700 bg-violet-700 text-white shadow-xs'
+                        : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 font-bold text-xs">
+                      <FlaskConical size={14} />
+                      <span>Insumo Preparado (con Receta)</span>
+                    </div>
+                    <p className={`text-[11px] mt-1 ${ingForm.isPrepared ? 'text-violet-100' : 'text-slate-500'}`}>
+                      Se elabora en cocina con otros insumos (ej. salsa especial, carne adobada, masa).
+                    </p>
+                  </button>
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="sm:col-span-2">
                   <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block mb-2">Nombre del Insumo</label>
@@ -4460,7 +2596,7 @@ export default function InventoryView() {
                     type="text" 
                     value={ingForm.name}
                     onChange={e => setIngForm({ ...ingForm, name: e.target.value })}
-                    placeholder="Ej. Pollo para carne, Queso Cheddar..."
+                    placeholder={ingForm.isPrepared ? 'Ej. Salsa Especial de la Casa, Guasacaca...' : 'Ej. Pollo para carne, Queso Cheddar...'}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-medium outline-none focus:border-black"
                   />
                 </div>
@@ -4480,6 +2616,178 @@ export default function InventoryView() {
                 </div>
               </div>
 
+              {ingForm.isPrepared ? (
+                <>
+                  {/* Editor de Sub-Receta del Insumo Preparado */}
+                  <div className="rounded-2xl border border-violet-200/80 bg-violet-50/40 p-4 space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <h4 className="text-xs font-extrabold text-violet-950 flex items-center gap-1.5">
+                          <FlaskConical size={14} className="text-violet-600" />
+                          <span>Receta del Insumo Preparado (1 Lote)</span>
+                        </h4>
+                        <p className="text-[11px] text-violet-800/80">
+                          Indica cuánto rinde 1 lote completo y qué insumos lleva esa preparación.
+                        </p>
+                      </div>
+                      <div className="sm:w-52">
+                        <label className="text-[10px] font-bold text-violet-800 uppercase tracking-wider block mb-1">
+                          Rendimiento de 1 lote ({ingForm.unit})
+                        </label>
+                        <div className="relative">
+                          <NumericInput
+                            step="any"
+                            value={ingForm.yieldQty}
+                            onChange={e => setIngForm({ ...ingForm, yieldQty: Number(e.target.value) })}
+                            placeholder="2000"
+                            className="w-full bg-white border border-violet-200 rounded-xl pl-3 pr-12 py-2 text-sm font-bold outline-none focus:border-violet-600 text-right font-mono"
+                          />
+                          <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-violet-500 uppercase">
+                            {ingForm.unit}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Add ingredient row */}
+                    <div className="bg-white p-3 rounded-xl border border-violet-100 space-y-2">
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <select
+                          value={subRecipeIngId}
+                          onChange={e => setSubRecipeIngId(e.target.value)}
+                          className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold outline-none focus:border-black"
+                        >
+                          <option value="">Selecciona ingrediente de la receta...</option>
+                          {availableSubRecipeChoices.map(ing => (
+                            <option key={ing.id} value={ing.id}>
+                              {ing.name} ({ing.unit}){ing.isPrepared ? ' · Preparado' : ''}
+                            </option>
+                          ))}
+                        </select>
+                        <div className="relative w-full sm:w-36">
+                          <NumericInput
+                            step="any"
+                            placeholder="Cant."
+                            value={subRecipeQty}
+                            onChange={e => setSubRecipeQty(e.target.value)}
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-3 pr-11 py-2 text-xs font-bold outline-none text-right focus:border-black font-mono"
+                          />
+                          <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400 uppercase">
+                            {selectedSubIng?.unit || ''}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleAddSubRecipeIngredient}
+                          className="bg-black text-white hover:bg-slate-800 px-3.5 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1 shrink-0 cursor-pointer"
+                        >
+                          <Plus size={14} /> Añadir
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Ingredients in sub-recipe */}
+                    {ingForm.recipe.length === 0 ? (
+                      <div className="text-center py-4 text-xs text-slate-400 italic bg-white/70 rounded-xl border border-dashed border-violet-200">
+                        Agrega al menos un ingrediente base para calcular el costo por {ingForm.unit}.
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {ingForm.recipe.map((ri, idx) => {
+                          const baseIng = ingredients.find(i => i.id === ri.ingredientId);
+                          if (!baseIng) return null;
+                          const unitCostBase = resolveIngredientUnitCost(baseIng.id, ingredients);
+                          const lineCost = unitCostBase * (Number(ri.quantity) || 0);
+                          return (
+                            <div
+                              key={ri.ingredientId || idx}
+                              className="flex items-center justify-between gap-3 p-2.5 bg-white border border-violet-100 rounded-xl text-xs"
+                            >
+                              <div className="flex-1 min-w-0">
+                                <div className="font-bold text-slate-800 truncate">{baseIng.name}</div>
+                                <div className="text-[10px] text-slate-400 font-mono">
+                                  {formatUnitCost(unitCostBase, baseIng.unit)} / {baseIng.unit}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <NumericInput
+                                  step="any"
+                                  value={ri.quantity}
+                                  onChange={e => handleUpdateSubRecipeIngredientQty(ri.ingredientId, Number(e.target.value))}
+                                  className="w-20 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-right font-mono font-bold text-xs outline-none focus:border-black"
+                                />
+                                <span className="text-[11px] font-bold text-slate-500 w-7 uppercase">{baseIng.unit}</span>
+                              </div>
+                              <div className="font-mono font-bold text-slate-700 w-20 text-right">
+                                {formatPrice(lineCost)}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveSubRecipeIngredient(ri.ingredientId)}
+                                className="text-rose-400 hover:text-rose-600 p-1 cursor-pointer"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Auto cost summary */}
+                    <div className="bg-white border border-violet-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div>
+                        <span className="text-slate-500 font-medium">Costo total de 1 lote ({formatQty(preparedPreview.validYield)} {ingForm.unit}): </span>
+                        <span className="font-mono font-black text-slate-900">{formatPrice(preparedPreview.batchCost)}</span>
+                      </div>
+                      <div className="font-mono font-black text-violet-700">
+                        Costo automático: {formatUnitCost(preparedPreview.unitCost, ingForm.unit)} / {ingForm.unit}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Stock Inicial / Actual & Alerta Mínima (Costo es automático) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block mb-2">
+                        {isCreatingIng ? `Stock Ya Listo (${ingForm.unit})` : `Stock Actual (${ingForm.unit})`}
+                      </label>
+                      <NumericInput
+                        step="any"
+                        value={ingForm.stock}
+                        onChange={e => setIngForm({ ...ingForm, stock: Number(e.target.value) })}
+                        placeholder="0"
+                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-medium outline-none focus:border-black text-right font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block mb-2">
+                        Costo Calculado ({ingForm.unit})
+                      </label>
+                      <div className="w-full bg-slate-100 border border-slate-200 rounded-xl px-4 py-3 text-sm font-mono font-bold text-slate-700 text-right">
+                        {formatUnitCost(preparedPreview.unitCost, ingForm.unit)}
+                      </div>
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block mb-2">
+                        Alerta Min. ({ingForm.unit})
+                      </label>
+                      <NumericInput
+                        step="any"
+                        value={ingForm.minStock}
+                        onChange={e => setIngForm({ ...ingForm, minStock: Number(e.target.value) })}
+                        placeholder="200"
+                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-medium outline-none focus:border-black text-right font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="bg-emerald-50/70 border border-emerald-200/80 rounded-2xl p-3.5 text-xs text-emerald-950">
+                    <strong>¿Cómo se usa?</strong> Al guardarlo podrás seleccionarlo en la receta de cualquier plato (ej. hamburguesas). Cuando cocina prepare más salsa, usa el botón <strong>Preparar</strong> en Inventario o la pestaña <strong>Producción (Lotes)</strong> para descontar los ingredientes base y sumar el stock preparado.
+                  </div>
+                </>
+              ) : (
+                <>
               {/* Conversión de Compra a Receta */}
               <div className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4 space-y-3">
                 <label className="flex items-start gap-3 cursor-pointer">
@@ -4820,6 +3128,8 @@ export default function InventoryView() {
                     </div>
                   )}
                 </div>
+              )}
+                </>
               )}
             </div>
           </motion.div>

@@ -10,6 +10,7 @@ import {
   collectionGroup
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
+import { getCaracasIsoDate } from '../lib/dateUtils';
 import { User } from '../types';
 import { 
   Clock, 
@@ -335,7 +336,7 @@ export default function MyShiftView({ currentUser }: MyShiftViewProps) {
           employeeId: selectedEmployee.id,
           employeeName: employeeName,
           employeeRole: employeeRole,
-          date: now.toISOString().substring(0, 10),
+          date: getCaracasIsoDate(now),
           checkIn: now.toISOString(),
           checkOut: null,
           status: 'checked_in',

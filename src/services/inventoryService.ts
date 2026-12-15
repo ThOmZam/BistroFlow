@@ -6,6 +6,7 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { MenuItem, Ingredient, ExtraOption } from '../types';
+import { getEffectiveRecipeForVariant } from '../lib/stockUtils';
 
 export const inventoryService = {
   /**
@@ -17,7 +18,8 @@ export const inventoryService = {
     quantity: number, 
     excludedIngredientIds: string[] = [],
     extras: ExtraOption[] = [],
-    variantId?: string
+    variantId?: string,
+    customOptions?: Array<{ ingredientId?: string; quantity?: number; name?: string }>
   ) {
     try {
       // Fetch all inventory items first to allow matching extras by ingredient name if ingredientId is unassigned
@@ -37,10 +39,8 @@ export const inventoryService = {
         // Look for selected variant if any
         const matchedVariant = menuItem.variants?.find(v => v.id === variantId);
 
-        // A) Process Recipe (Use variant recipe if defined, otherwise base recipe)
-        const activeRecipe = (matchedVariant && matchedVariant.recipe && matchedVariant.recipe.length > 0)
-          ? matchedVariant.recipe
-          : menuItem.recipe;
+        // A) Process Recipe (Supports base recipe, variant replace recipe, or variant add-on recipe)
+        const activeRecipe = getEffectiveRecipeForVariant(menuItem, matchedVariant);
 
         if (activeRecipe && Array.isArray(activeRecipe)) {
           for (const recipeItem of activeRecipe) {
@@ -53,8 +53,8 @@ export const inventoryService = {
           }
         }
 
-        // A.1) If variant name mentions a protein or ingredient (e.g. "Camarón", "Cangrejo") and not yet deducted
-        if (matchedVariant && matchedVariant.name) {
+        // A.1) Fallback ONLY if the variant did not explicitly configure its own recipe and mentions an ingredient by name
+        if (matchedVariant && matchedVariant.name && (!matchedVariant.recipe || matchedVariant.recipe.length === 0)) {
           const vNameLower = matchedVariant.name.toLowerCase();
           const matchedIng = allIngredients.find(ing => 
             vNameLower.includes(ing.name.toLowerCase()) || 
@@ -62,7 +62,6 @@ export const inventoryService = {
           );
           if (matchedIng && !deductionsMap.has(matchedIng.id)) {
             const currentQty = deductionsMap.get(matchedIng.id) || 0;
-            // Deduct standard 0.15kg or 1 unit if not specified
             const defaultQty = matchedIng.unit === 'kg' ? 0.15 : 1;
             deductionsMap.set(matchedIng.id, currentQty + (defaultQty * quantity));
           }
@@ -126,6 +125,33 @@ export const inventoryService = {
               const extraQty = (extra.quantity || 1) * quantity;
               const currentQty = deductionsMap.get(matchedIngId) || 0;
               deductionsMap.set(matchedIngId, currentQty + extraQty);
+            }
+          }
+        }
+
+        // C) Process Custom Options (Platos Armables - e.g. 2 proteínas a elección)
+        if (customOptions && Array.isArray(customOptions) && customOptions.length > 0) {
+          for (const opt of customOptions) {
+            let matchedIngId: string | undefined = opt.ingredientId;
+
+            // Fallback: match by ingredient name if unlinked
+            if (!matchedIngId && opt.name) {
+              const optNameClean = opt.name.toLowerCase().replace(/^(con|extra|de|en|y)\s+/i, '').trim();
+              const matchedIng = allIngredients.find(ing => {
+                const ingNameClean = ing.name.toLowerCase().trim();
+                return ingNameClean === optNameClean ||
+                       opt.name.toLowerCase().includes(ingNameClean) ||
+                       ingNameClean.includes(optNameClean);
+              });
+              if (matchedIng) {
+                matchedIngId = matchedIng.id;
+              }
+            }
+
+            if (matchedIngId) {
+              const optQty = (opt.quantity || 1) * quantity;
+              const currentQty = deductionsMap.get(matchedIngId) || 0;
+              deductionsMap.set(matchedIngId, currentQty + optQty);
             }
           }
         }

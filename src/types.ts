@@ -53,6 +53,7 @@ export interface Session {
   deliveryType?: 'delivery' | 'pickup';
   customerName?: string;
   customerPhone?: string;
+  customerCedula?: string;
   customerAddress?: string;
   deliveryZoneId?: string;
   deliveryZoneName?: string;
@@ -96,11 +97,38 @@ export interface ExtraOption {
   quantity?: number;
 }
 
+export interface CustomDishOption {
+  id: string;
+  name: string;
+  price: number; // added price, 0 for included
+  ingredientId?: string;
+  quantity?: number;
+}
+
+export interface CustomDishGroup {
+  id: string;
+  name: string; // e.g. "Proteínas", "Bases", "Salsas"
+  min: number; // e.g. 1 or 2
+  max: number; // e.g. 2
+  options: CustomDishOption[];
+}
+
+export interface SelectedCustomOption {
+  groupId: string;
+  groupName: string;
+  optionId: string;
+  name: string;
+  price: number;
+  ingredientId?: string;
+  quantity?: number;
+}
+
 export interface MenuItemVariant {
   id: string;
   name: string; // e.g. "15 cm", "30 cm", "Mediano", "Grande", "Con Camarón", "Con Pollo"
   price: number;
   recipe?: { ingredientId: string; quantity: number }[];
+  recipeMode?: 'replace' | 'add';
 }
 
 export interface OrderItem {
@@ -115,6 +143,7 @@ export interface OrderItem {
   courseStatus?: CourseStatus;
   seatNumber?: number;
   extras?: ExtraOption[];
+  customOptions?: SelectedCustomOption[];
   variantId?: string;
   variantName?: string;
   variantPrice?: number;
@@ -140,6 +169,8 @@ export interface MenuItem {
   is86ed?: boolean;
   extras?: ExtraOption[];
   variants?: MenuItemVariant[];
+  isCustomizable?: boolean;
+  customGroups?: CustomDishGroup[];
   preparationTime?: number;
   isCombo?: boolean;
   comboItems?: {
@@ -162,13 +193,54 @@ export interface Ingredient {
   conversionFactor?: number;
   yieldSamplePurchaseQty?: number;
   yieldSampleRecipeQty?: number;
+  isPrepared?: boolean;
+  yieldQty?: number;
+  recipe?: { ingredientId: string; quantity: number }[];
+}
+
+export interface IngredientProduction {
+  id: string;
+  preparedIngredientId: string;
+  preparedIngredientName: string;
+  unit: string;
+  batches: number;
+  producedQty: number;
+  totalCost: number;
+  unitCost: number;
+  consumedIngredients: {
+    ingredientId: string;
+    ingredientName: string;
+    unit: string;
+    quantity: number;
+    unitCost: number;
+  }[];
+  note?: string;
+  timestamp: string;
+}
+
+export interface Client {
+  id: string;
+  name: string;
+  phone?: string;
+  address?: string;
+  cedula?: string;
+  correo?: string;
+  email?: string;
+  debt?: number;
+  creditBalance?: number;
+  lastCreditMovementAt?: string;
+  sentiment?: 'happy' | 'neutral' | 'sad';
+  notes?: string;
+  createdAt?: string;
+  totalSpent?: number;
+  totalOrders?: number;
 }
 
 export interface Transaction {
   id: string;
   sessionId: string;
   amount: number;
-  method: 'cash' | 'digital';
+  method: string;
   timestamp: string;
   tipAmount?: number;
   rating?: number;
@@ -176,6 +248,14 @@ export interface Transaction {
   currency?: string;
   amountCOP?: number;
   copRateUsed?: number;
+  receivedFinanceAccountId?: string;
+  receivedFinanceAccountName?: string;
+  changeFinanceAccountId?: string;
+  changeFinanceAccountName?: string;
+  changePaymentMethodId?: string;
+  changePaymentMethodName?: string;
+  abonoClientId?: string;
+  abonoAmountUSD?: number;
 }
 
 export interface Promotion {

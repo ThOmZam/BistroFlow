@@ -21,11 +21,15 @@ export interface AccountTransfer {
   toAccountName: string;
   amount: number; // In active/base currency units
   amountBs: number;
+  amountCOP?: number;
   commission: number; // Optional fee deducted on destination/cost
   exchangeRateUsed: number;
+  copRateUsed?: number;
   currencyAtTransfer: string;
   reference?: string;
   note?: string;
+  isVueltoTransfer?: boolean;
+  vueltoChangeMethod?: string;
   timestamp: string;
 }
 
@@ -120,6 +124,9 @@ export const PAYMENT_METHOD_DEFINITIONS: PaymentMethodDefinition[] = [
 export function normalizeMethodCode(method?: string): string {
   const m = (method || '').trim().toLowerCase();
   if (!m) return '';
+  if (m === 'abono_cliente' || m === 'saldo_favor' || m === 'abono_crm' || m === 'abono') {
+    return 'saldo_favor';
+  }
   for (const def of PAYMENT_METHOD_DEFINITIONS) {
     if (def.id === m || def.aliases.includes(m)) {
       return def.id;
@@ -130,6 +137,7 @@ export function normalizeMethodCode(method?: string): string {
 
 export function getPaymentMethodDisplayName(methodId: string): string {
   const normalized = normalizeMethodCode(methodId);
+  if (normalized === 'saldo_favor') return 'Saldo a Favor (CRM)';
   const found = PAYMENT_METHOD_DEFINITIONS.find(d => d.id === normalized);
   return found ? found.shortLabel : methodId;
 }
@@ -214,6 +222,78 @@ export function getDefaultFinanceAccounts(settings?: any): Omit<FinanceAccount, 
   ];
 }
 
+export function findAccountsForMethod(
+  accounts: FinanceAccount[],
+  methodId?: string,
+  methodMeta?: { currency?: string; requiresReference?: boolean; type?: string } | null
+): FinanceAccount[] {
+  const activeAccounts = accounts.filter(a => a.isActive !== false);
+  const raw = (methodId || '').trim().toLowerCase();
+  const norm = normalizeMethodCode(methodId);
+  if (!raw && !norm) return [];
+
+  const direct = activeAccounts.filter(acc =>
+    (acc.linkedMethods || []).some(m => {
+      const ml = (m || '').trim().toLowerCase();
+      return ml === raw || (norm !== '' && normalizeMethodCode(m) === norm);
+    })
+  );
+  if (direct.length > 0) return direct;
+
+  if (!methodMeta) return [];
+  const curr = (methodMeta.currency || '').toUpperCase();
+  const reqRef = Boolean(methodMeta.requiresReference);
+
+  if (curr === 'COP' || methodMeta.type === 'pesos_cop') {
+    return activeAccounts.filter(a => a.displayCurrency === 'COP');
+  }
+  if (curr === 'BS' || curr === 'VES') {
+    return activeAccounts.filter(a =>
+      reqRef ? (a.type === 'bank_ves' || a.type === 'pos') : (a.type === 'cash' && a.displayCurrency === 'VES')
+    );
+  }
+  if (curr === 'USD' || curr === 'EUR' || curr === 'USDT') {
+    return activeAccounts.filter(a =>
+      reqRef ? (a.type === 'bank_foreign' || a.type === 'wallet') : (a.type === 'cash' && a.displayCurrency === 'ACTIVE')
+    );
+  }
+  return [];
+}
+
+export function findAccountsForVueltoChannel(
+  accounts: FinanceAccount[],
+  changeMethod: string,
+  changePaymentMethodId?: string
+): FinanceAccount[] {
+  if (changeMethod === 'abono_cliente') return [];
+  const activeAccounts = accounts.filter(a => a.isActive !== false);
+
+  if (changePaymentMethodId) {
+    const byId = findAccountsForMethod(activeAccounts, changePaymentMethodId);
+    if (byId.length > 0) return byId;
+  }
+
+  let fallbackCode = 'cash';
+  if (changeMethod === 'efectivo_bs') fallbackCode = 'efectivo_bs';
+  else if (changeMethod === 'pago_movil_vuelto') fallbackCode = 'pago_movil';
+  else if (changeMethod === 'transferencia_vuelto') fallbackCode = 'bank_transfer';
+  else if (changeMethod === 'pesos_cop') fallbackCode = 'pesos_cop';
+
+  const matched = findAccountsForMethod(activeAccounts, fallbackCode);
+  if (matched.length > 0) return matched;
+
+  if (changeMethod === 'transferencia_vuelto' || changeMethod === 'pago_movil_vuelto') {
+    return activeAccounts.filter(a => a.type === 'bank_ves');
+  }
+  if (changeMethod === 'efectivo_bs') {
+    return activeAccounts.filter(a => a.displayCurrency === 'VES');
+  }
+  if (changeMethod === 'pesos_cop') {
+    return activeAccounts.filter(a => a.displayCurrency === 'COP' || a.type === 'cash');
+  }
+  return activeAccounts.filter(a => a.type === 'cash' || a.type === 'bank_foreign' || a.type === 'wallet');
+}
+
 export function findAccountForEntry(
   accounts: FinanceAccount[],
   entry: { financeAccountId?: string; paymentMethod?: string }
@@ -222,6 +302,14 @@ export function findAccountForEntry(
   if (entry.financeAccountId) {
     const exact = activeAccounts.find(a => a.id === entry.financeAccountId);
     if (exact) return exact;
+  }
+
+  const raw = (entry.paymentMethod || '').trim().toLowerCase();
+  if (raw) {
+    const exactRaw = activeAccounts.find(acc =>
+      (acc.linkedMethods || []).some(m => (m || '').trim().toLowerCase() === raw)
+    );
+    if (exactRaw) return exactRaw;
   }
 
   const normalized = normalizeMethodCode(entry.paymentMethod);
@@ -271,10 +359,10 @@ export function computeAccountBalances(
   const unassignedEntries: typeof entries = [];
   let unassignedNet = 0;
 
-  // 1. Apply sales & manual ledger entries (skip credit-only entries)
+  // 1. Apply sales & manual ledger entries (skip credit-only and pre-deposited abono redemptions)
   entries.forEach((entry, idx) => {
     const methodLower = (entry.paymentMethod || '').toLowerCase();
-    if (methodLower === 'credito') return;
+    if (methodLower === 'credito' || methodLower === 'saldo_favor' || methodLower === 'abono_crm') return;
 
     const amt = Number(entry.amount || 0);
     const matched = findAccountForEntry(activeAccounts, entry);

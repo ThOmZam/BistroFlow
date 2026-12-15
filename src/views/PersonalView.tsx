@@ -33,6 +33,7 @@ import {
   Camera
 } from 'lucide-react';
 import { collection, onSnapshot, doc, updateDoc, addDoc, deleteDoc, collectionGroup } from 'firebase/firestore';
+import { getCaracasIsoDate } from '../lib/dateUtils';
 import { db } from '../lib/firebase';
 import { motion, AnimatePresence } from 'motion/react';
 import { useBookmarks } from '../lib/bookmarks';
@@ -262,7 +263,7 @@ export default function PersonalView() {
           employeeId: employee.id,
           employeeName: employee.name,
           employeeRole: employee.role,
-          date: now.toISOString().substring(0, 10),
+          date: getCaracasIsoDate(now),
           checkIn: now.toISOString(),
           checkOut: null,
           status: 'checked_in',

@@ -1,5 +1,8 @@
 import { jsPDF } from 'jspdf';
 import { ValeryAccount } from './valeryChartOfAccounts';
+import { getCaracasIsoDate } from './dateUtils';
+
+export { getCaracasIsoDate };
 
 export type SeniatDocType = '01' | '02' | '03' | 'Z';
 
@@ -220,24 +223,7 @@ export function isValidVenezuelanRif(rif: string): boolean {
 }
 
 export function toIsoDate(ts?: any): string {
-  if (!ts) return new Date().toISOString().slice(0, 10);
-  if (typeof ts === 'string') {
-    if (/^\d{4}-\d{2}-\d{2}$/.test(ts)) return ts;
-    const parsed = new Date(ts);
-    if (!Number.isNaN(parsed.getTime())) return parsed.toISOString().slice(0, 10);
-    return new Date().toISOString().slice(0, 10);
-  }
-  if (typeof ts === 'object' && typeof ts.toDate === 'function') {
-    const d = ts.toDate();
-    if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
-  }
-  if (typeof ts === 'object' && typeof ts.seconds === 'number') {
-    const d = new Date(ts.seconds * 1000);
-    if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
-  }
-  const parsed = new Date(ts);
-  if (Number.isNaN(parsed.getTime())) return new Date().toISOString().slice(0, 10);
-  return parsed.toISOString().slice(0, 10);
+  return getCaracasIsoDate(ts);
 }
 
 export function formatDateDdMmYyyy(isoOrTs?: string): string {
@@ -1335,7 +1321,7 @@ function nextBusinessDay(year: number, month1Based: number, day: number): string
 }
 
 export function getSeniatCalendarForPeriod(periodYYYYMM: string): SeniatCalendarEntry[] {
-  const [yStr, mStr] = (periodYYYYMM || new Date().toISOString().slice(0, 7)).split('-');
+  const [yStr, mStr] = (periodYYYYMM || getCaracasIsoDate().slice(0, 7)).split('-');
   const year = Number(yStr) || new Date().getFullYear();
   const month = Number(mStr) || new Date().getMonth() + 1;
 

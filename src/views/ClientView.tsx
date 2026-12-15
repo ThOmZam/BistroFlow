@@ -46,21 +46,24 @@ import {
 import { collection, addDoc, doc, updateDoc, onSnapshot, query, where, getDocs } from 'firebase/firestore';
 import { db, auth } from '../lib/firebase';
 import { signInAnonymously } from 'firebase/auth';
-import { useRestaurantData, DEFAULT_DELIVERY_ZONES } from '../hooks/useRestaurantData';
+import { useRestaurantData, DEFAULT_DELIVERY_ZONES, DEFAULT_PAYMENT_METHODS } from '../hooks/useRestaurantData';
 import { logAction } from '../lib/logger';
-import { MenuItem, MenuItemVariant, ExtraOption, Coupon, FlashDeal } from '../types';
+import { MenuItem, MenuItemVariant, ExtraOption, Coupon, FlashDeal, SelectedCustomOption, CustomDishGroup, CustomDishOption } from '../types';
 import { DivisaCashCalculator } from '../components/DivisaCashCalculator';
+import type { ChangeCurrency, ChangeMethod } from '../lib/vueltoHelper';
+import { findAccountsForMethod, normalizeMethodCode } from '../lib/financeAccounts';
 import PromotionsBanner from '../components/PromotionsBanner';
 import FlashDealsBanner from '../components/FlashDealsBanner';
-import { getMenuItemStockAlert } from '../lib/stockUtils';
+import { getMenuItemStockAlert, getVariantStockAlert, getEffectiveRecipeForVariant, getMenuItemPriceSummary, getCustomOptionStockAlert } from '../lib/stockUtils';
 import { useCurrency } from '../context/CurrencyContext';
 import { loginStaff, verifyStaffEmail } from '../lib/authService';
 import { updateSEOMetadata } from '../lib/seo';
 import ShareDishModal from '../components/ShareDishModal';
-import ThermalReceiptTicket from '../components/ThermalReceiptTicket';
+import ThermalReceiptTicket, { ThermalReceiptData } from '../components/ThermalReceiptTicket';
+import { sanitizeExternalHttpUrl } from '../lib/urlUtils';
 
 export default function ClientView({ onLogout }: { onLogout: () => void }) {
-  const { menu, settings, promotions, ingredients, tables, activeSessions, coupons, flashDeals } = useRestaurantData();
+  const { menu, settings, promotions, ingredients, tables, activeSessions, coupons, flashDeals, financeAccounts } = useRestaurantData();
   const { 
     activeCurrency, 
     rates, 
@@ -82,27 +85,29 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
   const formatSocialUrl = (type: 'instagram' | 'tiktok' | 'whatsapp' | 'facebook' | 'website', val: string) => {
     if (!val) return '';
     const trimmed = val.trim();
-    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return trimmed;
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return sanitizeExternalHttpUrl(trimmed) || '';
+    }
 
     if (type === 'instagram') {
       const clean = trimmed.replace(/^@/, '');
-      return `https://instagram.com/${clean}`;
+      return sanitizeExternalHttpUrl(`https://instagram.com/${clean}`) || '';
     }
     if (type === 'tiktok') {
       const clean = trimmed.replace(/^@/, '');
-      return `https://tiktok.com/@${clean}`;
+      return sanitizeExternalHttpUrl(`https://tiktok.com/@${clean}`) || '';
     }
     if (type === 'whatsapp') {
       const clean = trimmed.replace(/[^0-9]/g, '');
-      return `https://wa.me/${clean}`;
+      return clean ? `https://wa.me/${clean}` : '';
     }
     if (type === 'facebook') {
-      return `https://facebook.com/${trimmed}`;
+      return sanitizeExternalHttpUrl(`https://facebook.com/${trimmed}`) || '';
     }
     if (type === 'website') {
-      return `https://${trimmed}`;
+      return sanitizeExternalHttpUrl(trimmed) || '';
     }
-    return trimmed;
+    return '';
   };
 
   const bgTheme = (settings as any)?.bgTheme || localStorage.getItem('restaurant_bg_theme') || 'kinetic';
@@ -162,7 +167,13 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
   // Real-time table session monitoring
   const currentTableSession = useMemo(() => {
     if (!qrTable || !activeSessions) return null;
-    return activeSessions.find(s => s.tableId === qrTable.id && s.status === 'active');
+    return activeSessions.find(s =>
+      s.status === 'active' &&
+      (
+        s.tableId === qrTable.id ||
+        (qrTable.number !== undefined && (s.tableNumber === qrTable.number || s.tableId === `table-${qrTable.number}`))
+      )
+    ) || null;
   }, [qrTable, activeSessions]);
 
   const [tableOrders, setTableOrders] = useState<any[]>([]);
@@ -181,8 +192,34 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
     return () => unsub();
   }, [currentTableSession?.id]);
 
+  const activeTableOrders = useMemo(
+    () => tableOrders.filter(o => o.status !== 'cancelled' && o.status !== 'rejected'),
+    [tableOrders]
+  );
+
+  const tableSubtotalUSD = useMemo(
+    () => activeTableOrders.reduce((sum, o) => sum + ((Number(o.price) || 0) * (Number(o.quantity) || 1)), 0),
+    [activeTableOrders]
+  );
+
+  const tableDiscountUSD = useMemo(() => {
+    const rawDiscount = Number(currentTableSession?.couponDiscountUSD || 0);
+    if (!rawDiscount || rawDiscount <= 0) return 0;
+    return Math.min(rawDiscount, tableSubtotalUSD);
+  }, [currentTableSession?.couponDiscountUSD, tableSubtotalUSD]);
+
+  const tableTotalUSD = Math.max(0, tableSubtotalUSD - tableDiscountUSD);
+
   // Shopping Cart State
-  const [cart, setCart] = useState<{ item: MenuItem; qty: number; note?: string; excludedIngredientIds?: string[]; selectedExtras?: ExtraOption[]; selectedVariant?: MenuItemVariant }[]>([]);
+  const [cart, setCart] = useState<{
+    item: MenuItem;
+    qty: number;
+    note?: string;
+    excludedIngredientIds?: string[];
+    selectedExtras?: ExtraOption[];
+    selectedVariant?: MenuItemVariant;
+    selectedCustomOptions?: SelectedCustomOption[];
+  }[]>([]);
   const [selectedExtras, setSelectedExtras] = useState<ExtraOption[]>([]);
   const [excludedIds, setExcludedIds] = useState<string[]>([]);
   const [extraNote, setExtraNote] = useState<string>('');
@@ -201,35 +238,84 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerAddress, setCustomerAddress] = useState('');
   const [whatsappLocation, setWhatsappLocation] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<'pagomovil' | 'zelle' | 'cash' | 'pesos_cop'>('pagomovil');
+  const [paymentMethod, setPaymentMethod] = useState<string>('pago_movil');
   const [paymentReference, setPaymentReference] = useState('');
   const [paymentReceiptImage, setPaymentReceiptImage] = useState<string | null>(null);
   const [isUploadingReceipt, setIsUploadingReceipt] = useState(false);
 
-  const copMethodConfig = useMemo(() => {
-    const list = (settings as any)?.paymentMethodsList;
-    if (Array.isArray(list)) {
-      return list.find((m: any) => m.id === 'pesos_cop' || m.type === 'pesos_cop' || m.currency === 'COP');
-    }
-    return null;
-  }, [settings]);
-  const isCopMethodEnabled = copMethodConfig ? copMethodConfig.enabled !== false : true;
-  const copRequiresReference = copMethodConfig ? copMethodConfig.requiresReference === true : false;
+  const activeFinanceAccounts = useMemo(
+    () => (financeAccounts || []).filter(a => a.isActive !== false),
+    [financeAccounts]
+  );
+
+  const availableClientPaymentMethods = useMemo(() => {
+    const rawList =
+      Array.isArray((settings as any)?.paymentMethodsList) && (settings as any).paymentMethodsList.length > 0
+        ? (settings as any).paymentMethodsList
+        : DEFAULT_PAYMENT_METHODS;
+    const legacyPm = (settings as any)?.paymentMethods || {};
+    return rawList.filter((m: any) => {
+      if (m.enabled === false) return false;
+      const norm = normalizeMethodCode(m.id);
+      if (norm === 'credito' || norm === 'saldo_favor') return false;
+      if (norm === 'punto' && deliveryType === 'delivery') return false;
+      // Respect legacy toggle flags only when paymentMethodsList wasn't explicitly saved
+      if (!Array.isArray((settings as any)?.paymentMethodsList)) {
+        if (norm === 'pago_movil' && legacyPm.pagoMovil === false) return false;
+        if (norm === 'zelle' && legacyPm.zelle === false) return false;
+        if (norm === 'cash' && legacyPm.cash === false) return false;
+      }
+      return true;
+    });
+  }, [settings, deliveryType]);
+
+  const selectedClientMethodObj = useMemo(
+    () => availableClientPaymentMethods.find((m: any) => m.id === paymentMethod) || availableClientPaymentMethods[0],
+    [availableClientPaymentMethods, paymentMethod]
+  );
+  const normClientMethod = normalizeMethodCode(paymentMethod);
+  const isCashUSDMethod = normClientMethod === 'cash';
+  const isCopMethodSelected =
+    normClientMethod === 'pesos_cop' || selectedClientMethodObj?.currency === 'COP' || selectedClientMethodObj?.type === 'pesos_cop';
+  const isCopMethodEnabled = useMemo(
+    () => availableClientPaymentMethods.some((m: any) => normalizeMethodCode(m.id) === 'pesos_cop' || m.currency === 'COP'),
+    [availableClientPaymentMethods]
+  );
+  const copRequiresReference = selectedClientMethodObj?.requiresReference === true;
   const paymentRequiresProof =
-    paymentMethod !== 'cash' && (paymentMethod !== 'pesos_cop' || copRequiresReference);
+    !isCashUSDMethod &&
+    normClientMethod !== 'efectivo_bs' &&
+    (selectedClientMethodObj ? selectedClientMethodObj.requiresReference === true : !isCopMethodSelected);
 
   // Divisa / Cash Calculator State
   const [cashReceivedUSD, setCashReceivedUSD] = useState<number>(0);
-  const [changeCurrency, setChangeCurrency] = useState<'USD' | 'Bs'>('USD');
-  const [changeMethod, setChangeMethod] = useState<'efectivo_usd' | 'efectivo_bs' | 'pago_movil_vuelto'>('efectivo_usd');
+  const [changeCurrency, setChangeCurrency] = useState<ChangeCurrency>('USD');
+  const [changeMethod, setChangeMethod] = useState<ChangeMethod>('efectivo_usd');
   const [vueltoPhone, setVueltoPhone] = useState('');
-  const [vueltoBank, setVueltoBank] = useState('Banesco');
+  const [vueltoBank, setVueltoBank] = useState(settings?.pagoMovilBanco || 'Banesco');
   const [vueltoIdNumber, setVueltoIdNumber] = useState('');
   const [vueltoRef, setVueltoRef] = useState('');
+  const [changePaymentMethodId, setChangePaymentMethodId] = useState('');
+  const [changePaymentMethodName, setChangePaymentMethodName] = useState('');
 
   // Selected item details modal state
   const [selectedItem, setSelectedItem] = useState<MenuItem | null>(null);
+  const [selectedVariant, setSelectedVariant] = useState<MenuItemVariant | null>(null);
+  const [selectedCustomChoices, setSelectedCustomChoices] = useState<{ [groupId: string]: string[] }>({});
   const [modalQty, setModalQty] = useState(1);
+
+  const openItemDetail = (item: MenuItem) => {
+    setSelectedItem(item);
+    const firstAvailable = item.variants && item.variants.length > 0
+      ? (item.variants.find(v => getVariantStockAlert(item, v, ingredients).status !== 'out_of_stock') || item.variants[0])
+      : null;
+    setSelectedVariant(firstAvailable);
+    setModalQty(1);
+    setExcludedIds([]);
+    setExtraNote('');
+    setSelectedExtras([]);
+    setSelectedCustomChoices({});
+  };
 
   // Sharing State & Clipboard Copy Feedback
   const [sharingItem, setSharingItem] = useState<MenuItem | null>(null);
@@ -314,10 +400,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
       if (dishParam) {
         const found = menu.find(m => m.id === dishParam);
         if (found) {
-          setSelectedItem(found);
-          setModalQty(1);
-          setExcludedIds([]);
-          setExtraNote('');
+          openItemDetail(found);
         }
       }
     }
@@ -367,7 +450,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
     reader.readAsDataURL(file);
   };
 
-  // Voucher / Receipt Success State
+  // Voucher / Receipt Success State (Delivery & Pickup only)
   const [submittedVoucher, setSubmittedVoucher] = useState<{
     id: string;
     customerName: string;
@@ -378,7 +461,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
     deliveryZoneName?: string;
     deliveryFee?: number;
     deliveryReference?: string;
-    paymentMethod: 'pagomovil' | 'zelle' | 'cash' | 'pesos_cop';
+    paymentMethod: string;
     paymentCurrency?: string;
     amountCOP?: number;
     copRateUsed?: number;
@@ -389,6 +472,35 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
     subtotalAmount: number;
     timestamp: string;
   } | null>(null);
+
+  // QR Dine-In Round Feedback & Optional Pre-Cuenta State
+  const [qrOrderFeedback, setQrOrderFeedback] = useState<{
+    itemsCount: number;
+    roundTotalUSD: number;
+    customerName: string;
+    timestamp: string;
+  } | null>(null);
+  const [qrSubmitError, setQrSubmitError] = useState<string | null>(null);
+  const [qrPreBillData, setQrPreBillData] = useState<ThermalReceiptData | null>(null);
+
+  // Auto-fill diner name on QR table from active session or saved local preference
+  useEffect(() => {
+    if (!qrTable) return;
+    if (customerName.trim()) return;
+    const sessionName = (currentTableSession?.customerName || '').trim();
+    if (sessionName && sessionName.toLowerCase() !== 'cliente en mesa' && sessionName.toLowerCase() !== `mesa ${qrTable.number}`) {
+      setCustomerName(sessionName);
+      return;
+    }
+    try {
+      const saved = localStorage.getItem(`qr_customer_name_${qrTable.id}`);
+      if (saved && saved.trim()) {
+        setCustomerName(saved.trim());
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [qrTable?.id, qrTable?.number, currentTableSession?.customerName, customerName]);
 
   // Live Tracker drawer state
   const [isTrackerDrawerOpen, setIsTrackerDrawerOpen] = useState(false);
@@ -476,15 +588,15 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
     }
   }, [settings]);
 
-  // Synchronize default payment method based on what is active
+  // Synchronize default payment method based on enabled settings.paymentMethodsList
   useEffect(() => {
-    if (settings) {
-      const pm = (settings as any).paymentMethods || {};
-      if (pm.pagoMovil !== false) setPaymentMethod('pagomovil');
-      else if (pm.zelle !== false) setPaymentMethod('zelle');
-      else if (pm.cash !== false) setPaymentMethod('cash');
+    if (availableClientPaymentMethods.length > 0) {
+      const stillEnabled = availableClientPaymentMethods.some((m: any) => m.id === paymentMethod);
+      if (!stillEnabled) {
+        setPaymentMethod(availableClientPaymentMethods[0].id);
+      }
     }
-  }, [settings]);
+  }, [availableClientPaymentMethods, paymentMethod]);
 
   const { isRestaurantOpen, restaurantCloseReason } = useMemo(() => {
     if (!settings) return { isRestaurantOpen: true, restaurantCloseReason: '' };
@@ -578,10 +690,16 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
     return { isAvailable, timingLabel: label };
   };
 
-  const getCartEntryPrice = (entry: { item: MenuItem; selectedExtras?: ExtraOption[]; selectedVariant?: MenuItemVariant }) => {
+  const getCartEntryPrice = (entry: {
+    item: MenuItem;
+    selectedExtras?: ExtraOption[];
+    selectedVariant?: MenuItemVariant;
+    selectedCustomOptions?: SelectedCustomOption[];
+  }) => {
     const basePrice = entry.selectedVariant ? entry.selectedVariant.price : entry.item.price;
     const extrasTotal = (entry.selectedExtras || []).reduce((sum, ext) => sum + ext.price, 0);
-    return basePrice + extrasTotal;
+    const customTotal = (entry.selectedCustomOptions || []).reduce((sum, opt) => sum + (Number(opt.price) || 0), 0);
+    return basePrice + extrasTotal + customTotal;
   };
 
   // Handle addition to cart
@@ -590,26 +708,33 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
     qty: number = 1, 
     note: string = '', 
     excludedIngredientIds: string[] = [],
-    selectedExtras: ExtraOption[] = []
+    selectedExtras: ExtraOption[] = [],
+    variant?: MenuItemVariant | null,
+    selectedCustomOptions: SelectedCustomOption[] = []
   ) => {
+    const resolvedVariant = variant || undefined;
     setCart(prev => {
       const existing = prev.find(i => 
         i.item.id === item.id && 
+        (i.selectedVariant?.id || null) === (resolvedVariant?.id || null) &&
         (i.note || '') === note && 
         JSON.stringify(i.excludedIngredientIds || []) === JSON.stringify(excludedIngredientIds) &&
-        JSON.stringify(i.selectedExtras || []) === JSON.stringify(selectedExtras)
+        JSON.stringify(i.selectedExtras || []) === JSON.stringify(selectedExtras) &&
+        JSON.stringify(i.selectedCustomOptions || []) === JSON.stringify(selectedCustomOptions)
       );
       if (existing) {
         return prev.map(i => 
           (i.item.id === item.id && 
+           (i.selectedVariant?.id || null) === (resolvedVariant?.id || null) &&
            (i.note || '') === note && 
            JSON.stringify(i.excludedIngredientIds || []) === JSON.stringify(excludedIngredientIds) &&
-           JSON.stringify(i.selectedExtras || []) === JSON.stringify(selectedExtras))
+           JSON.stringify(i.selectedExtras || []) === JSON.stringify(selectedExtras) &&
+           JSON.stringify(i.selectedCustomOptions || []) === JSON.stringify(selectedCustomOptions))
             ? { ...i, qty: i.qty + qty }
             : i
         );
       }
-      return [...prev, { item, qty, note, excludedIngredientIds, selectedExtras }];
+      return [...prev, { item, qty, note, excludedIngredientIds, selectedExtras, selectedVariant: resolvedVariant, selectedCustomOptions }];
     });
   };
 
@@ -621,7 +746,15 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
           return newQty > 0 ? { ...item, qty: newQty } : null;
         }
         return item;
-      }).filter(Boolean) as { item: MenuItem; qty: number; note?: string; excludedIngredientIds?: string[]; selectedExtras?: ExtraOption[]; selectedVariant?: MenuItemVariant }[];
+      }).filter(Boolean) as {
+        item: MenuItem;
+        qty: number;
+        note?: string;
+        excludedIngredientIds?: string[];
+        selectedExtras?: ExtraOption[];
+        selectedVariant?: MenuItemVariant;
+        selectedCustomOptions?: SelectedCustomOption[];
+      }[];
     });
   };
 
@@ -791,36 +924,41 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
     // Check if QR mode is active
     if (qrTable) {
       if (settings?.qrOrderingEnabled === false) {
-        alert('Los pedidos por QR están desactivados temporalmente por el restaurante.');
+        setQrSubmitError('Los pedidos por QR están desactivados temporalmente por el restaurante.');
         return;
       }
-      if (!customerName.trim() || cart.length === 0) return;
+      const trimmedDinerName = customerName.trim();
+      if (!trimmedDinerName || cart.length === 0) return;
 
+      setQrSubmitError(null);
       setIsSubmitting(true);
       try {
-        const orderItemsForVoucher = cart.map(c => ({
-          name: c.item.name,
-          qty: c.qty,
-          price: getCartEntryPrice(c),
-          extras: c.selectedExtras || []
-        }));
+        const itemsCount = cart.reduce((sum, c) => sum + c.qty, 0);
+        const roundTotalUSD = grandTotalUSD;
 
         let sessionToUseId = '';
-        const existingSession = activeSessions.find(s => s.tableId === qrTable.id && s.status === 'active');
+        const existingSession = currentTableSession || activeSessions.find(s =>
+          s.status === 'active' &&
+          (
+            s.tableId === qrTable.id ||
+            (qrTable.number !== undefined && (s.tableNumber === qrTable.number || s.tableId === `table-${qrTable.number}`))
+          )
+        );
         if (existingSession) {
           sessionToUseId = existingSession.id;
         } else {
           // Create a new active session for the table
           const sessionDocRef = await addDoc(collection(db, 'sessions'), {
             tableId: qrTable.id,
+            tableNumber: qrTable.number,
             startTime: new Date().toISOString(),
             status: 'active',
             subtotalAmount: cartTotal,
-            totalAmount: grandTotalUSD,
+            totalAmount: roundTotalUSD,
             couponCode: appliedCoupon ? appliedCoupon.code : null,
             couponDiscountUSD: appliedCoupon ? couponDiscountUSD : 0,
-            customerName: customerName.trim(),
-            accounts: [{ id: 'default', name: customerName.trim(), status: 'active' }]
+            customerName: trimmedDinerName,
+            accounts: [{ id: 'default', name: trimmedDinerName, status: 'active' }]
           });
           if (appliedCoupon) {
             try {
@@ -835,7 +973,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
           sessionToUseId = sessionDocRef.id;
 
           // Log table opening by client via QR
-          await logAction('order', customerName.trim(), 'Abrió mesa por QR', `Mesa ${qrTable.number} iniciada por el comensal`);
+          await logAction('order', trimmedDinerName, 'Abrió mesa por QR', `Mesa ${qrTable.number} iniciada por el comensal`);
         }
 
         // Add the order items to the session's default account
@@ -858,7 +996,8 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                 entry.qty,
                 entry.excludedIngredientIds || [],
                 entry.selectedExtras || [],
-                entry.selectedVariant?.id
+                entry.selectedVariant?.id,
+                entry.selectedCustomOptions || []
               );
               deductedNow = true;
             } catch (invErr) {
@@ -881,48 +1020,68 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
             note: entry.note || '',
             excludedIngredientIds: entry.excludedIngredientIds || [],
             extras: entry.selectedExtras || [],
+            customOptions: entry.selectedCustomOptions || [],
             batchId,
             tableName: 'MESA ' + qrTable.number,
-            customerName: customerName.trim()
+            customerName: trimmedDinerName
           });
         }
 
-        // Keep existing QR session totalAmount synced when adding more rounds
+        // Keep existing QR session totals synced when adding more rounds
         if (existingSession) {
-          await updateDoc(doc(db, 'sessions', sessionToUseId), {
-            totalAmount: Number(existingSession.totalAmount || 0) + cartTotal
-          }).catch(() => {});
+          const prevSubtotal = Number((existingSession as any).subtotalAmount ?? existingSession.totalAmount ?? 0);
+          const prevDiscount = Number(existingSession.couponDiscountUSD || 0);
+          const prevTotal = Number(existingSession.totalAmount || 0);
+
+          const sessionUpdates: Record<string, any> = {
+            subtotalAmount: prevSubtotal + cartTotal,
+            totalAmount: prevTotal + roundTotalUSD
+          };
+
+          if (appliedCoupon && couponDiscountUSD > 0) {
+            sessionUpdates.couponCode = existingSession.couponCode || appliedCoupon.code;
+            sessionUpdates.couponDiscountUSD = prevDiscount + couponDiscountUSD;
+            try {
+              await updateDoc(doc(db, 'coupons', appliedCoupon.id), {
+                usedCount: (appliedCoupon.usedCount || 0) + 1
+              });
+            } catch (err) {
+              console.error('Error updating coupon usage in QR round:', err);
+            }
+          }
+
+          await updateDoc(doc(db, 'sessions', sessionToUseId), sessionUpdates).catch(() => {});
         }
 
         // Log order sent by client via QR
         const itemNames = cart.map(c => `${c.qty}x ${c.item.name}`).join(', ');
-        await logAction('order', customerName.trim(), 'Pidió por QR', `Mesa ${qrTable.number}: ${itemNames}`);
+        await logAction('order', trimmedDinerName, 'Pidió por QR', `Mesa ${qrTable.number}: ${itemNames}`);
 
-        // Set voucher representation for successful receipt screen
-        setSubmittedVoucher({
-          id: sessionToUseId,
-          customerName: customerName.trim(),
-          customerPhone: 'N/A (Mesa ' + qrTable.number + ')',
-          deliveryType: 'pickup', // fallback
-          customerAddress: 'Mesa ' + qrTable.number,
-          whatsappLocation: '',
-          paymentMethod: 'cash', // dine-in fallback
-          paymentReference: '',
-          items: orderItemsForVoucher,
-          totalAmount: cartTotal,
-          timestamp: new Date().toLocaleString()
-        } as any);
+        try {
+          localStorage.setItem(`qr_customer_name_${qrTable.id}`, trimmedDinerName);
+        } catch {
+          // ignore storage errors
+        }
 
-        // Clear cart and checkout inputs
+        // Clear cart, coupon & ordering wizard; keep diner in the open table menu
         setCart([]);
+        setAppliedCoupon(null);
+        setCouponCodeInput('');
+        setCouponSuccess(null);
+        setCouponError(null);
         setIsOrdering(false);
         setIsCartOpen(false);
 
-        // Notify client
-        alert('¡Pedido enviado a cocina con éxito! Puedes ver el progreso en tiempo real abajo.');
+        setQrOrderFeedback({
+          itemsCount,
+          roundTotalUSD,
+          customerName: trimmedDinerName,
+          timestamp: new Date().toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' })
+        });
+        window.scrollTo({ top: 0, behavior: 'smooth' });
       } catch (err) {
         console.error(err);
-        alert('Error al enviar el pedido a la cocina.');
+        setQrSubmitError('No se pudo enviar el pedido a cocina. Verifica tu conexión e intenta nuevamente.');
       } finally {
         setIsSubmitting(false);
       }
@@ -953,11 +1112,15 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
         name: c.item.name,
         qty: c.qty,
         price: getCartEntryPrice(c),
-        extras: c.selectedExtras || []
+        extras: c.selectedExtras || [],
+        customOptions: (c.selectedCustomOptions || []).map(co => ({ groupName: co.groupName, name: co.name }))
       }));
 
-      const isCopPayment = paymentMethod === 'pesos_cop';
+      const isCopPayment = isCopMethodSelected;
       const totalAmountCOP = Math.round(toCOP(grandTotalUSD));
+      const recAccObj = findAccountsForMethod(activeFinanceAccounts, paymentMethod, selectedClientMethodObj)[0] || null;
+      const isCashOrder = isCashUSDMethod;
+      const computedChangeUSD = isCashOrder ? Math.max(0, (cashReceivedUSD || grandTotalUSD) - grandTotalUSD) : 0;
 
       // 1. Create delivery session with paymentStatus = 'pending_validation'
       const sessionDocRef = await addDoc(collection(db, 'sessions'), {
@@ -977,18 +1140,19 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
         customerAddress: isDelivery ? customerAddress : 'Retiro en Local (Pick Up)',
         paymentStatus: 'pending_validation',
         paymentMethod,
-        paymentReference: paymentMethod === 'cash'
+        paymentReference: isCashOrder
           ? (cashReceivedUSD ? `EFECTIVO (${formatPrice(cashReceivedUSD)})` : 'EFECTIVO')
           : (isCopPayment && !copRequiresReference
               ? (paymentReference.trim() || `PESOS COP (${formatCOP(totalAmountCOP)})`)
               : paymentReference.trim()),
         paymentReceiptImage: paymentRequiresProof ? paymentReceiptImage : null,
-        cashReceivedUSD: paymentMethod === 'cash' ? (cashReceivedUSD || grandTotalUSD) : null,
-        changeGivenUSD: paymentMethod === 'cash' ? Math.max(0, (cashReceivedUSD || grandTotalUSD) - grandTotalUSD) : 0,
-        changeGivenBs: paymentMethod === 'cash' ? Math.max(0, (cashReceivedUSD || grandTotalUSD) - grandTotalUSD) * currentRateBs : 0,
-        changeCurrency: paymentMethod === 'cash' ? changeCurrency : null,
-        changeMethod: paymentMethod === 'cash' ? changeMethod : null,
-        vueltoPagoMovilDetails: (paymentMethod === 'cash' && changeMethod === 'pago_movil_vuelto') ? {
+        cashReceivedUSD: isCashOrder ? (cashReceivedUSD || grandTotalUSD) : null,
+        changeGivenUSD: computedChangeUSD,
+        changeGivenBs: computedChangeUSD * currentRateBs,
+        changeGivenCOP: Math.round(computedChangeUSD * copRate),
+        changeCurrency: isCashOrder ? changeCurrency : null,
+        changeMethod: isCashOrder ? changeMethod : null,
+        vueltoPagoMovilDetails: (isCashOrder && (changeMethod === 'pago_movil_vuelto' || changeMethod === 'transferencia_vuelto' || changeMethod === 'custom_vuelto')) ? {
           phone: vueltoPhone,
           bank: vueltoBank,
           idNumber: vueltoIdNumber,
@@ -999,16 +1163,25 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
           amountCOP: totalAmountCOP,
           copRateUsed: copRate
         } : {}),
-        pendingPayment: paymentMethod === 'cash' ? {
-          method: 'cash',
+        pendingPayment: isCashOrder ? {
+          method: paymentMethod,
           reference: cashReceivedUSD ? `EFECTIVO (${formatPrice(cashReceivedUSD)})` : 'EFECTIVO',
           receiptImage: null,
           totalUSD: grandTotalUSD,
+          ...(recAccObj ? { receivedFinanceAccountId: recAccObj.id, receivedFinanceAccountName: recAccObj.name } : {}),
           cashReceivedUSD: cashReceivedUSD || grandTotalUSD,
-          changeGivenUSD: Math.max(0, (cashReceivedUSD || grandTotalUSD) - grandTotalUSD),
-          changeGivenBs: Math.max(0, (cashReceivedUSD || grandTotalUSD) - grandTotalUSD) * currentRateBs,
+          changeGivenUSD: computedChangeUSD,
+          changeGivenBs: computedChangeUSD * currentRateBs,
+          changeGivenCOP: Math.round(computedChangeUSD * copRate),
           changeCurrency,
           changeMethod,
+          ...(changePaymentMethodId ? { changePaymentMethodId, changePaymentMethodName } : {}),
+          vueltoPagoMovilDetails: (changeMethod === 'pago_movil_vuelto' || changeMethod === 'transferencia_vuelto' || changeMethod === 'custom_vuelto') ? {
+            phone: vueltoPhone,
+            bank: vueltoBank,
+            idNumber: vueltoIdNumber,
+            reference: vueltoRef
+          } : null,
           currency: activeCurrency
         } : {
           method: paymentMethod,
@@ -1017,6 +1190,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
             : paymentReference.trim(),
           receiptImage: paymentRequiresProof ? paymentReceiptImage : null,
           totalUSD: grandTotalUSD,
+          ...(recAccObj ? { receivedFinanceAccountId: recAccObj.id, receivedFinanceAccountName: recAccObj.name } : {}),
           currency: isCopPayment ? 'COP' : activeCurrency,
           ...(isCopPayment ? { amountCOP: totalAmountCOP, copRateUsed: copRate } : {})
         },
@@ -1060,6 +1234,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
           note: entry.note || '',
           excludedIngredientIds: entry.excludedIngredientIds || [],
           extras: entry.selectedExtras || [],
+          customOptions: entry.selectedCustomOptions || [],
           batchId,
           tableName: deliveryType === 'delivery' ? 'Delivery' : 'Retiro en Local',
           customerName: customerName
@@ -1067,7 +1242,13 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
       }
 
       // Log delivery/pickup order creation
-      const deliveryItemNames = cart.map(c => `${c.qty}x ${c.selectedVariant ? `${c.item.name} (${c.selectedVariant.name})` : c.item.name}`).join(', ');
+      const deliveryItemNames = cart.map(c => {
+        const base = c.selectedVariant ? `${c.item.name} (${c.selectedVariant.name})` : c.item.name;
+        const customStr = c.selectedCustomOptions && c.selectedCustomOptions.length > 0
+          ? ` [${c.selectedCustomOptions.map(co => co.name).join(', ')}]`
+          : '';
+        return `${c.qty}x ${base}${customStr}`;
+      }).join(', ');
       await logAction('order', customerName, `Pidió ${deliveryType === 'delivery' ? 'Delivery' : 'Pick Up'}`, `${deliveryItemNames} | Total: ${formatPrice(grandTotalUSD)} ${activeCurrency}`);
 
       // Save the voucher data for the success receipt screen
@@ -1085,7 +1266,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
         paymentCurrency: isCopPayment ? 'COP' : activeCurrency,
         amountCOP: isCopPayment ? totalAmountCOP : undefined,
         copRateUsed: isCopPayment ? copRate : undefined,
-        paymentReference: paymentMethod === 'cash'
+        paymentReference: isCashOrder
           ? ''
           : (isCopPayment && !copRequiresReference
               ? (paymentReference.trim() || `PESOS COP (${formatCOP(totalAmountCOP)})`)
@@ -1094,12 +1275,28 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
         items: orderItemsForVoucher,
         subtotalAmount: cartTotal,
         totalAmount: grandTotalUSD,
+        ...(isCashOrder && cashReceivedUSD > grandTotalUSD ? {
+          cashReceivedUSD,
+          changeGivenUSD: Math.max(0, cashReceivedUSD - grandTotalUSD),
+          changeGivenBs: Math.max(0, cashReceivedUSD - grandTotalUSD) * currentRateBs,
+          changeGivenCOP: Math.round(Math.max(0, cashReceivedUSD - grandTotalUSD) * copRate),
+          changeCurrency,
+          changeMethod
+        } : {}),
         timestamp: new Date().toLocaleString()
       });
 
       // Clear cart & checkout flow inputs
       setCart([]);
       setPaymentReceiptImage(null);
+      setCashReceivedUSD(0);
+      setChangeCurrency('USD');
+      setChangeMethod('efectivo_usd');
+      setVueltoPhone('');
+      setVueltoIdNumber('');
+      setVueltoRef('');
+      setChangePaymentMethodId('');
+      setChangePaymentMethodName('');
       setIsOrdering(false);
       setIsCartOpen(false);
 
@@ -1265,16 +1462,19 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
   };
 
   const renderHorizontalCard = (item: MenuItem, badgeText?: string, badgeColor = "bg-amber-400 text-slate-900", cardKey?: string) => {
-    const countInCart = cart.find(c => c.item.id === item.id)?.qty || 0;
+    const countInCart = cart.filter(c => c.item.id === item.id).reduce((s, c) => s + c.qty, 0);
     const { isAvailable, timingLabel } = getMenuItemAvailability(item);
     const stockAlert = getMenuItemStockAlert(item, ingredients);
     const isOutOfStock = stockAlert.status === 'out_of_stock';
     const canOrder = isAvailable && isRestaurantOpen && !isOutOfStock && (qrTable === null || settings?.qrOrderingEnabled !== false);
+    const priceSummary = getMenuItemPriceSummary(item);
+    const isArmable = Boolean(item.isCustomizable && item.customGroups && item.customGroups.length > 0);
+    const hasChoices = (item.variants && item.variants.length > 0) || (item.extras && item.extras.length > 0) || isArmable;
 
     return (
       <div 
         key={cardKey || item.id}
-        onClick={() => { if (!isOutOfStock) { setSelectedItem(item); setModalQty(1); setExcludedIds([]); setExtraNote(''); } }}
+        onClick={() => { if (!isOutOfStock) openItemDetail(item); }}
         className="w-44 xs:w-48 sm:w-64 bg-white dark:bg-[#121826] rounded-2xl sm:rounded-[24px] border border-slate-100/90 dark:border-slate-800 overflow-hidden shrink-0 snap-start shadow-2xs hover:shadow-md transition-all group cursor-pointer flex flex-col justify-between"
       >
         <div className="aspect-[16/10] bg-slate-100 dark:bg-slate-800 relative overflow-hidden">
@@ -1288,6 +1488,11 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
             <span className="bg-white/95 dark:bg-slate-900/90 dark:text-slate-100 backdrop-blur-md text-slate-900 text-[9px] sm:text-[10px] font-black px-2 py-0.5 rounded-full uppercase tracking-wider shadow-2xs">
               {item.category}
             </span>
+            {isArmable && (
+              <span className="bg-emerald-500 text-white text-[8px] sm:text-[10px] font-black px-1.5 sm:px-2 py-0.5 rounded-full uppercase tracking-wider shadow-2xs">
+                🛠️ Armable
+              </span>
+            )}
             {badgeText && (
               <span className={`${badgeColor} text-[8px] sm:text-[10px] font-black px-1.5 sm:px-2 py-0.5 rounded-full uppercase tracking-wider shadow-2xs`}>
                 {badgeText}
@@ -1324,17 +1529,21 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                 <Zap size={10} className="fill-amber-400 text-amber-500 shrink-0" /> {(item as any).prepTimeMinutes ? `${(item as any).prepTimeMinutes}m` : '20 min'}
               </span>
               <span>•</span>
-              <span className="truncate">🛵 {formatPrice(deliveryZones[0]?.priceUSD ?? 1.5)}</span>
+              {priceSummary.hasVariants ? (
+                <span className="truncate font-bold text-indigo-600 dark:text-indigo-400">📏 {item.variants!.length} opciones</span>
+              ) : (
+                <span className="truncate">🛵 {formatPrice(deliveryZones[0]?.priceUSD ?? 1.5)}</span>
+              )}
             </div>
           </div>
 
           <div className="mt-2 sm:mt-3 flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800/80">
             <div>
               <span className="block font-black text-xs sm:text-sm text-black dark:text-white leading-tight">
-                {formatPrice(item.price)}
+                {priceSummary.hasPriceRange ? `Desde ${formatPrice(priceSummary.minPrice)}` : formatPrice(priceSummary.displayPrice)}
               </span>
               <span className="block text-[9px] text-slate-400 font-medium">
-                {formatBs(toBolivares(item.price))}
+                {formatBs(toBolivares(priceSummary.displayPrice))}
               </span>
             </div>
 
@@ -1354,7 +1563,15 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
 
               <button 
                 disabled={!canOrder}
-                onClick={(e) => { e.stopPropagation(); if (canOrder) addToCart(item); }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (!canOrder) return;
+                  if (hasChoices) {
+                    openItemDetail(item);
+                  } else {
+                    addToCart(item);
+                  }
+                }}
                 style={canOrder ? { backgroundColor: brandColor, color: '#ffffff' } : undefined}
                 className={`px-2 sm:px-3 py-1 sm:py-1.5 rounded-lg text-[10px] sm:text-xs font-bold transition-all flex items-center gap-1 ${
                   !canOrder
@@ -1363,7 +1580,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                 }`}
               >
                 <ShoppingBag size={12} />
-                <span className="hidden xs:inline">Agregar</span>
+                <span className="hidden xs:inline">{(item.variants && item.variants.length > 0) || isArmable ? 'Elegir' : 'Agregar'}</span>
               </button>
             </div>
           </div>
@@ -1373,16 +1590,19 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
   };
 
   const renderVerticalDishCard = (item: MenuItem, cardKey?: string) => {
-    const countInCart = cart.find(c => c.item.id === item.id)?.qty || 0;
+    const countInCart = cart.filter(c => c.item.id === item.id).reduce((s, c) => s + c.qty, 0);
     const { isAvailable, timingLabel } = getMenuItemAvailability(item);
     const stockAlert = getMenuItemStockAlert(item, ingredients);
     const isOutOfStock = stockAlert.status === 'out_of_stock';
     const canOrder = isAvailable && isRestaurantOpen && !isOutOfStock && (qrTable === null || settings?.qrOrderingEnabled !== false);
+    const priceSummary = getMenuItemPriceSummary(item);
+    const isArmable = Boolean(item.isCustomizable && item.customGroups && item.customGroups.length > 0);
+    const hasChoices = (item.variants && item.variants.length > 0) || (item.extras && item.extras.length > 0) || isArmable;
 
     return (
       <div 
         key={cardKey || item.id}
-        onClick={() => { if (!isOutOfStock) { setSelectedItem(item); setModalQty(1); setExcludedIds([]); setExtraNote(''); } }}
+        onClick={() => { if (!isOutOfStock) openItemDetail(item); }}
         className={`bg-white dark:bg-[#121826] rounded-2xl sm:rounded-[24px] border border-slate-100 dark:border-slate-800/80 overflow-hidden flex flex-col hover:shadow-lg hover:-translate-y-0.5 transition-all group cursor-pointer ${
           (!isAvailable || !isRestaurantOpen || isOutOfStock) ? 'opacity-85' : ''
         }`}
@@ -1394,9 +1614,16 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" 
           />
           
-          <span className="absolute top-2 left-2 sm:top-3 sm:left-3 bg-white/95 dark:bg-slate-900/90 dark:text-slate-100 backdrop-blur-md text-black text-[9px] sm:text-[10px] font-black px-2 py-0.5 rounded-full uppercase tracking-wider shadow-2xs z-10">
-            {item.category}
-          </span>
+          <div className="absolute top-2 left-2 sm:top-3 sm:left-3 flex flex-wrap gap-1 z-10">
+            <span className="bg-white/95 dark:bg-slate-900/90 dark:text-slate-100 backdrop-blur-md text-black text-[9px] sm:text-[10px] font-black px-2 py-0.5 rounded-full uppercase tracking-wider shadow-2xs">
+              {item.category}
+            </span>
+            {isArmable && (
+              <span className="bg-emerald-500 text-white text-[8px] sm:text-[10px] font-black px-1.5 sm:px-2 py-0.5 rounded-full uppercase tracking-wider shadow-2xs">
+                🛠️ Armable
+              </span>
+            )}
+          </div>
 
           {item.alerts && item.alerts.length > 0 && (
             <div className="absolute bottom-2 left-2 right-2 flex flex-wrap gap-1 z-10">
@@ -1445,18 +1672,24 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
             <h4 className="font-bold text-xs sm:text-base text-slate-900 dark:text-white line-clamp-1 group-hover:text-amber-500 transition-colors">
               {item.name}
             </h4>
-            <p className="text-[10px] sm:text-xs text-slate-400 dark:text-slate-400 mt-0.5 line-clamp-1 sm:line-clamp-2">
-              Exquisita preparación con ingredientes frescos.
-            </p>
+            {priceSummary.hasVariants ? (
+              <p className="text-[10px] sm:text-xs font-bold text-indigo-600 dark:text-indigo-400 mt-0.5 truncate">
+                📏 {item.variants!.length} opciones disponibles
+              </p>
+            ) : (
+              <p className="text-[10px] sm:text-xs text-slate-400 dark:text-slate-400 mt-0.5 line-clamp-1 sm:line-clamp-2">
+                {item.description || 'Exquisita preparación con ingredientes frescos.'}
+              </p>
+            )}
           </div>
 
           <div className="mt-2.5 sm:mt-4 flex items-center justify-between pt-2 sm:pt-3 border-t border-slate-100 dark:border-slate-800/80">
             <div>
               <span className="block font-black text-xs sm:text-base text-black dark:text-white leading-tight">
-                {formatPrice(item.price)}
+                {priceSummary.hasPriceRange ? `Desde ${formatPrice(priceSummary.minPrice)}` : formatPrice(priceSummary.displayPrice)}
               </span>
               <span className="block text-[9px] sm:text-[10px] text-slate-400 font-medium">
-                {formatBs(toBolivares(item.price))}
+                {formatBs(toBolivares(priceSummary.displayPrice))}
               </span>
             </div>
 
@@ -1477,7 +1710,15 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
 
               <button 
                 disabled={!canOrder}
-                onClick={(e) => { e.stopPropagation(); if (canOrder) addToCart(item); }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (!canOrder) return;
+                  if (hasChoices) {
+                    openItemDetail(item);
+                  } else {
+                    addToCart(item);
+                  }
+                }}
                 style={canOrder ? { backgroundColor: brandColor, color: '#ffffff' } : undefined}
                 className={`px-2 sm:px-3.5 py-1.5 sm:py-2 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-bold transition-all flex items-center gap-1 ${
                   !canOrder
@@ -1486,7 +1727,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                 }`}
               >
                 <ShoppingBag size={12} className="sm:w-3.5 sm:h-3.5" />
-                <span>{!isRestaurantOpen ? 'Cerrado' : isOutOfStock ? 'Agotado' : !isAvailable ? 'Inactivo' : 'Agregar'}</span>
+                <span>{!isRestaurantOpen ? 'Cerrado' : isOutOfStock ? 'Agotado' : !isAvailable ? 'Inactivo' : ((item.variants && item.variants.length > 0) || isArmable ? 'Elegir' : 'Agregar')}</span>
               </button>
             </div>
           </div>
@@ -1505,6 +1746,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
 
   const hasInlineView = !!(
     submittedVoucher ||
+    qrPreBillData ||
     sharingItem ||
     isStaffLoginOpen ||
     isOrdering ||
@@ -1574,7 +1816,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                 >
                   <ShoppingBag size={13} />
                   <span>{cart.reduce((sum, c) => sum + c.qty, 0)}</span>
-                  <span className="hidden xs:inline">• {formatPrice(!qrTable ? grandTotalUSD : cartTotal)}</span>
+                  <span className="hidden xs:inline">• {formatPrice(grandTotalUSD)}</span>
                 </button>
               )}
               {trackedSessionId && (
@@ -1675,8 +1917,8 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                       </div>
                     </div>
                     <div className="text-right">
-                      <span className="block font-black text-sm text-white">{formatPrice(!qrTable ? grandTotalUSD : cartTotal)}</span>
-                      <span className="block text-[10px] text-white/85 font-bold">{formatBs(toBolivares(!qrTable ? grandTotalUSD : cartTotal))}</span>
+                      <span className="block font-black text-sm text-white">{formatPrice(grandTotalUSD)}</span>
+                      <span className="block text-[10px] text-white/85 font-bold">{formatBs(toBolivares(grandTotalUSD))}</span>
                     </div>
                   </button>
                 )}
@@ -1709,6 +1951,80 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                 )}
               </div>
             )}
+        {/* NON-BLOCKING QR ROUND SENT CONFIRMATION BANNER */}
+        {qrTable && qrOrderFeedback && (
+          <div className="mb-6 bg-emerald-50 border border-emerald-200 rounded-[24px] p-5 text-emerald-950 shadow-sm animate-fade-in">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+                  <CheckCircle2 size={20} />
+                </div>
+                <div>
+                  <h4 className="font-black text-sm text-emerald-950">
+                    ¡Ronda enviada a cocina! ({qrOrderFeedback.timestamp})
+                  </h4>
+                  <p className="text-xs text-emerald-800 mt-0.5">
+                    Enviamos <strong>{qrOrderFeedback.itemsCount} {qrOrderFeedback.itemsCount === 1 ? 'plato' : 'platos'}</strong> para <strong>{qrOrderFeedback.customerName}</strong> ({formatPrice(qrOrderFeedback.roundTotalUSD)}).
+                  </p>
+                  <p className="text-[11px] text-emerald-700 font-semibold mt-1">
+                    Tu mesa {qrTable.number} sigue abierta: puedes seguir pidiendo más platos cuando quieras o pagar al finalizar con el mesero / caja.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQrOrderFeedback(null)}
+                className="p-1.5 rounded-xl text-emerald-700 hover:bg-emerald-100 transition-colors cursor-pointer"
+                title="Cerrar aviso"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 mt-4 pt-3 border-t border-emerald-200/70">
+              <button
+                type="button"
+                onClick={() => {
+                  const el = document.getElementById('full-menu-section');
+                  if (el) el.scrollIntoView({ behavior: 'smooth' });
+                }}
+                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold transition-colors cursor-pointer"
+              >
+                Seguir Pidiendo
+              </button>
+              {activeTableOrders.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQrPreBillData({
+                      id: currentTableSession?.id || `MESA-${qrTable.number}`,
+                      timestamp: currentTableSession?.startTime || Date.now(),
+                      customerName: currentTableSession?.customerName || qrOrderFeedback.customerName || `Mesa ${qrTable.number}`,
+                      deliveryType: 'dinein',
+                      tableName: `Mesa ${qrTable.number}`,
+                      items: activeTableOrders.map(o => ({
+                        name: o.itemName || o.rawItemName || 'Producto',
+                        qty: Number(o.quantity) || 1,
+                        price: Number(o.price) || 0,
+                        note: o.note || undefined,
+                        customOptions: Array.isArray(o.customOptions)
+                          ? o.customOptions.map((co: any) => ({ groupName: co.groupName, name: co.name }))
+                          : undefined
+                      })),
+                      subtotalAmount: tableSubtotalUSD,
+                      discountAmount: tableDiscountUSD > 0 ? tableDiscountUSD : undefined,
+                      totalAmount: tableTotalUSD,
+                      isPreBill: true
+                    });
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-white hover:bg-emerald-100/60 text-emerald-900 border border-emerald-300 text-xs font-extrabold transition-colors cursor-pointer"
+                >
+                  🧾 Ver Pre-Cuenta de Mesa
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* QR WELCOME OR DIGITAL MENU CATALOGUE ONLY BANNERS */}
         {qrTable && (
           settings?.qrOrderingEnabled === false ? (
@@ -1730,7 +2046,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
               <div>
                 <h4 className="font-bold text-sm">¡Bienvenido a la Mesa {qrTable.number}!</h4>
                 <p className="text-xs text-indigo-800 mt-1">
-                  Estás usando nuestro sistema de auto-servicio QR. Explora el menú, agrega tus platillos favoritos y ordénalos directamente a cocina sin esperar.
+                  Estás usando nuestro sistema de auto-servicio QR. Explora el menú, agrega tus platillos favoritos y envíalos por rondas a cocina sin perder tu cuenta abierta.
                 </p>
               </div>
             </div>
@@ -1738,28 +2054,63 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
         )}
 
         {/* REAL-TIME DINE-IN ORDERS TRACKER FOR THE TABLE */}
-        {qrTable && tableOrders.length > 0 && (
+        {qrTable && activeTableOrders.length > 0 && (
           <div className="mb-8 bg-white border border-slate-100 rounded-[32px] p-6 shadow-sm animate-fade-in">
-            <div className="flex items-center justify-between mb-4 pb-4 border-b border-slate-50">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4 pb-4 border-b border-slate-50">
               <div>
                 <h3 className="font-bold text-base text-slate-900 flex items-center gap-2">
                   <span>🍽️</span> Tu Consumo en Mesa {qrTable.number}
                 </h3>
-                <p className="text-[11px] text-slate-400 mt-0.5">Sigue en tiempo real los platillos ordenados desde esta mesa.</p>
+                <p className="text-[11px] text-slate-400 mt-0.5">Sigue en tiempo real los platillos ordenados en esta mesa (cuenta abierta).</p>
               </div>
-              <div className="text-right">
-                <span className="text-xs text-slate-400 font-bold block uppercase tracking-wider text-[9px]">Total Consumido</span>
-                <span className="font-black text-lg text-black">
-                  ${tableOrders.reduce((sum, o) => sum + (o.price * o.quantity), 0).toFixed(2)}
-                </span>
-                <span className="text-[10px] text-slate-400 font-bold block">
-                  Bs. {(tableOrders.reduce((sum, o) => sum + (o.price * o.quantity), 0) * exchangeRate).toFixed(2)}
-                </span>
+              <div className="flex items-center gap-4 ml-auto">
+                <div className="text-right">
+                  <span className="text-slate-400 font-bold block uppercase tracking-wider text-[9px]">Total Acumulado</span>
+                  <span className="font-black text-lg text-black">
+                    {formatPrice(tableTotalUSD)}
+                  </span>
+                  <span className="text-[10px] text-slate-400 font-bold block">
+                    {formatBs(toBolivares(tableTotalUSD))}
+                  </span>
+                  {tableDiscountUSD > 0 && (
+                    <span className="text-[9px] text-emerald-700 font-bold block">
+                      Incluye desc. -{formatPrice(tableDiscountUSD)}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQrPreBillData({
+                      id: currentTableSession?.id || `MESA-${qrTable.number}`,
+                      timestamp: currentTableSession?.startTime || Date.now(),
+                      customerName: currentTableSession?.customerName || customerName.trim() || `Mesa ${qrTable.number}`,
+                      deliveryType: 'dinein',
+                      tableName: `Mesa ${qrTable.number}`,
+                      items: activeTableOrders.map(o => ({
+                        name: o.itemName || o.rawItemName || 'Producto',
+                        qty: Number(o.quantity) || 1,
+                        price: Number(o.price) || 0,
+                        note: o.note || undefined,
+                        customOptions: Array.isArray(o.customOptions)
+                          ? o.customOptions.map((co: any) => ({ groupName: co.groupName, name: co.name }))
+                          : undefined
+                      })),
+                      subtotalAmount: tableSubtotalUSD,
+                      discountAmount: tableDiscountUSD > 0 ? tableDiscountUSD : undefined,
+                      totalAmount: tableTotalUSD,
+                      isPreBill: true
+                    });
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold transition-colors cursor-pointer shrink-0 shadow-xs"
+                >
+                  🧾 Ver Pre-Cuenta
+                </button>
               </div>
             </div>
             
             <div className="space-y-3 max-h-60 overflow-y-auto pr-1">
-              {tableOrders.map((order, idx) => {
+              {activeTableOrders.map((order, idx) => {
                 let statusBadgeClass = 'bg-slate-50 text-slate-500 border-slate-100';
                 let statusLabel = 'Recibido';
                 if (order.status === 'preparing') {
@@ -1781,6 +2132,11 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                       </span>
                       <div>
                         <span className="font-bold text-xs text-slate-900 block">{order.itemName}</span>
+                        {Array.isArray(order.customOptions) && order.customOptions.length > 0 && (
+                          <span className="text-[10px] text-emerald-700 font-semibold block mt-0.5">
+                            {order.customOptions.map((co: any) => `${co.groupName}: ${co.name}`).join(' · ')}
+                          </span>
+                        )}
                         {order.note && (
                           <span className="text-[10px] text-slate-400 block mt-0.5">Nota: {order.note}</span>
                         )}
@@ -1793,7 +2149,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                     </div>
                     <div className="flex items-center gap-3">
                       <span className="text-xs font-black text-slate-800">
-                        ${(order.price * order.quantity).toFixed(2)}
+                        {formatPrice((Number(order.price) || 0) * (Number(order.quantity) || 1))}
                       </span>
                       <span className={`text-[10px] font-black uppercase px-2.5 py-1 rounded-full border ${statusBadgeClass}`}>
                         {statusLabel}
@@ -2058,7 +2414,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
         )}
 
       {/* INLINE CART VIEW */}
-      {!submittedVoucher && !sharingItem && !isStaffLoginOpen && !isOrdering && isCartOpen && (
+      {!submittedVoucher && !qrPreBillData && !sharingItem && !isStaffLoginOpen && !isOrdering && isCartOpen && (
         <motion.div
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
@@ -2215,6 +2571,22 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                       </div>
                       <div>
                         <span className="font-bold text-sm text-slate-950 block">{entry.item.name}</span>
+                        {entry.selectedVariant && (
+                          <span className="inline-block text-[10px] bg-indigo-50 border border-indigo-200/80 text-indigo-800 px-2 py-0.5 rounded-md font-black mt-0.5">
+                            📏 {entry.selectedVariant.name}
+                          </span>
+                        )}
+
+                        {/* Selected Custom Options (Plato Armable) */}
+                        {entry.selectedCustomOptions && entry.selectedCustomOptions.length > 0 && (
+                          <div className="flex flex-wrap gap-1 mt-1">
+                            {entry.selectedCustomOptions.map((opt, oIdx) => (
+                              <span key={oIdx} className="text-[9px] bg-emerald-50 border border-emerald-200/80 text-emerald-800 px-1.5 py-0.5 rounded font-bold">
+                                🛠️ {opt.groupName}: {opt.name}{opt.price > 0 ? ` (+${formatPrice(opt.price)})` : ''}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                         
                         {/* Selected Extras list */}
                         {entry.selectedExtras && entry.selectedExtras.length > 0 && (
@@ -2364,7 +2736,9 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
               </div>
               <div className="p-5 sm:p-6 bg-slate-50 border-t border-slate-200 space-y-3">
                 <div className="flex justify-between items-baseline">
-                  <span className="text-xs font-black text-slate-700 uppercase tracking-wider">Total a Pagar:</span>
+                  <span className="text-xs font-black text-slate-700 uppercase tracking-wider">
+                    {qrTable ? 'Total de Esta Ronda:' : 'Total a Pagar:'}
+                  </span>
                   <div className="text-right">
                     <span className="text-xl font-black text-slate-950">{formatPrice(grandTotalUSD)}</span>
                     <span className="text-xs text-slate-500 font-bold ml-2">{formatBs(toBolivares(grandTotalUSD))}</span>
@@ -2378,13 +2752,14 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                       alert(`El pedido mínimo para delivery es de ${formatPrice(minDeliveryOrderAmount)}. Te faltan ${formatPrice(deliveryMinimumDeficit)} en productos.`);
                       return;
                     }
+                    setQrSubmitError(null);
                     setIsOrdering(true);
                   }}
                   style={{ backgroundColor: brandColor, color: '#ffffff' }}
                   className="w-full text-white p-4 sm:p-5 rounded-2xl font-bold text-sm flex justify-center items-center gap-2 hover:scale-[1.01] transition-transform disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shadow-lg"
                 >
                   {qrTable 
-                    ? (settings?.qrOrderingEnabled === false ? 'Pedidos QR Desactivados' : `Confirmar Orden en Mesa ${qrTable.number}`) 
+                    ? (settings?.qrOrderingEnabled === false ? 'Pedidos QR Desactivados' : `Enviar Ronda a Cocina (Mesa ${qrTable.number})`) 
                     : isBelowDeliveryMinimum
                       ? `Mínimo Delivery: ${formatPrice(minDeliveryOrderAmount)} (Faltan ${formatPrice(deliveryMinimumDeficit)})`
                       : 'Proceder al Pago'} <ArrowRight size={18} />
@@ -2395,7 +2770,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
       )}
 
       {/* CHECKOUT FLOW WIZARD INLINE VIEW */}
-      {!submittedVoucher && !sharingItem && !isStaffLoginOpen && isOrdering && (
+      {!submittedVoucher && !qrPreBillData && !sharingItem && !isStaffLoginOpen && isOrdering && (
         <motion.div
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
@@ -2405,17 +2780,20 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
             <div className="flex items-center gap-3">
               <button
                 type="button"
-                onClick={() => setIsOrdering(false)}
+                onClick={() => {
+                  setQrSubmitError(null);
+                  setIsOrdering(false);
+                }}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
               >
                 <ArrowLeft size={14} /> Volver
               </button>
               <div>
                 <h3 className="text-lg sm:text-xl font-black tracking-tight text-slate-900">
-                  {qrTable ? `Mesa ${qrTable.number} - Enviar a Cocina` : 'Formulario de Pago'}
+                  {qrTable ? `Mesa ${qrTable.number} - Enviar Ronda a Cocina` : 'Formulario de Pago'}
                 </h3>
                 <p className="text-xs text-slate-400">
-                  {qrTable ? 'Ingresa tu nombre para procesar tu orden.' : 'Completa tus datos de envío y pago.'}
+                  {qrTable ? 'Tu mesa seguirá abierta para seguir pidiendo cuando desees.' : 'Completa tus datos de envío y pago.'}
                 </p>
               </div>
             </div>
@@ -2424,9 +2802,30 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
           <div className="bg-white rounded-3xl border border-slate-200/80 p-5 sm:p-6 space-y-5 text-slate-900">
 
               {qrTable ? (
-                /* Streamlined Dine-in QR Checkout */
-                <div className="space-y-6">
-                  <div className="space-y-4">
+                /* Streamlined Dine-in QR Kitchen Dispatch */
+                <div className="space-y-5">
+                  <div className="bg-indigo-50/70 border border-indigo-100 rounded-2xl p-3.5 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-indigo-800">
+                        Platillos de esta ronda ({cart.reduce((sum, c) => sum + c.qty, 0)})
+                      </span>
+                      <span className="text-[10px] font-extrabold bg-white text-indigo-700 px-2 py-0.5 rounded-full border border-indigo-200">
+                        Mesa Abierta
+                      </span>
+                    </div>
+                    <div className="space-y-1 max-h-36 overflow-y-auto pr-1">
+                      {cart.map((entry, idx) => (
+                        <div key={idx} className="flex items-center justify-between text-xs text-slate-800">
+                          <span className="truncate pr-2 font-semibold">
+                            {entry.qty}x {entry.item.name}{entry.selectedVariant ? ` (${entry.selectedVariant.name})` : ''}
+                          </span>
+                          <span className="font-bold shrink-0">{formatPrice(getCartEntryPrice(entry) * entry.qty)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
                     <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400">
                       Identificación del Comensal
                     </label>
@@ -2440,19 +2839,36 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                         className="w-full pl-12 pr-4 py-4 bg-slate-50 border border-slate-100 rounded-2xl outline-none focus:border-black transition-colors text-sm font-medium"
                       />
                     </div>
-                    <p className="text-[11px] text-slate-400 leading-relaxed">
-                      💡 Tu pedido se enviará en tiempo real directo a las pantallas de cocina. Al finalizar tu consumo podrás pagar directamente con el mesero o en caja.
+                    <p className="text-[11px] text-slate-500 leading-relaxed">
+                      💡 Esta ronda va directo a cocina y se suma a la cuenta abierta de la Mesa {qrTable.number}. Al terminar podrás pagar todo junto con el mesero o en caja.
                     </p>
                   </div>
 
-                  <div className="border-t border-slate-100 pt-6">
-                    <div className="flex justify-between items-center mb-6">
-                      <span className="text-xs font-bold text-slate-400 uppercase tracking-widest">Total de la Orden</span>
+                  {qrSubmitError && (
+                    <div className="bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold rounded-2xl p-3">
+                      {qrSubmitError}
+                    </div>
+                  )}
+
+                  <div className="border-t border-slate-100 pt-5 space-y-4">
+                    <div className="flex justify-between items-center">
+                      <span className="text-xs font-bold text-slate-500 uppercase tracking-widest">Total de Esta Ronda</span>
                       <div className="text-right">
-                        <span className="block text-2xl font-black">{formatPrice(cartTotal)}</span>
-                        <span className="block text-xs text-slate-500 font-bold">{formatBs(toBolivares(cartTotal))}</span>
+                        <span className="block text-2xl font-black">{formatPrice(grandTotalUSD)}</span>
+                        <span className="block text-xs text-slate-500 font-bold">{formatBs(toBolivares(grandTotalUSD))}</span>
                       </div>
                     </div>
+
+                    {activeTableOrders.length > 0 && (
+                      <div className="bg-slate-50 border border-slate-200/70 rounded-2xl px-4 py-2.5 flex items-center justify-between text-xs">
+                        <span className="text-slate-600 font-semibold">
+                          Consumo previo ({formatPrice(tableTotalUSD)}) + esta ronda:
+                        </span>
+                        <span className="font-black text-slate-900">
+                          {formatPrice(tableTotalUSD + grandTotalUSD)}
+                        </span>
+                      </div>
+                    )}
 
                     <button 
                       onClick={submitOrder}
@@ -2700,136 +3116,85 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                     )}
                   </div>
 
-                  {/* 2. Payment Selector */}
+                  {/* 2. Payment Selector (Synced strictly with enabled settings.paymentMethodsList) */}
                   <div className="space-y-4 mb-6">
                     <h4 className="font-bold text-xs uppercase tracking-widest text-slate-400">Método de Pago</h4>
                     <div className={`grid gap-3 ${
-                      [
-                        (settings as any)?.paymentMethods?.pagoMovil !== false,
-                        (settings as any)?.paymentMethods?.zelle !== false,
-                        (settings as any)?.paymentMethods?.cash !== false,
-                        isCopMethodEnabled
-                      ].filter(Boolean).length >= 4 ? 'grid-cols-2 sm:grid-cols-4' :
-                      [
-                        (settings as any)?.paymentMethods?.pagoMovil !== false,
-                        (settings as any)?.paymentMethods?.zelle !== false,
-                        (settings as any)?.paymentMethods?.cash !== false,
-                        isCopMethodEnabled
-                      ].filter(Boolean).length === 3 ? 'grid-cols-3' : 
-                      [
-                        (settings as any)?.paymentMethods?.pagoMovil !== false,
-                        (settings as any)?.paymentMethods?.zelle !== false,
-                        (settings as any)?.paymentMethods?.cash !== false,
-                        isCopMethodEnabled
-                      ].filter(Boolean).length === 2 ? 'grid-cols-2' : 'grid-cols-1'
+                      availableClientPaymentMethods.length >= 4 ? 'grid-cols-2 sm:grid-cols-4' :
+                      availableClientPaymentMethods.length === 3 ? 'grid-cols-3' :
+                      availableClientPaymentMethods.length === 2 ? 'grid-cols-2' : 'grid-cols-1'
                     }`}>
-                      {(settings as any)?.paymentMethods?.pagoMovil !== false && (
-                        <button 
-                          type="button"
-                          onClick={() => setPaymentMethod('pagomovil')}
-                          style={paymentMethod === 'pagomovil' ? { backgroundColor: brandColor, borderColor: brandColor, color: '#ffffff' } : undefined}
-                          className={`p-4 rounded-2xl border text-center transition-all flex flex-col items-center gap-1.5 cursor-pointer ${
-                            paymentMethod === 'pagomovil' 
-                              ? 'text-white shadow-lg' 
-                              : 'bg-slate-50 text-slate-500 border-slate-100 hover:bg-slate-100'
-                          }`}
-                        >
-                          <span>📱</span>
-                          <span className="font-bold text-xs">Pago Móvil</span>
-                        </button>
-                      )}
-
-                      {(settings as any)?.paymentMethods?.zelle !== false && (
-                        <button 
-                          type="button"
-                          onClick={() => setPaymentMethod('zelle')}
-                          style={paymentMethod === 'zelle' ? { backgroundColor: brandColor, borderColor: brandColor, color: '#ffffff' } : undefined}
-                          className={`p-4 rounded-2xl border text-center transition-all flex flex-col items-center gap-1.5 cursor-pointer ${
-                            paymentMethod === 'zelle' 
-                              ? 'text-white shadow-lg' 
-                              : 'bg-slate-50 text-slate-500 border-slate-100 hover:bg-slate-100'
-                          }`}
-                        >
-                          <span>📧</span>
-                          <span className="font-bold text-xs">Zelle</span>
-                        </button>
-                      )}
-
-                      {(settings as any)?.paymentMethods?.cash !== false && (
-                        <button 
-                          type="button"
-                          onClick={() => setPaymentMethod('cash')}
-                          style={paymentMethod === 'cash' ? { backgroundColor: brandColor, borderColor: brandColor, color: '#ffffff' } : undefined}
-                          className={`p-4 rounded-2xl border text-center transition-all flex flex-col items-center gap-1.5 cursor-pointer ${
-                            paymentMethod === 'cash' 
-                              ? 'text-white shadow-lg' 
-                              : 'bg-slate-50 text-slate-500 border-slate-100 hover:bg-slate-100'
-                          }`}
-                        >
-                          <span>💵</span>
-                          <span className="font-bold text-xs">Efectivo</span>
-                        </button>
-                      )}
-
-                      {isCopMethodEnabled && (
-                        <button 
-                          type="button"
-                          onClick={() => setPaymentMethod('pesos_cop')}
-                          style={paymentMethod === 'pesos_cop' ? { backgroundColor: brandColor, borderColor: brandColor, color: '#ffffff' } : undefined}
-                          className={`p-4 rounded-2xl border text-center transition-all flex flex-col items-center gap-1.5 cursor-pointer ${
-                            paymentMethod === 'pesos_cop' 
-                              ? 'text-white shadow-lg' 
-                              : 'bg-slate-50 text-slate-500 border-slate-100 hover:bg-slate-100'
-                          }`}
-                        >
-                          <span>🇨🇴</span>
-                          <span className="font-bold text-xs">Pesos (COP)</span>
-                        </button>
-                      )}
+                      {availableClientPaymentMethods.map((m: any) => {
+                        const norm = normalizeMethodCode(m.id);
+                        const isSelected = paymentMethod === m.id;
+                        const icon = norm === 'pago_movil' ? '📱'
+                          : norm === 'zelle' ? '📧'
+                          : norm === 'cash' || norm === 'efectivo_bs' ? '💵'
+                          : norm === 'pesos_cop' ? '🇨🇴'
+                          : norm === 'binance' ? '🪙'
+                          : norm === 'punto' ? '💳'
+                          : '🏦';
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => setPaymentMethod(m.id)}
+                            style={isSelected ? { backgroundColor: brandColor, borderColor: brandColor, color: '#ffffff' } : undefined}
+                            className={`p-4 rounded-2xl border text-center transition-all flex flex-col items-center gap-1.5 cursor-pointer ${
+                              isSelected
+                                ? 'text-white shadow-lg'
+                                : 'bg-slate-50 text-slate-500 border-slate-100 hover:bg-slate-100'
+                            }`}
+                          >
+                            <span>{icon}</span>
+                            <span className="font-bold text-xs">{m.name}</span>
+                          </button>
+                        );
+                      })}
                     </div>
 
                     {/* Account Details Box */}
                     <div className="p-4 bg-indigo-50 border border-indigo-100 rounded-2xl text-xs text-indigo-950 flex gap-2">
                       <Info size={16} className="text-indigo-600 shrink-0" />
                       <div>
-                        {paymentMethod === 'pagomovil' && (
+                        {normClientMethod === 'pago_movil' && (
                           <div className="space-y-1">
-                            <span className="font-bold block">Datos de Pago Móvil:</span>
-                            <span>Banco: <strong className="text-indigo-700">{settings?.pagoMovilBanco || 'Banesco'}</strong></span><br />
-                            <span>Teléfono: <strong className="text-indigo-700">{settings?.pagoMovilPhone || '0412-1234567'}</strong></span><br />
-                            <span>Cédula/RIF: <strong className="text-indigo-700">{settings?.pagoMovilId || 'V-12345678'}</strong></span><br />
+                            <span className="font-bold block">Datos de {selectedClientMethodObj?.name || 'Pago Móvil'}:</span>
+                            <span>Banco: <strong className="text-indigo-700">{selectedClientMethodObj?.details?.bank || settings?.pagoMovilBanco || 'Banesco'}</strong></span><br />
+                            <span>Teléfono: <strong className="text-indigo-700">{selectedClientMethodObj?.details?.phone || settings?.pagoMovilPhone || '0412-1234567'}</strong></span><br />
+                            <span>Cédula/RIF: <strong className="text-indigo-700">{selectedClientMethodObj?.details?.idNumber || selectedClientMethodObj?.details?.accountHolder || settings?.pagoMovilId || 'V-12345678'}</strong></span><br />
                             <span className="text-slate-400 block mt-1 font-mono">Monto a Transferir: <strong className="text-black">{formatBs(toBolivares(grandTotalUSD))}</strong></span>
                           </div>
                         )}
-                        {paymentMethod === 'zelle' && (
+                        {normClientMethod === 'zelle' && (
                           <div className="space-y-1">
-                            <span className="font-bold block">Datos de Zelle:</span>
-                            <span>Correo: <strong className="text-indigo-700">{settings?.zelleEmail || 'pagos@bistroflow.com'}</strong></span><br />
-                            <span>Beneficiario: <strong className="text-indigo-700">{settings?.zelleName || 'BistroFlow SL'}</strong></span><br />
+                            <span className="font-bold block">Datos de {selectedClientMethodObj?.name || 'Zelle'}:</span>
+                            <span>Correo: <strong className="text-indigo-700">{selectedClientMethodObj?.details?.email || settings?.zelleEmail || 'pagos@bistroflow.com'}</strong></span><br />
+                            <span>Beneficiario: <strong className="text-indigo-700">{selectedClientMethodObj?.details?.accountHolder || settings?.zelleName || 'BistroFlow SL'}</strong></span><br />
                             <span className="text-slate-400 block mt-1 font-mono">Monto a Transferir: <strong className="text-black">{formatPrice(grandTotalUSD)}</strong></span>
                           </div>
                         )}
-                        {paymentMethod === 'cash' && (
+                        {isCashUSDMethod && (
                           <div className="space-y-1">
                             <span className="font-bold block">{deliveryType === 'delivery' ? 'Pago Contra Entrega (Efectivo):' : 'Pago al Retirar (Efectivo):'}</span>
                             <span>Prepara el monto exacto para dárselo al {deliveryType === 'delivery' ? 'repartidor' : 'cajero'} cuando {deliveryType === 'delivery' ? 'llegue tu pedido' : 'vengas a retirar'}.</span><br />
                             <span className="font-semibold block mt-1">Total: {formatPrice(grandTotalUSD)} ({formatBs(toBolivares(grandTotalUSD))})</span>
                           </div>
                         )}
-                        {paymentMethod === 'pesos_cop' && (
+                        {isCopMethodSelected && (
                           <div className="space-y-1">
                             <span className="font-bold block">🇨🇴 Pago en Pesos Colombianos (COP):</span>
-                            {copMethodConfig?.details?.bank && (
-                              <><span>Banco / Canal: <strong className="text-indigo-700">{copMethodConfig.details.bank}</strong></span><br /></>
+                            {selectedClientMethodObj?.details?.bank && (
+                              <><span>Banco / Canal: <strong className="text-indigo-700">{selectedClientMethodObj.details.bank}</strong></span><br /></>
                             )}
-                            {copMethodConfig?.details?.phone && (
-                              <><span>Cuenta / Nequi / Teléfono: <strong className="text-indigo-700">{copMethodConfig.details.phone}</strong></span><br /></>
+                            {selectedClientMethodObj?.details?.phone && (
+                              <><span>Cuenta / Nequi / Teléfono: <strong className="text-indigo-700">{selectedClientMethodObj.details.phone}</strong></span><br /></>
                             )}
-                            {copMethodConfig?.details?.holderName && (
-                              <><span>Titular: <strong className="text-indigo-700">{copMethodConfig.details.holderName}</strong></span><br /></>
+                            {selectedClientMethodObj?.details?.holderName && (
+                              <><span>Titular: <strong className="text-indigo-700">{selectedClientMethodObj.details.holderName}</strong></span><br /></>
                             )}
-                            {copMethodConfig?.details?.notes && (
-                              <span className="text-indigo-900 block">{copMethodConfig.details.notes}</span>
+                            {selectedClientMethodObj?.details?.notes && (
+                              <span className="text-indigo-900 block">{selectedClientMethodObj.details.notes}</span>
                             )}
                             <span className="text-slate-500 block mt-1 font-mono">
                               Tasa aplicada: <strong>1 {currencySymbol} = {copRate.toLocaleString('es-CO')} COP</strong>
@@ -2839,10 +3204,31 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                             </span>
                           </div>
                         )}
+                        {!['pago_movil', 'zelle', 'cash', 'pesos_cop'].includes(normClientMethod) && (
+                          <div className="space-y-1">
+                            <span className="font-bold block">Datos de {selectedClientMethodObj?.name || paymentMethod}:</span>
+                            {selectedClientMethodObj?.details?.bank && (
+                              <><span>Banco / Plataforma: <strong className="text-indigo-700">{selectedClientMethodObj.details.bank}</strong></span><br /></>
+                            )}
+                            {selectedClientMethodObj?.details?.phone && (
+                              <><span>Teléfono / Cuenta: <strong className="text-indigo-700 font-mono">{selectedClientMethodObj.details.phone}</strong></span><br /></>
+                            )}
+                            {selectedClientMethodObj?.details?.email && (
+                              <><span>Correo / Usuario: <strong className="text-indigo-700 font-mono">{selectedClientMethodObj.details.email}</strong></span><br /></>
+                            )}
+                            {selectedClientMethodObj?.details?.accountHolder && (
+                              <><span>Titular: <strong className="text-indigo-700">{selectedClientMethodObj.details.accountHolder}</strong></span><br /></>
+                            )}
+                            {selectedClientMethodObj?.details?.notes && (
+                              <span className="text-indigo-900 block">{selectedClientMethodObj.details.notes}</span>
+                            )}
+                            <span className="font-semibold block mt-1">Total: {formatPrice(grandTotalUSD)} ({formatBs(toBolivares(grandTotalUSD))})</span>
+                          </div>
+                        )}
                       </div>
                     </div>
 
-                    {paymentMethod === 'cash' && (
+                    {isCashUSDMethod && (
                       <DivisaCashCalculator
                         totalUSD={grandTotalUSD}
                         currentRateBs={currentRateBs}
@@ -2860,6 +3246,17 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                         onChangeVueltoIdNumber={setVueltoIdNumber}
                         vueltoRef={vueltoRef}
                         onChangeVueltoRef={setVueltoRef}
+                        isCopEnabled={isCopMethodEnabled}
+                        availableMethods={availableClientPaymentMethods}
+                        financeAccounts={activeFinanceAccounts}
+                        changePaymentMethodId={changePaymentMethodId}
+                        onChangePaymentMethodId={(id, name) => {
+                          setChangePaymentMethodId(id);
+                          setChangePaymentMethodName(name || '');
+                        }}
+                        showAccountPicker={false}
+                        allowAbono={false}
+                        businessDefaultBank={settings?.pagoMovilBanco}
                       />
                     )}
 
@@ -3008,7 +3405,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
       )}
 
       {/* SECURE ENTERPRISE STAFF PORTAL INLINE VIEW */}
-      {!submittedVoucher && !sharingItem && isStaffLoginOpen && (
+      {!submittedVoucher && !qrPreBillData && !sharingItem && isStaffLoginOpen && (
         <motion.div
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
@@ -3283,7 +3680,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
       )}
 
       {/* PLATILLO DETAIL INLINE VIEW */}
-      {!submittedVoucher && !sharingItem && !isStaffLoginOpen && !isOrdering && !isCartOpen && !(isTrackerDrawerOpen && trackedSession) && selectedItem && (
+      {!submittedVoucher && !qrPreBillData && !sharingItem && !isStaffLoginOpen && !isOrdering && !isCartOpen && !(isTrackerDrawerOpen && trackedSession) && selectedItem && (
         <motion.div
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
@@ -3292,7 +3689,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
           <div className="flex items-center justify-between gap-4 bg-white px-5 py-4 rounded-2xl border border-slate-200/80 shadow-xs text-slate-900">
             <button
               type="button"
-              onClick={() => setSelectedItem(null)}
+              onClick={() => { setSelectedItem(null); setSelectedVariant(null); }}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
             >
               <ArrowLeft size={14} /> Volver al Menú
@@ -3318,14 +3715,38 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                   </h3>
                   
                   {/* Prices */}
-                  <div className="flex items-baseline gap-3 mt-2">
-                    <span className="font-black text-2xl text-black">
-                      {formatPrice(selectedItem.price)}
-                    </span>
-                    <span className="text-sm text-slate-400 font-semibold">
-                      {formatBs(toBolivares(selectedItem.price))}
-                    </span>
-                  </div>
+                  {(() => {
+                    const liveCustomPrice = (selectedItem.isCustomizable && selectedItem.customGroups)
+                      ? selectedItem.customGroups.reduce((acc, grp) => {
+                          const ids = selectedCustomChoices[grp.id] || [];
+                          return acc + ids.reduce((s, id) => {
+                            const opt = grp.options.find(o => o.id === id);
+                            return s + (opt ? Number(opt.price) || 0 : 0);
+                          }, 0);
+                        }, 0)
+                      : 0;
+                    const liveUnitPrice = (selectedVariant ? selectedVariant.price : selectedItem.price) + liveCustomPrice;
+                    return (
+                      <div className="flex items-baseline gap-3 mt-2 flex-wrap">
+                        <span className="font-black text-2xl text-black">
+                          {formatPrice(liveUnitPrice)}
+                        </span>
+                        <span className="text-sm text-slate-400 font-semibold">
+                          {formatBs(toBolivares(liveUnitPrice))}
+                        </span>
+                        {selectedVariant && (
+                          <span className="text-[11px] font-black text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 rounded-lg">
+                            Opción: {selectedVariant.name}
+                          </span>
+                        )}
+                        {selectedItem.isCustomizable && selectedItem.customGroups && selectedItem.customGroups.length > 0 && (
+                          <span className="text-[11px] font-black text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-lg">
+                            🛠️ Armable
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* Custom category-based Description */}
@@ -3374,48 +3795,271 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                   return null;
                 })()}
 
-                {/* Personalizar Platillo */}
-                {selectedItem.recipe && selectedItem.recipe.length > 0 && (
-                  <div className="mb-6 p-4 bg-slate-50 border border-slate-100/60 rounded-2xl">
-                    <h5 className="font-bold text-xs text-slate-800 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-                      <span>🍔</span> Personalizar ingredientes
-                    </h5>
-                    <p className="text-[10px] text-slate-400 mb-3">
-                      Quita los ingredientes que no desees en tu preparación:
+                {/* Selección de Variantes (Tamaños / Proteínas) */}
+                {selectedItem.variants && selectedItem.variants.length > 0 && (
+                  <div className="mb-6 p-4 bg-indigo-50/60 border border-indigo-200/80 rounded-2xl">
+                    <div className="flex items-center justify-between mb-2">
+                      <h5 className="font-black text-xs text-indigo-950 uppercase tracking-wider flex items-center gap-1.5">
+                        <span>📏</span> Tamaño / Opción del Platillo
+                      </h5>
+                      <span className="text-[10px] font-black text-indigo-700 bg-indigo-100 px-2 py-0.5 rounded-full">
+                        {selectedItem.variants.length} opciones
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-slate-500 mb-3">
+                      Elige tu opción preferida para actualizar el precio exacto:
                     </p>
-                    <div className="grid grid-cols-2 gap-2">
-                      {selectedItem.recipe.map((ri) => {
-                        const ing = ingredients.find(i => i.id === ri.ingredientId);
-                        if (!ing) return null;
-                        const isExcluded = excludedIds.includes(ri.ingredientId);
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {selectedItem.variants.map((v) => {
+                        const isSelected = selectedVariant?.id === v.id;
+                        const variantStock = getVariantStockAlert(selectedItem, v, ingredients);
+                        const variantOut = variantStock.status === 'out_of_stock';
                         return (
-                          <label 
-                            key={ri.ingredientId} 
-                            className={`flex items-center gap-2 p-2 rounded-xl border cursor-pointer select-none transition-all ${
-                              isExcluded 
-                                ? 'bg-rose-50/40 border-rose-100 text-slate-400 line-through' 
-                                : 'bg-white border-slate-100 text-slate-700 hover:bg-slate-50'
+                          <button
+                            key={v.id}
+                            type="button"
+                            disabled={variantOut}
+                            onClick={() => {
+                              setSelectedVariant(v);
+                              setExcludedIds([]);
+                            }}
+                            className={`flex items-center justify-between p-3 rounded-xl border-2 text-left transition-all ${
+                              variantOut
+                                ? 'bg-slate-100 border-slate-200 text-slate-400 opacity-60 cursor-not-allowed'
+                                : isSelected
+                                  ? 'bg-indigo-600 border-indigo-600 text-white shadow-md cursor-pointer'
+                                  : 'bg-white border-indigo-100 text-slate-800 hover:border-indigo-300 cursor-pointer'
                             }`}
                           >
-                            <input 
-                              type="checkbox"
-                              checked={!isExcluded}
-                              onChange={() => {
-                                if (isExcluded) {
-                                  setExcludedIds(prev => prev.filter(id => id !== ri.ingredientId));
-                                } else {
-                                  setExcludedIds(prev => [...prev, ri.ingredientId]);
-                                }
-                              }}
-                              className="accent-black rounded border-slate-300 w-3.5 h-3.5"
-                            />
-                            <span className="text-xs font-semibold">{ing.name}</span>
-                          </label>
+                            <div className="flex items-center gap-2 min-w-0 pr-2">
+                              <div className={`w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                                isSelected ? 'border-white bg-white' : 'border-slate-300 bg-white'
+                              }`}>
+                                {isSelected && <div className="w-2 h-2 rounded-full bg-indigo-600" />}
+                              </div>
+                              <div className="min-w-0">
+                                <span className={`block text-xs font-black truncate ${isSelected ? 'text-white' : 'text-slate-900'}`}>
+                                  {v.name}
+                                </span>
+                                {variantOut ? (
+                                  <span className="text-[9px] font-bold text-rose-500 block">Agotado</span>
+                                ) : variantStock.status === 'low_stock' ? (
+                                  <span className={`text-[9px] font-bold block ${isSelected ? 'text-amber-200' : 'text-amber-600'}`}>
+                                    {variantStock.text}
+                                  </span>
+                                ) : null}
+                              </div>
+                            </div>
+                            <div className="text-right shrink-0">
+                              <span className={`font-mono text-xs font-black block ${isSelected ? 'text-white' : 'text-indigo-700'}`}>
+                                {formatPrice(v.price)}
+                              </span>
+                              <span className={`font-mono text-[9px] block ${isSelected ? 'text-indigo-100' : 'text-slate-400'}`}>
+                                {formatBs(toBolivares(v.price))}
+                              </span>
+                            </div>
+                          </button>
                         );
                       })}
                     </div>
                   </div>
                 )}
+
+                {/* Plato Armable: Pasos de Elección */}
+                {selectedItem.isCustomizable && selectedItem.customGroups && selectedItem.customGroups.length > 0 && (
+                  <div className="mb-6 space-y-4">
+                    <div className="p-3 bg-emerald-50 border border-emerald-200/80 rounded-2xl flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <span className="text-base">🛠️</span>
+                        <div>
+                          <span className="text-xs font-black text-emerald-950 uppercase tracking-wider block">
+                            Plato Armable a tu Gusto
+                          </span>
+                          <span className="text-[10px] text-emerald-800">
+                            Completa los {selectedItem.customGroups.length} pasos de selección para tu preparación.
+                          </span>
+                        </div>
+                      </div>
+                      <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-emerald-200 text-emerald-900">
+                        {selectedItem.customGroups.length} Pasos
+                      </span>
+                    </div>
+
+                    {selectedItem.customGroups.map((group, gIdx) => {
+                      const selectedIds = selectedCustomChoices[group.id] || [];
+                      const minReq = group.min || 0;
+                      const maxPerm = group.max || 1;
+                      const isComplete = selectedIds.length >= minReq && selectedIds.length <= maxPerm;
+
+                      return (
+                        <div
+                          key={group.id || gIdx}
+                          className={`p-4 rounded-2xl border-2 transition-all ${
+                            isComplete
+                              ? 'bg-slate-50/60 border-slate-200/80'
+                              : 'bg-emerald-50/30 border-emerald-300'
+                          }`}
+                        >
+                          {/* Group header */}
+                          <div className="flex items-center justify-between gap-2 mb-2">
+                            <div className="flex items-center gap-2">
+                              <span className="w-5 h-5 rounded-full bg-emerald-600 text-white font-mono font-bold text-[11px] flex items-center justify-center shrink-0">
+                                {gIdx + 1}
+                              </span>
+                              <h5 className="font-black text-xs text-slate-900 uppercase tracking-wider">
+                                {group.name}
+                              </h5>
+                            </div>
+
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                isComplete
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-amber-100 text-amber-900'
+                              }`}
+                            >
+                              {selectedIds.length} de {minReq === maxPerm ? `${minReq}` : `${minReq}-${maxPerm}`} elegidos
+                            </span>
+                          </div>
+
+                          <p className="text-[10px] text-slate-500 mb-3">
+                            {minReq === maxPerm
+                              ? `Elige exactamente ${minReq} opción(es):`
+                              : `Elige mínimo ${minReq} y hasta ${maxPerm} opción(es):`}
+                          </p>
+
+                          {/* Options grid */}
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {group.options.map(opt => {
+                              const isSelected = selectedIds.includes(opt.id);
+                              const optStock = getCustomOptionStockAlert(opt, ingredients);
+                              const isOut = optStock.status === 'out_of_stock';
+
+                              return (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  disabled={isOut}
+                                  onClick={() => {
+                                    setSelectedCustomChoices(prev => {
+                                      const current = prev[group.id] || [];
+                                      if (isSelected) {
+                                        return { ...prev, [group.id]: current.filter(id => id !== opt.id) };
+                                      }
+                                      if (maxPerm === 1) {
+                                        return { ...prev, [group.id]: [opt.id] };
+                                      }
+                                      if (current.length < maxPerm) {
+                                        return { ...prev, [group.id]: [...current, opt.id] };
+                                      }
+                                      return prev;
+                                    });
+                                  }}
+                                  className={`flex items-center justify-between p-3 rounded-xl border-2 text-left transition-all ${
+                                    isOut
+                                      ? 'bg-slate-100 border-slate-200 text-slate-400 opacity-60 cursor-not-allowed'
+                                      : isSelected
+                                      ? 'bg-emerald-600 border-emerald-600 text-white shadow-xs cursor-pointer'
+                                      : 'bg-white border-slate-200/80 text-slate-800 hover:border-emerald-300 cursor-pointer'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2 min-w-0 pr-2">
+                                    <div
+                                      className={`w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                                        isSelected ? 'border-white bg-white' : 'border-slate-300 bg-white'
+                                      }`}
+                                    >
+                                      {isSelected && <div className="w-2 h-2 rounded-full bg-emerald-600" />}
+                                    </div>
+                                    <div className="min-w-0">
+                                      <span
+                                        className={`block text-xs font-bold truncate ${
+                                          isSelected ? 'text-white' : 'text-slate-900'
+                                        }`}
+                                      >
+                                        {opt.name}
+                                      </span>
+                                      {isOut ? (
+                                        <span className="text-[9px] font-bold text-rose-500 block">
+                                          Agotado
+                                        </span>
+                                      ) : optStock.status === 'low_stock' ? (
+                                        <span
+                                          className={`text-[9px] font-bold block ${
+                                            isSelected ? 'text-amber-200' : 'text-amber-600'
+                                          }`}
+                                        >
+                                          {optStock.text}
+                                        </span>
+                                      ) : null}
+                                    </div>
+                                  </div>
+
+                                  <div className="text-right shrink-0">
+                                    <span
+                                      className={`font-mono text-xs font-black block ${
+                                        isSelected ? 'text-white' : 'text-emerald-700'
+                                      }`}
+                                    >
+                                      {opt.price > 0 ? `+${formatPrice(opt.price)}` : 'Incluido'}
+                                    </span>
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Personalizar Platillo */}
+                {(() => {
+                  const effectiveRecipe = getEffectiveRecipeForVariant(selectedItem, selectedVariant);
+                  if (!effectiveRecipe || effectiveRecipe.length === 0) return null;
+                  return (
+                    <div className="mb-6 p-4 bg-slate-50 border border-slate-100/60 rounded-2xl">
+                      <h5 className="font-bold text-xs text-slate-800 uppercase tracking-wider mb-2 flex items-center gap-1.5">
+                        <span>🍔</span> Personalizar ingredientes
+                      </h5>
+                      <p className="text-[10px] text-slate-400 mb-3">
+                        Quita los ingredientes que no desees en tu preparación:
+                      </p>
+                      <div className="grid grid-cols-2 gap-2">
+                        {effectiveRecipe.map((ri) => {
+                          const ing = ingredients.find(i => i.id === ri.ingredientId);
+                          if (!ing) return null;
+                          const isExcluded = excludedIds.includes(ri.ingredientId);
+                          return (
+                            <label 
+                              key={ri.ingredientId} 
+                              className={`flex items-center gap-2 p-2 rounded-xl border cursor-pointer select-none transition-all ${
+                                isExcluded 
+                                  ? 'bg-rose-50/40 border-rose-100 text-slate-400 line-through' 
+                                  : 'bg-white border-slate-100 text-slate-700 hover:bg-slate-50'
+                              }`}
+                            >
+                              <input 
+                                type="checkbox"
+                                checked={!isExcluded}
+                                onChange={() => {
+                                  if (isExcluded) {
+                                    setExcludedIds(prev => prev.filter(id => id !== ri.ingredientId));
+                                  } else {
+                                    setExcludedIds(prev => [...prev, ri.ingredientId]);
+                                  }
+                                }}
+                                className="accent-black rounded border-slate-300 w-3.5 h-3.5"
+                              />
+                              <span className="text-xs font-semibold">{ing.name}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* Ingredientes Extras */}
                 {selectedItem.extras && selectedItem.extras.length > 0 && (
@@ -3530,47 +4174,98 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                   </button>
 
                   {/* Add with custom Qty button */}
-                  <button 
-                    disabled={!getMenuItemAvailability(selectedItem).isAvailable || !isRestaurantOpen || (qrTable !== null && settings?.qrOrderingEnabled === false)}
-                    onClick={() => {
-                      const finalExclusions = excludedIds.map(id => ingredients.find(ing => ing.id === id)?.name).filter(Boolean);
-                      const exclusionsText = finalExclusions.length > 0 ? `SIN: ${finalExclusions.join(', ')}` : '';
-                      const finalNote = [exclusionsText, extraNote.trim()].filter(Boolean).join(' | ');
+                  {(() => {
+                    const activeStock = selectedVariant
+                      ? getVariantStockAlert(selectedItem, selectedVariant, ingredients)
+                      : getMenuItemStockAlert(selectedItem, ingredients);
+                    const variantOut = activeStock.status === 'out_of_stock';
 
-                      addToCart(selectedItem, modalQty, finalNote, excludedIds, selectedExtras);
-                      setSelectedItem(null);
-                    }}
-                    style={(!getMenuItemAvailability(selectedItem).isAvailable || !isRestaurantOpen || (qrTable !== null && settings?.qrOrderingEnabled === false)) ? undefined : { backgroundColor: brandColor, color: '#ffffff' }}
-                    className={`flex-1 rounded-2xl py-3.5 px-4 font-black text-xs sm:text-sm flex items-center justify-center gap-2 transition-transform hover:scale-[1.01] shadow-lg cursor-pointer ${
-                      (!getMenuItemAvailability(selectedItem).isAvailable || !isRestaurantOpen || (qrTable !== null && settings?.qrOrderingEnabled === false))
-                        ? 'bg-slate-200 text-slate-400 cursor-not-allowed shadow-none'
-                        : 'text-white shadow-xs'
-                    }`}
-                  >
-                    <ShoppingBag size={16} />
-                    <span className="truncate">
-                      {!isRestaurantOpen 
-                        ? 'Tienda Cerrada' 
-                        : !getMenuItemAvailability(selectedItem).isAvailable 
-                          ? 'Inactivo por Horario' 
-                          : (qrTable !== null && settings?.qrOrderingEnabled === false)
-                            ? 'Pedidos Inhabilitados'
-                            : 'Agregar al Pedido'}
-                    </span>
-                    {getMenuItemAvailability(selectedItem).isAvailable && isRestaurantOpen && (qrTable === null || settings?.qrOrderingEnabled !== false) && (
-                      <>
-                        <span className="opacity-40 font-normal">|</span>
-                        <span>${(getCartEntryPrice({ item: selectedItem, selectedExtras }) * modalQty).toFixed(2)}</span>
-                      </>
-                    )}
-                  </button>
+                    // Check custom groups completeness
+                    let missingCustomGroup: string | null = null;
+                    if (selectedItem.isCustomizable && selectedItem.customGroups) {
+                      for (const grp of selectedItem.customGroups) {
+                        const count = (selectedCustomChoices[grp.id] || []).length;
+                        if (count < (grp.min || 0)) {
+                          missingCustomGroup = grp.name;
+                          break;
+                        }
+                      }
+                    }
+
+                    const resolvedCustomOptions: SelectedCustomOption[] = [];
+                    if (selectedItem.isCustomizable && selectedItem.customGroups) {
+                      selectedItem.customGroups.forEach(grp => {
+                        const ids = selectedCustomChoices[grp.id] || [];
+                        ids.forEach(id => {
+                          const opt = grp.options.find(o => o.id === id);
+                          if (opt) {
+                            resolvedCustomOptions.push({
+                              groupId: grp.id,
+                              groupName: grp.name,
+                              optionId: opt.id,
+                              name: opt.name,
+                              price: Number(opt.price || 0),
+                              ...(opt.ingredientId ? { ingredientId: opt.ingredientId } : {}),
+                              ...(opt.quantity !== undefined && opt.quantity !== null ? { quantity: Number(opt.quantity) } : {})
+                            });
+                          }
+                        });
+                      });
+                    }
+
+                    const isCustomIncomplete = Boolean(missingCustomGroup);
+                    const isDisabled = !getMenuItemAvailability(selectedItem).isAvailable || !isRestaurantOpen || variantOut || isCustomIncomplete || (qrTable !== null && settings?.qrOrderingEnabled === false);
+
+                    return (
+                      <button 
+                        disabled={isDisabled}
+                        onClick={() => {
+                          const finalExclusions = excludedIds.map(id => ingredients.find(ing => ing.id === id)?.name).filter(Boolean);
+                          const exclusionsText = finalExclusions.length > 0 ? `SIN: ${finalExclusions.join(', ')}` : '';
+                          const finalNote = [exclusionsText, extraNote.trim()].filter(Boolean).join(' | ');
+
+                          addToCart(selectedItem, modalQty, finalNote, excludedIds, selectedExtras, selectedVariant, resolvedCustomOptions);
+                          setSelectedItem(null);
+                          setSelectedVariant(null);
+                          setSelectedCustomChoices({});
+                        }}
+                        style={isDisabled ? undefined : { backgroundColor: brandColor, color: '#ffffff' }}
+                        className={`flex-1 rounded-2xl py-3.5 px-4 font-black text-xs sm:text-sm flex items-center justify-center gap-2 transition-transform hover:scale-[1.01] shadow-lg cursor-pointer ${
+                          isDisabled
+                            ? 'bg-slate-200 text-slate-400 cursor-not-allowed shadow-none'
+                            : 'text-white shadow-xs'
+                        }`}
+                      >
+                        <ShoppingBag size={16} />
+                        <span className="truncate">
+                          {!isRestaurantOpen 
+                            ? 'Tienda Cerrada' 
+                            : variantOut
+                              ? 'Variante Agotada'
+                              : isCustomIncomplete
+                                ? `Elige ${missingCustomGroup}`
+                                : !getMenuItemAvailability(selectedItem).isAvailable 
+                                  ? 'Inactivo por Horario' 
+                                  : (qrTable !== null && settings?.qrOrderingEnabled === false)
+                                    ? 'Pedidos Inhabilitados'
+                                    : 'Agregar al Pedido'}
+                        </span>
+                        {!isDisabled && (
+                          <>
+                            <span className="opacity-40 font-normal">|</span>
+                            <span>{formatPrice(getCartEntryPrice({ item: selectedItem, selectedExtras, selectedVariant: selectedVariant || undefined, selectedCustomOptions: resolvedCustomOptions }) * modalQty)}</span>
+                          </>
+                        )}
+                      </button>
+                    );
+                  })()}
               </div>
           </div>
         </motion.div>
       )}
 
       {/* SHARE DISH INLINE VIEW */}
-      {!submittedVoucher && sharingItem && (
+      {!submittedVoucher && !qrPreBillData && sharingItem && (
         <ShareDishModal
           item={sharingItem}
           isOpen={!!sharingItem}
@@ -3582,7 +4277,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
       )}
 
       {/* TRACKING INLINE VIEW */}
-      {!submittedVoucher && !sharingItem && !isStaffLoginOpen && !isOrdering && !isCartOpen && isTrackerDrawerOpen && trackedSession && (
+      {!submittedVoucher && !qrPreBillData && !sharingItem && !isStaffLoginOpen && !isOrdering && !isCartOpen && isTrackerDrawerOpen && trackedSession && (
         <motion.div
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
@@ -3760,7 +4455,36 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
         </motion.div>
       )}
 
-      {/* COMPROBANTE / VOUCHER SUCCESS INLINE VIEW */}
+      {/* QR TABLE PRE-CUENTA INLINE VIEW (NO PAGADO) */}
+      {!submittedVoucher && qrPreBillData && (
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="max-w-lg mx-auto space-y-5 pb-10"
+        >
+          <div className="flex items-center justify-between gap-4 bg-white px-5 py-3.5 rounded-2xl border border-slate-200/80 shadow-xs text-slate-900 print:hidden">
+            <button
+              type="button"
+              onClick={() => setQrPreBillData(null)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
+            >
+              <ArrowLeft size={14} /> Volver al Menú
+            </button>
+            <span className="text-xs font-extrabold uppercase tracking-wider text-amber-700">
+              Pre-Cuenta • Pendiente por Pagar
+            </span>
+          </div>
+
+          <ThermalReceiptTicket
+            data={qrPreBillData}
+            settings={settings}
+            exchangeRate={currentRateBs}
+            onClose={() => setQrPreBillData(null)}
+          />
+        </motion.div>
+      )}
+
+      {/* COMPROBANTE / VOUCHER SUCCESS INLINE VIEW (DELIVERY & PICKUP) */}
       {submittedVoucher && (
         <motion.div
           initial={{ opacity: 0, y: 10 }}

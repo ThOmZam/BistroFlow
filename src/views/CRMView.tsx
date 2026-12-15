@@ -32,7 +32,11 @@ import {
   Filter,
   ArrowUpDown,
   ArrowLeft,
-  Star
+  Star,
+  Wallet,
+  Building2,
+  ArrowDownCircle,
+  ArrowUpCircle
 } from 'lucide-react';
 import { collection, onSnapshot, doc, updateDoc, addDoc, deleteDoc, collectionGroup } from 'firebase/firestore';
 import { db } from '../lib/firebase';
@@ -41,21 +45,25 @@ import NumericInput from '../components/NumericInput';
 import { useBookmarks } from '../lib/bookmarks';
 import { useCurrency } from '../context/CurrencyContext';
 import ERPPageHeader from '../components/ERPPageHeader';
+import { useRestaurantData, DEFAULT_PAYMENT_METHODS } from '../hooks/useRestaurantData';
+import { findAccountsForMethod, getPaymentMethodDisplayName } from '../lib/financeAccounts';
 
 export default function CRMView() {
   const { isBookmarked, toggleBookmark } = useBookmarks();
   const { activeCurrency, currencySymbol, formatPrice } = useCurrency();
+  const { settings, financeAccounts } = useRestaurantData();
   const [clients, setClients] = useState<any[]>([]);
   const [sessions, setSessions] = useState<any[]>([]);
   const [allOrders, setAllOrders] = useState<any[]>([]);
+  const [abonoLedger, setAbonoLedger] = useState<any[]>([]);
   
   const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeFilter, setActiveFilter] = useState<'all' | 'vip' | 'debtors' | 'frequent' | 'new'>('all');
-  const [orderByField, setOrderByField] = useState<'name' | 'spend' | 'orders' | 'debt' | 'date'>('name');
+  const [activeFilter, setActiveFilter] = useState<'all' | 'vip' | 'debtors' | 'with_credit' | 'frequent' | 'new'>('all');
+  const [orderByField, setOrderByField] = useState<'name' | 'spend' | 'orders' | 'debt' | 'creditBalance' | 'date'>('name');
   
   const [isLoading, setIsLoading] = useState(true);
-  const [activeProfileTab, setActiveProfileTab] = useState<'history' | 'details'>('history');
+  const [activeProfileTab, setActiveProfileTab] = useState<'history' | 'abonos' | 'details'>('history');
 
   // Listen for global search selection
   useEffect(() => {
@@ -96,9 +104,40 @@ export default function CRMView() {
   // Saldar Deuda Modal State
   const [isSaldarModalOpen, setIsSaldarModalOpen] = useState(false);
   const [saldarClient, setSaldarClient] = useState<any | null>(null);
-  const [saldarMethod, setSaldarMethod] = useState<'cash' | 'pago_movil' | 'zelle'>('cash');
+  const [saldarMethod, setSaldarMethod] = useState<string>('cash');
+  const [saldarFinanceAccountId, setSaldarFinanceAccountId] = useState<string>('');
   const [saldarAmount, setSaldarAmount] = useState<string>('0');
   const [saldarReference, setSaldarReference] = useState('');
+  const [saldarError, setSaldarError] = useState('');
+
+  const enabledSaldarMethods = useMemo(() => {
+    const raw = Array.isArray(settings?.paymentMethodsList) && settings.paymentMethodsList.length > 0
+      ? settings.paymentMethodsList
+      : DEFAULT_PAYMENT_METHODS;
+    return raw.filter((m: any) => m && m.enabled !== false && m.id !== 'credito' && m.id !== 'saldo_favor');
+  }, [settings?.paymentMethodsList]);
+
+  const selectedSaldarMethodObj = useMemo(
+    () => enabledSaldarMethods.find((m: any) => m.id === saldarMethod) || enabledSaldarMethods[0] || null,
+    [enabledSaldarMethods, saldarMethod]
+  );
+
+  const saldarCompatibleAccounts = useMemo(
+    () => findAccountsForMethod(financeAccounts, saldarMethod, selectedSaldarMethodObj),
+    [financeAccounts, saldarMethod, selectedSaldarMethodObj]
+  );
+
+  const saldarAccountOptions = useMemo(() => {
+    const active = financeAccounts.filter(a => a.isActive !== false);
+    return saldarCompatibleAccounts.length > 0 ? saldarCompatibleAccounts : active;
+  }, [financeAccounts, saldarCompatibleAccounts]);
+
+  useEffect(() => {
+    if (!isSaldarModalOpen) return;
+    if (saldarAccountOptions.length > 0 && !saldarAccountOptions.some(a => a.id === saldarFinanceAccountId)) {
+      setSaldarFinanceAccountId(saldarAccountOptions[0].id);
+    }
+  }, [isSaldarModalOpen, saldarAccountOptions, saldarFinanceAccountId]);
 
   // Load core collections
   useEffect(() => {
@@ -115,10 +154,17 @@ export default function CRMView() {
       setAllOrders(snap.docs.map(d => ({ id: d.id, path: d.ref.path, ...d.data() })));
     });
 
+    const unsubAbonos = onSnapshot(collection(db, 'client_abono_ledger'), (snap) => {
+      const docs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      docs.sort((a: any, b: any) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
+      setAbonoLedger(docs);
+    });
+
     return () => {
       unsubClients();
       unsubSessions();
       unsubOrders();
+      unsubAbonos();
     };
   }, []);
 
@@ -217,9 +263,13 @@ export default function CRMView() {
       const isFrequent = totalOrdersCount >= 3;
       const isNew = client.createdAt ? (Date.now() - new Date(client.createdAt).getTime()) < 7 * 24 * 60 * 60 * 1000 : false;
       const isDebtor = (client.debt || 0) > 0;
+      const creditBalance = Number(client.creditBalance || 0);
+      const hasCreditBalance = creditBalance > 0;
 
       return {
         ...client,
+        creditBalance,
+        hasCreditBalance,
         sessions: clientSessions,
         totalSpend,
         totalOrdersCount,
@@ -239,6 +289,7 @@ export default function CRMView() {
       const matchesSearch = 
         (c.name || '').toLowerCase().includes(query) ||
         (c.phone || '').includes(query) ||
+        (c.cedula || '').toLowerCase().includes(query) ||
         (c.address || '').toLowerCase().includes(query);
 
       if (!matchesSearch) return false;
@@ -248,6 +299,8 @@ export default function CRMView() {
           return c.isVIP;
         case 'debtors':
           return c.isDebtor;
+        case 'with_credit':
+          return c.hasCreditBalance;
         case 'frequent':
           return c.isFrequent;
         case 'new':
@@ -267,6 +320,8 @@ export default function CRMView() {
           return b.totalOrdersCount - a.totalOrdersCount;
         case 'debt':
           return (b.debt || 0) - (a.debt || 0);
+        case 'creditBalance':
+          return (b.creditBalance || 0) - (a.creditBalance || 0);
         case 'date':
           return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
         case 'name':
@@ -316,6 +371,11 @@ export default function CRMView() {
       };
     }).sort((a: any, b: any) => new Date(b.startTime || 0).getTime() - new Date(a.startTime || 0).getTime());
   }, [selectedClient, allOrders]);
+
+  const selectedClientAbonos = useMemo(() => {
+    if (!selectedClient) return [];
+    return abonoLedger.filter(entry => entry.clientId === selectedClient.id);
+  }, [abonoLedger, selectedClient]);
 
   // Create client
   const handleAddClient = async (e: React.FormEvent) => {
@@ -393,40 +453,61 @@ export default function CRMView() {
 
   // Open modal to clear/saldar client debt
   const openSaldarModal = (client: any) => {
+    const firstMethodId = enabledSaldarMethods[0]?.id || 'cash';
+    const firstAccounts = findAccountsForMethod(financeAccounts, firstMethodId, enabledSaldarMethods[0]);
+    const fallbackAccounts = financeAccounts.filter(a => a.isActive !== false);
+    const initialAccount = (firstAccounts[0] || fallbackAccounts[0])?.id || '';
+
     setSaldarClient(client);
     setSaldarAmount(Number(client.debt || 0).toFixed(2));
-    setSaldarMethod('cash');
+    setSaldarMethod(firstMethodId);
+    setSaldarFinanceAccountId(initialAccount);
     setSaldarReference('');
+    setSaldarError('');
     setIsSaldarModalOpen(true);
   };
 
   const handleSaldarDeudaSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!saldarClient) return;
+    setSaldarError('');
 
     const amountPaid = Number(saldarAmount);
     if (isNaN(amountPaid) || amountPaid <= 0) {
-      alert('Por favor ingrese un monto válido para saldar.');
+      setSaldarError('Por favor ingrese un monto válido para saldar.');
       return;
     }
 
+    if (selectedSaldarMethodObj?.requiresReference && !saldarReference.trim()) {
+      setSaldarError(`El método ${selectedSaldarMethodObj.name} requiere un número de referencia.`);
+      return;
+    }
+
+    const selectedAccount = saldarAccountOptions.find(a => a.id === saldarFinanceAccountId) || saldarAccountOptions[0];
+
     try {
-      const remainingDebt = Math.max(0, (saldarClient.debt || 0) - amountPaid);
+      const remainingDebt = Math.max(0, Number(((saldarClient.debt || 0) - amountPaid).toFixed(2)));
+      const nowIso = new Date().toISOString();
       
       // 1. Update client's debt in firestore
       await updateDoc(doc(db, 'clients', saldarClient.id), {
         debt: remainingDebt
       });
 
-      // 2. Add manual finance entry as income (Cobro de Crédito)
+      // 2. Add manual finance entry as income (Cobro de Crédito) traced to bank/box
       await addDoc(collection(db, 'finance_entries'), {
         type: 'income',
         category: 'Cobro de Crédito',
         amount: amountPaid,
         description: `Cobro de crédito saldado desde CRM para ${saldarClient.name}${saldarReference ? ` (Ref: ${saldarReference})` : ''}`,
-        timestamp: new Date().toISOString(),
+        timestamp: nowIso,
         isFiscal: false,
         paymentMethod: saldarMethod,
+        paymentReference: saldarReference.trim() || undefined,
+        ...(selectedAccount ? {
+          financeAccountId: selectedAccount.id,
+          financeAccountName: selectedAccount.name
+        } : {}),
         isAutomatic: false
       });
 
@@ -435,18 +516,22 @@ export default function CRMView() {
         sessionId: `crm-debt-${saldarClient.id}-${Date.now()}`,
         amount: amountPaid,
         method: saldarMethod,
-        reference: saldarReference || 'Cobro CRM',
-        timestamp: new Date().toISOString(),
+        reference: saldarReference.trim() || 'Cobro CRM',
+        timestamp: nowIso,
         approvedBy: 'CRM (Caja)',
         clientId: saldarClient.id,
-        clientName: saldarClient.name
+        clientName: saldarClient.name,
+        ...(selectedAccount ? {
+          receivedFinanceAccountId: selectedAccount.id,
+          receivedFinanceAccountName: selectedAccount.name
+        } : {})
       });
 
       setIsSaldarModalOpen(false);
       setSaldarClient(null);
     } catch (err) {
       console.error('Error processing debt payment:', err);
-      alert('Error procesando el abono de deuda.');
+      setSaldarError('Error procesando el abono de deuda.');
     }
   };
 
@@ -485,6 +570,7 @@ export default function CRMView() {
     const happyCount = enrichedClients.filter(c => c.sentiment === 'happy').length;
     const happyPercent = totalCount > 0 ? Math.round((happyCount / totalCount) * 100) : 100;
     const totalDebtAmount = enrichedClients.reduce((sum, c) => sum + (c.debt || 0), 0);
+    const totalCreditBalanceAmount = enrichedClients.reduce((sum, c) => sum + (c.creditBalance || 0), 0);
     
     // Average lifetime spend
     const clientsWithSpend = enrichedClients.filter(c => c.totalSpend > 0);
@@ -496,6 +582,7 @@ export default function CRMView() {
       totalCount,
       happyPercent,
       totalDebtAmount,
+      totalCreditBalanceAmount,
       averageLTV
     };
   }, [enrichedClients]);
@@ -536,7 +623,7 @@ export default function CRMView() {
 
       {/* GLOBAL METRICS / CLIENT METRICS BENTO GRID */}
       {!selectedClient ? (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 shrink-0">
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-4 shrink-0">
           <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3.5">
             <div className="w-11 h-11 rounded-xl bg-brand-soft text-brand border border-brand-soft flex items-center justify-center shrink-0">
               <Users size={20} />
@@ -568,6 +655,16 @@ export default function CRMView() {
           </div>
 
           <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3.5">
+            <div className="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200/70 flex items-center justify-center shrink-0">
+              <Wallet size={20} />
+            </div>
+            <div className="min-w-0">
+              <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider truncate">Saldos a Favor</span>
+              <span className="text-xl font-extrabold text-emerald-700 tracking-tight mt-0.5 block tabular-nums">{formatPrice(globalMetrics.totalCreditBalanceAmount)}</span>
+            </div>
+          </div>
+
+          <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3.5 col-span-2 lg:col-span-1">
             <div className="w-11 h-11 rounded-xl bg-sky-50 text-sky-600 border border-sky-100/80 flex items-center justify-center shrink-0">
               <TrendingUp size={20} />
             </div>
@@ -620,6 +717,7 @@ export default function CRMView() {
                     <option value="spend">Mayor Consumo ({currencySymbol})</option>
                     <option value="orders">Más Pedidos</option>
                     <option value="debt">Mayor Deuda</option>
+                    <option value="creditBalance">Mayor Saldo a Favor</option>
                     <option value="date">Registro Reciente</option>
                   </select>
                 </div>
@@ -632,6 +730,7 @@ export default function CRMView() {
                   {[
                     { id: 'all', label: 'Todos los Clientes' },
                     { id: 'vip', label: 'VIP' },
+                    { id: 'with_credit', label: 'Con Saldo a Favor' },
                     { id: 'debtors', label: 'Con Deuda' },
                     { id: 'frequent', label: 'Frecuentes' },
                     { id: 'new', label: 'Nuevos' }
@@ -667,7 +766,7 @@ export default function CRMView() {
                       <th className="py-4 px-6 text-center">Humor</th>
                       <th className="py-4 px-6 text-center">Pedidos</th>
                       <th className="py-4 px-6 text-right">Consumo Total</th>
-                      <th className="py-4 px-6 text-right">Saldo por Cobrar</th>
+                      <th className="py-4 px-6 text-right">Deuda / Saldo a Favor</th>
                       <th className="py-4 px-6 text-center">Acciones</th>
                     </tr>
                   </thead>
@@ -761,17 +860,25 @@ export default function CRMView() {
                             {formatPrice(client.totalSpend)}
                           </td>
 
-                          {/* Outstanding debt */}
+                          {/* Outstanding debt & client abono */}
                           <td className="py-4 px-6 text-right font-black font-mono whitespace-nowrap">
-                            {client.debt > 0 ? (
-                              <span className="text-rose-600 bg-rose-50 border border-rose-100/70 px-2 py-1 rounded-lg">
-                                {formatPrice(client.debt)}
-                              </span>
-                            ) : (
-                              <span className="text-slate-400 font-normal italic text-[11px]">
-                                Saldado
-                              </span>
-                            )}
+                            <div className="flex flex-col items-end gap-1">
+                              {client.debt > 0 && (
+                                <span className="text-rose-600 bg-rose-50 border border-rose-100/70 px-2 py-0.5 rounded-lg">
+                                  -{formatPrice(client.debt)}
+                                </span>
+                              )}
+                              {client.creditBalance > 0 && (
+                                <span className="text-emerald-700 bg-emerald-50 border border-emerald-200/70 px-2 py-0.5 rounded-lg">
+                                  +{formatPrice(client.creditBalance)} a favor
+                                </span>
+                              )}
+                              {!client.debt && !(client.creditBalance > 0) && (
+                                <span className="text-slate-400 font-normal italic text-[11px]">
+                                  Saldado
+                                </span>
+                              )}
+                            </div>
                           </td>
 
                           {/* Actions */}
@@ -865,6 +972,11 @@ export default function CRMView() {
                           {selectedClient.isDebtor && (
                             <span className="bg-rose-100 text-rose-800 text-[9px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider border border-rose-200/50">
                               Deudor
+                            </span>
+                          )}
+                          {selectedClient.hasCreditBalance && (
+                            <span className="bg-emerald-100 text-emerald-800 text-[9px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider border border-emerald-200/50">
+                              Saldo a Favor
                             </span>
                           )}
                         </div>
@@ -1039,17 +1151,41 @@ export default function CRMView() {
                         </button>
                       )}
                     </div>
+
+                    <div className="col-span-2 bg-white p-5 rounded-[24px] border border-emerald-100 shadow-sm flex items-center justify-between gap-4">
+                      <div className="flex items-center gap-4 min-w-0">
+                        <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-100 flex items-center justify-center shrink-0">
+                          <Wallet size={18} />
+                        </div>
+                        <div className="min-w-0">
+                          <span className="text-[9px] uppercase font-bold text-slate-400 block tracking-wider truncate">
+                            Saldo a Favor Disponible (Abonos CRM)
+                          </span>
+                          <span className={`text-lg font-black tracking-tight mt-0.5 block ${selectedClient.creditBalance > 0 ? 'text-emerald-700' : 'text-slate-400'}`}>
+                            {formatPrice(selectedClient.creditBalance || 0)}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <span className="text-[10px] font-bold text-slate-500 block">
+                          {selectedClientAbonos.length} {selectedClientAbonos.length === 1 ? 'movimiento' : 'movimientos'}
+                        </span>
+                        <span className="text-[10px] font-semibold text-emerald-700 block">
+                          Aplicable en Caja o Mesero
+                        </span>
+                      </div>
+                    </div>
                   </div>
 
                   {/* MAIN TAB PORT CONTAINER */}
                   <div className="bg-white rounded-[32px] border border-slate-100 shadow-sm flex flex-col min-h-0 flex-1">
                     
                     {/* TAB SELECTOR */}
-                    <div className="px-6 border-b border-slate-100 flex items-center justify-between shrink-0 bg-slate-50/15">
+                    <div className="px-6 border-b border-slate-100 flex items-center justify-between shrink-0 bg-slate-50/15 overflow-x-auto">
                       <div className="flex">
                         <button 
                           onClick={() => setActiveProfileTab('history')}
-                          className={`py-4 px-4 font-black text-xs uppercase tracking-wider border-b-2 transition-all flex items-center gap-2 ${
+                          className={`py-4 px-4 font-black text-xs uppercase tracking-wider border-b-2 transition-all flex items-center gap-2 whitespace-nowrap ${
                             activeProfileTab === 'history' && !isEditingProfile
                               ? 'border-black text-black'
                               : 'border-transparent text-slate-400 hover:text-slate-600'
@@ -1060,8 +1196,20 @@ export default function CRMView() {
                           Historial de Compras ({selectedClientOrdersWithItems.length})
                         </button>
                         <button 
+                          onClick={() => setActiveProfileTab('abonos')}
+                          className={`py-4 px-4 font-black text-xs uppercase tracking-wider border-b-2 transition-all flex items-center gap-2 whitespace-nowrap ${
+                            activeProfileTab === 'abonos' && !isEditingProfile
+                              ? 'border-emerald-700 text-emerald-700'
+                              : 'border-transparent text-slate-400 hover:text-slate-600'
+                          }`}
+                          disabled={isEditingProfile}
+                        >
+                          <Wallet size={13} />
+                          Historial de Abonos ({selectedClientAbonos.length})
+                        </button>
+                        <button 
                           onClick={() => setActiveProfileTab('details')}
-                          className={`py-4 px-4 font-black text-xs uppercase tracking-wider border-b-2 transition-all flex items-center gap-2 ${
+                          className={`py-4 px-4 font-black text-xs uppercase tracking-wider border-b-2 transition-all flex items-center gap-2 whitespace-nowrap ${
                             activeProfileTab === 'details' && !isEditingProfile
                               ? 'border-black text-black'
                               : 'border-transparent text-slate-400 hover:text-slate-600'
@@ -1247,6 +1395,106 @@ export default function CRMView() {
                                         )}
                                       </div>
 
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      ) : activeProfileTab === 'abonos' ? (
+                        /* TAB 2: ABONO LEDGER TIMELINE */
+                        <div className="space-y-4">
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                            <div>
+                              <h4 className="text-xs font-black uppercase tracking-wider text-slate-900 flex items-center gap-2">
+                                <Wallet size={15} className="text-emerald-700" />
+                                Movimientos de Saldo a Favor (Abonos)
+                              </h4>
+                              <p className="text-[11px] text-slate-500 mt-0.5">
+                                Excedentes retenidos como abono al cliente y consumos aplicados en pedidos posteriores.
+                              </p>
+                            </div>
+                            <span className="px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-black shrink-0">
+                              Saldo Actual: {formatPrice(selectedClient.creditBalance || 0)}
+                            </span>
+                          </div>
+
+                          {selectedClientAbonos.length === 0 ? (
+                            <div className="text-center py-12 px-4 text-slate-400">
+                              <Wallet className="mx-auto text-slate-300 mb-2" size={28} />
+                              <p className="text-xs font-bold text-slate-700">Sin movimientos de abono registrados</p>
+                              <p className="text-[10px] mt-1 max-w-xs mx-auto">
+                                Cuando este cliente deje un vuelto como abono o pague con su saldo a favor en Caja/POS, aparecerá aquí.
+                              </p>
+                            </div>
+                          ) : (
+                            <div className="space-y-3">
+                              {selectedClientAbonos.map((entry: any) => {
+                                const isDeposit = entry.type === 'deposit';
+                                const dt = entry.timestamp ? new Date(entry.timestamp) : null;
+                                return (
+                                  <div
+                                    key={entry.id}
+                                    className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                                      isDeposit
+                                        ? 'bg-emerald-50/40 border-emerald-100'
+                                        : 'bg-sky-50/40 border-sky-100'
+                                    }`}
+                                  >
+                                    <div className="flex items-start gap-3 min-w-0">
+                                      <div
+                                        className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                                          isDeposit
+                                            ? 'bg-emerald-100 text-emerald-700'
+                                            : 'bg-sky-100 text-sky-700'
+                                        }`}
+                                      >
+                                        {isDeposit ? <ArrowDownCircle size={17} /> : <ArrowUpCircle size={17} />}
+                                      </div>
+                                      <div className="min-w-0">
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                          <span
+                                            className={`text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md ${
+                                              isDeposit
+                                                ? 'bg-emerald-100 text-emerald-800'
+                                                : 'bg-sky-100 text-sky-800'
+                                            }`}
+                                          >
+                                            {isDeposit ? 'Abono por Vuelto' : 'Aplicado en Pago'}
+                                          </span>
+                                          {entry.financeAccountName && (
+                                            <span className="text-[10px] font-bold text-slate-600 bg-white border border-slate-200 px-2 py-0.5 rounded-md flex items-center gap-1">
+                                              <Building2 size={10} />
+                                              {entry.financeAccountName}
+                                            </span>
+                                          )}
+                                          <span className="text-[10px] font-mono text-slate-400">
+                                            {dt ? `${dt.toLocaleDateString('es-VE')} · ${dt.toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' })}` : ''}
+                                          </span>
+                                        </div>
+                                        <p className="text-xs font-bold text-slate-800 mt-1">
+                                          {entry.note || (isDeposit ? 'Abono acreditado a cuenta cliente' : 'Consumo de saldo a favor')}
+                                        </p>
+                                        {entry.registeredBy && (
+                                          <p className="text-[10px] text-slate-500 mt-0.5">
+                                            Registrado por: {entry.registeredBy}
+                                          </p>
+                                        )}
+                                      </div>
+                                    </div>
+
+                                    <div className="text-left sm:text-right shrink-0">
+                                      <span
+                                        className={`text-sm font-black font-mono block ${
+                                          isDeposit ? 'text-emerald-700' : 'text-sky-700'
+                                        }`}
+                                      >
+                                        {isDeposit ? '+' : '-'}{formatPrice(Number(entry.amountUSD || 0))}
+                                      </span>
+                                      <span className="text-[10px] font-bold text-slate-500 block">
+                                        Saldo resultante: {formatPrice(Number(entry.balanceAfterUSD || 0))}
+                                      </span>
                                     </div>
                                   </div>
                                 );
@@ -1570,25 +1818,62 @@ export default function CRMView() {
                   <label className="block text-[10px] uppercase font-black text-slate-400 mb-1.5">Método de Pago Usado</label>
                   <select 
                     value={saldarMethod}
-                    onChange={e => setSaldarMethod(e.target.value as any)}
+                    onChange={e => {
+                      const nextMethod = e.target.value;
+                      setSaldarMethod(nextMethod);
+                      const nextMeta = enabledSaldarMethods.find((m: any) => m.id === nextMethod) || null;
+                      const compat = findAccountsForMethod(financeAccounts, nextMethod, nextMeta);
+                      if (compat.length > 0) {
+                        setSaldarFinanceAccountId(compat[0].id);
+                      }
+                    }}
                     className="w-full p-3 bg-slate-50 border border-slate-100 rounded-xl text-xs font-bold outline-none focus:border-black"
                   >
-                    <option value="cash">💵 Efectivo ({currencySymbol})</option>
-                    <option value="pago_movil">📱 Pago Móvil (Bs)</option>
-                    <option value="zelle">📧 Zelle</option>
+                    {enabledSaldarMethods.map((m: any) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name || getPaymentMethodDisplayName(m.id)} ({m.currency || activeCurrency})
+                      </option>
+                    ))}
                   </select>
                 </div>
 
                 <div>
-                  <label className="block text-[10px] uppercase font-black text-slate-400 mb-1.5">Referencia de Pago (Opcional)</label>
+                  <label className="block text-[10px] uppercase font-black text-slate-400 mb-1.5">
+                    Banco / Caja Receptora (Tesorería)
+                  </label>
+                  <select
+                    value={saldarFinanceAccountId}
+                    onChange={e => setSaldarFinanceAccountId(e.target.value)}
+                    className="w-full p-3 bg-slate-50 border border-slate-100 rounded-xl text-xs font-bold outline-none focus:border-black"
+                  >
+                    {saldarAccountOptions.map(acc => (
+                      <option key={acc.id} value={acc.id}>
+                        {acc.name}{acc.bankOrDetail ? ` (${acc.bankOrDetail})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] uppercase font-black text-slate-400 mb-1.5">
+                    Referencia de Pago {selectedSaldarMethodObj?.requiresReference ? '*' : '(Opcional)'}
+                  </label>
                   <input 
                     type="text" 
                     value={saldarReference}
                     onChange={e => setSaldarReference(e.target.value)}
+                    required={Boolean(selectedSaldarMethodObj?.requiresReference)}
                     placeholder="Ej. Ref #584492"
                     className="w-full p-3 bg-slate-50 border border-slate-100 focus:border-black outline-none rounded-xl text-xs font-semibold"
                   />
                 </div>
+
+                {saldarError && (
+                  <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs font-bold text-rose-700 flex items-center gap-2">
+                    <AlertCircle size={14} className="shrink-0" />
+                    <span>{saldarError}</span>
+                  </div>
+                )}
 
                 {/* Submit button */}
                 <button 

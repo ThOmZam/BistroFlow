@@ -9,6 +9,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useCurrency } from '../context/CurrencyContext';
+import { useRestaurantData } from '../hooks/useRestaurantData';
 import NumericInput from './NumericInput';
 import { logAction } from '../lib/logger';
 import { playClickSound, playCashSound, playSuccessSound, playErrorSound } from '../lib/audio';
@@ -19,7 +20,8 @@ import {
   FinanceAccount,
   FinanceAccountType,
   PAYMENT_METHOD_DEFINITIONS,
-  getPaymentMethodDisplayName
+  getPaymentMethodDisplayName,
+  normalizeMethodCode
 } from '../lib/financeAccounts';
 import {
   ArrowLeft,
@@ -97,6 +99,24 @@ export default function FinanceAccountsSection({
     toCOP,
     formatCOP
   } = useCurrency();
+
+  const { settings } = useRestaurantData();
+
+  const allLinkableMethodOptions = React.useMemo(() => {
+    const map = new Map<string, { id: string; shortLabel: string }>();
+    PAYMENT_METHOD_DEFINITIONS.forEach(def => {
+      map.set(def.id, { id: def.id, shortLabel: def.shortLabel });
+    });
+    (settings?.paymentMethodsList || []).forEach(pm => {
+      const norm = normalizeMethodCode(pm.id);
+      if (pm.id && pm.id !== 'credito' && pm.id !== 'saldo_favor') {
+        if (!map.has(norm) && !map.has(pm.id)) {
+          map.set(pm.id, { id: pm.id, shortLabel: pm.name });
+        }
+      }
+    });
+    return Array.from(map.values());
+  }, [settings?.paymentMethodsList]);
 
   const safeRate = currentRateBs > 0 ? currentRateBs : 1;
   const safeCopRate = copRate > 0 ? copRate : 4000;
@@ -766,6 +786,11 @@ export default function FinanceAccountsSection({
                         <span>{tr.fromAccountName}</span>
                         <ArrowRight size={13} className="text-slate-400 shrink-0" />
                         <span className="text-emerald-700">{tr.toAccountName}</span>
+                        {tr.isVueltoTransfer && (
+                          <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 border border-amber-200">
+                            Vuelto POS
+                          </span>
+                        )}
                       </div>
                       {tr.commission > 0 && (
                         <span className="text-[11px] text-amber-700 font-mono block mt-0.5">
@@ -781,6 +806,11 @@ export default function FinanceAccountsSection({
                     </td>
                     <td className="py-3.5 pr-4 text-right font-mono tabular-nums font-black text-slate-900 whitespace-nowrap">
                       {formatPrice(tr.amount)}
+                      {tr.vueltoChangeMethod === 'pesos_cop' && tr.amountCOP ? (
+                        <span className="block text-[10px] font-bold text-amber-800">
+                          {formatCOP(tr.amountCOP)}
+                        </span>
+                      ) : null}
                     </td>
                     <td className="py-3.5 pr-4 text-right font-mono tabular-nums text-slate-600 whitespace-nowrap">
                       {formatBs(tr.amountBs || toBolivares(tr.amount))}
@@ -1205,7 +1235,7 @@ export default function FinanceAccountsSection({
                     Métodos de Pago Asociados (auto-registro desde Caja)
                   </label>
                   <div className="grid grid-cols-2 gap-2">
-                    {PAYMENT_METHOD_DEFINITIONS.map(def => {
+                    {allLinkableMethodOptions.map(def => {
                       const isSelected = accLinkedMethods.includes(def.id);
                       return (
                         <button

@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { collection, onSnapshot, query, where, doc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { Table, MenuItem, Session, OrderItem, Promotion, Ingredient, DeliveryZone, PaymentMethodItem, Coupon, FlashDeal } from '../types';
+import type { FinanceAccount } from '../lib/financeAccounts';
 
 export const DEFAULT_DELIVERY_ZONES: DeliveryZone[] = [
   { id: 'zone-1', name: 'Zona Central / Cercana', priceUSD: 2.00, estimatedTime: '20-30 min', coveredAreas: 'Casco Central, avenidas principales y sectores adyacentes' },
@@ -177,6 +178,7 @@ export function useRestaurantData() {
   const [coupons, setCoupons] = useState<Coupon[]>([]);
   const [flashDeals, setFlashDeals] = useState<FlashDeal[]>([]);
   const [activeSessions, setActiveSessions] = useState<Session[]>([]);
+  const [financeAccounts, setFinanceAccounts] = useState<FinanceAccount[]>([]);
   const [exchangeRate, setExchangeRate] = useState<number>(874.73); // Default Bs/divisa
   const [copRate, setCopRate] = useState<number>(() => {
     const saved = Number(localStorage.getItem('resto_cop_rate'));
@@ -286,6 +288,16 @@ export function useRestaurantData() {
         setActiveSessions(snap.docs.map(d => ({ ...d.data(), id: d.id } as Session)));
       },
       onSnapError('sessions')
+    );
+
+    const unsubFinanceAccounts = onSnapshot(
+      collection(db, 'finance_accounts'),
+      (snap) => {
+        const list = snap.docs.map(d => ({ id: d.id, ...d.data() } as FinanceAccount));
+        list.sort((a, b) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime());
+        setFinanceAccounts(list);
+      },
+      onSnapError('finance_accounts')
     );
 
     const unsubSettings = onSnapshot(doc(db, 'settings', 'general'), (docSnap) => {
@@ -428,11 +440,12 @@ export function useRestaurantData() {
       unsubCoupons();
       unsubFlashDeals();
       unsubSessions();
+      unsubFinanceAccounts();
       unsubSettings();
       window.removeEventListener('settings_updated', handleSettingsEvent);
       window.removeEventListener('storage', handleSettingsEvent);
     };
   }, []);
 
-  return { tables, menu, ingredients, promotions, activeSessions, exchangeRate, copRate, settings, coupons, flashDeals };
+  return { tables, menu, ingredients, promotions, activeSessions, financeAccounts, exchangeRate, copRate, settings, coupons, flashDeals };
 }

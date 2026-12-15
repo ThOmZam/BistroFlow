@@ -1,10 +1,22 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import dns from 'dns/promises';
+import net from 'net';
 
 const CACHE_TTL_MS = 60 * 1000;
 let cachedSettings = null;
 let cachedAt = 0;
+
+const ALLOWED_RASTER_IMAGE_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+]);
+const MAX_EXTERNAL_IMAGE_BYTES = 2 * 1024 * 1024; // 2 MB strict streaming cap
 
 function cleanStr(value) {
   return typeof value === 'string' ? value.trim() : '';
@@ -117,13 +129,154 @@ export async function fetchRestaurantSettings({ bypassCache = false } = {}) {
   return cachedSettings || {};
 }
 
+function isPrivateOrReservedIpv4(ip) {
+  const parts = ip.split('.').map(Number);
+  if (parts.length !== 4 || parts.some(n => Number.isNaN(n) || n < 0 || n > 255)) return true;
+  const [a, b] = parts;
+  if (a === 0 || a === 10 || a === 127) return true; // "this", private 10/8, loopback
+  if (a === 169 && b === 254) return true; // link-local / cloud metadata
+  if (a === 172 && b >= 16 && b <= 31) return true; // RFC1918
+  if (a === 192 && b === 168) return true; // RFC1918
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64/10
+  if (a === 192 && b === 0) return true; // IETF protocol / TEST-NET-1
+  if (a === 198 && (b === 18 || b === 19)) return true; // benchmarking
+  if (a >= 224) return true; // multicast / reserved
+  return false;
+}
+
+export function isPrivateOrReservedIp(rawIp) {
+  const ip = cleanStr(rawIp).replace(/^\[|\]$/g, '').split('%')[0].toLowerCase();
+  const ipVer = net.isIP(ip);
+  if (ipVer === 4) {
+    return isPrivateOrReservedIpv4(ip);
+  }
+  if (ipVer === 6) {
+    if (ip === '::' || ip === '::1') return true;
+    if (ip.startsWith('::ffff:')) {
+      const mappedV4 = ip.slice(7);
+      if (net.isIP(mappedV4) === 4) return isPrivateOrReservedIpv4(mappedV4);
+      return true;
+    }
+    if (ip.startsWith('fc') || ip.startsWith('fd')) return true; // ULA fc00::/7
+    if (ip.startsWith('fe8') || ip.startsWith('fe9') || ip.startsWith('fea') || ip.startsWith('feb')) return true; // link-local fe80::/10
+    if (ip.startsWith('ff')) return true; // multicast
+    return false;
+  }
+  return true;
+}
+
+export async function fetchSafeExternalImage(rawUrl, maxBytes = MAX_EXTERNAL_IMAGE_BYTES) {
+  const candidate = cleanStr(rawUrl);
+  if (!candidate) return null;
+
+  let parsed;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    return null;
+  }
+
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+  if (parsed.username || parsed.password) return null;
+
+  const hostname = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (
+    !hostname ||
+    hostname === 'localhost' ||
+    hostname.endsWith('.localhost') ||
+    hostname.endsWith('.local') ||
+    hostname.endsWith('.internal')
+  ) {
+    return null;
+  }
+
+  if (net.isIP(hostname)) {
+    if (isPrivateOrReservedIp(hostname)) return null;
+  } else {
+    let records;
+    try {
+      records = await dns.lookup(hostname, { all: true, verbatim: true });
+    } catch {
+      return null;
+    }
+    if (!Array.isArray(records) || records.length === 0) return null;
+    for (const rec of records) {
+      if (!rec?.address || isPrivateOrReservedIp(rec.address)) {
+        return null;
+      }
+    }
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3000);
+  try {
+    const imgRes = await fetch(parsed.toString(), {
+      method: 'GET',
+      redirect: 'manual', // Block redirect-based SSRF to internal networks
+      signal: controller.signal,
+    });
+
+    if (!imgRes.ok || (imgRes.status >= 300 && imgRes.status < 400)) {
+      return null;
+    }
+
+    const rawContentType = cleanStr(imgRes.headers.get('content-type')).split(';')[0].toLowerCase();
+    if (!ALLOWED_RASTER_IMAGE_MIMES.has(rawContentType)) {
+      return null;
+    }
+
+    const declaredLen = Number(imgRes.headers.get('content-length') || 0);
+    if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+      return null;
+    }
+
+    if (!imgRes.body || typeof imgRes.body.getReader !== 'function') {
+      return null;
+    }
+
+    const reader = imgRes.body.getReader();
+    const chunks = [];
+    let totalBytes = 0;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(Buffer.from(value));
+    }
+
+    if (totalBytes === 0) return null;
+    return {
+      contentType: rawContentType,
+      buffer: Buffer.concat(chunks, totalBytes),
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function getRequestOrigin(req) {
   const protoHeader = req?.headers?.['x-forwarded-proto'];
-  const proto = cleanStr(Array.isArray(protoHeader) ? protoHeader[0] : protoHeader) || 'https';
+  const rawProto = cleanStr(Array.isArray(protoHeader) ? protoHeader[0] : protoHeader)
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  const proto = rawProto === 'http' || rawProto === 'https' ? rawProto : 'https';
+
   const hostHeader = req?.headers?.['x-forwarded-host'] || req?.headers?.host;
-  const host = cleanStr(Array.isArray(hostHeader) ? hostHeader[0] : hostHeader);
-  if (host) {
-    return `${proto.split(',')[0].trim()}://${host.split(',')[0].trim()}`;
+  const rawHost = cleanStr(Array.isArray(hostHeader) ? hostHeader[0] : hostHeader)
+    .split(',')[0]
+    .trim();
+
+  if (rawHost && /^[a-zA-Z0-9.-]+(?::\d{1,5})?$/.test(rawHost) && !rawHost.includes('..')) {
+    return `${proto}://${rawHost}`;
   }
   return cleanStr(process.env.APP_URL) || 'https://bocadossc.vercel.app';
 }
@@ -139,10 +292,13 @@ export function parseDataImageUri(dataUri) {
   const match = raw.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/);
   if (!match) return null;
   const mimeType = match[1].toLowerCase();
+  if (!ALLOWED_RASTER_IMAGE_MIMES.has(mimeType)) return null;
   const base64Body = match[2].replace(/\s+/g, '');
+  const buffer = Buffer.from(base64Body, 'base64');
+  if (buffer.length > MAX_EXTERNAL_IMAGE_BYTES) return null;
   return {
     mimeType,
-    buffer: Buffer.from(base64Body, 'base64'),
+    buffer,
   };
 }
 

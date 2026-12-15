@@ -101,7 +101,16 @@
       "properties": {
         "sessionId": { "type": "string" },
         "amount": { "type": "number" },
-        "method": { "type": "string", "enum": ["cash", "digital"] },
+        "method": { "type": "string" },
+        "currency": { "type": "string" },
+        "cashReceivedUSD": { "type": "number" },
+        "cashReceivedBs": { "type": "number" },
+        "cashReceivedCOP": { "type": "number" },
+        "changeGivenUSD": { "type": "number" },
+        "changeGivenBs": { "type": "number" },
+        "changeGivenCOP": { "type": "number" },
+        "changeCurrency": { "type": "string" },
+        "changeMethod": { "type": "string" },
         "timestamp": { "type": "string", "format": "date-time" }
       },
       "required": ["sessionId", "amount", "method", "timestamp"]
@@ -181,11 +190,15 @@
         "toAccountName": { "type": "string" },
         "amount": { "type": "number" },
         "amountBs": { "type": "number" },
+        "amountCOP": { "type": "number" },
         "commission": { "type": "number" },
         "exchangeRateUsed": { "type": "number" },
+        "copRateUsed": { "type": "number" },
         "currencyAtTransfer": { "type": "string" },
         "reference": { "type": "string" },
         "note": { "type": "string" },
+        "isVueltoTransfer": { "type": "boolean" },
+        "vueltoChangeMethod": { "type": "string" },
         "timestamp": { "type": "string", "format": "date-time" }
       },
       "required": ["fromAccountId", "toAccountId", "amount", "timestamp"]
@@ -229,6 +242,41 @@
         "status": { "type": "string", "enum": ["Dañada", "Anulada", "Extraviada"] }
       },
       "required": ["date", "controlNumber", "status"]
+    },
+    "Client": {
+      "title": "CRM Client",
+      "description": "Customer CRM profile with credit debt and advance balance",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "phone": { "type": "string" },
+        "cedula": { "type": "string" },
+        "debt": { "type": "number" },
+        "creditBalance": { "type": "number" },
+        "lastCreditMovementAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name"]
+    },
+    "ClientAbonoLedger": {
+      "title": "Client Abono Ledger",
+      "description": "Audit trail of customer advance credits (from excess change) and redemptions",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string" },
+        "clientName": { "type": "string" },
+        "type": { "type": "string", "enum": ["deposit", "redeem", "adjustment"] },
+        "amountUSD": { "type": "number" },
+        "balanceBeforeUSD": { "type": "number" },
+        "balanceAfterUSD": { "type": "number" },
+        "sessionId": { "type": "string" },
+        "transactionId": { "type": "string" },
+        "receivedFinanceAccountId": { "type": "string" },
+        "receivedFinanceAccountName": { "type": "string" },
+        "note": { "type": "string" },
+        "registeredBy": { "type": "string" },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["clientId", "type", "amountUSD", "timestamp"]
     }
   },
   "firestore": {
@@ -245,6 +293,8 @@
     "attendance": { "schema": "Attendance", "description": "Employee attendance check-ins" },
     "finance_accounts": { "schema": "FinanceAccount", "description": "Treasury accounts linked to payment methods" },
     "account_transfers": { "schema": "AccountTransfer", "description": "Internal transfers between treasury accounts" },
+    "clients": { "schema": "Client", "description": "CRM customers with debt and Saldo a Favor balances" },
+    "client_abono_ledger": { "schema": "ClientAbonoLedger", "description": "Audit ledger for CRM advance deposits and redemptions" },
     "seniat_adjustments": { "schema": "SeniatAdjustment", "description": "SENIAT sales/purchases fiscal overrides, credit notes, and debit notes" },
     "seniat_z_reports": { "schema": "SeniatZReport", "description": "Daily Z reports for fiscal printers" },
     "seniat_voided_forms": { "schema": "SeniatVoidedForm", "description": "Damaged or voided SENIAT Forma Libre sheets" }

@@ -1,5 +1,6 @@
 import {
   fetchRestaurantSettings,
+  fetchSafeExternalImage,
   parseDataImageUri,
   renderFallbackSvgLogo,
 } from './_seo-helper.js';
@@ -10,7 +11,9 @@ export default async function handler(req, res) {
     const settings = await fetchRestaurantSettings({ bypassCache });
     const rawLogo = typeof settings.logoUrl === 'string' ? settings.logoUrl.trim() : '';
 
-    // 1. Uploaded Base64 Data URI -> decode and serve as real image binary for WhatsApp/Twitter/OG crawlers
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+
+    // 1. Uploaded Base64 Data URI -> decode safe raster image binary for WhatsApp/Twitter/OG crawlers
     if (rawLogo.startsWith('data:image/')) {
       const parsed = parseDataImageUri(rawLogo);
       if (parsed && parsed.buffer.length > 0) {
@@ -21,22 +24,14 @@ export default async function handler(req, res) {
       }
     }
 
-    // 2. External HTTP(S) Logo URL -> proxy bytes (or redirect) so social bots always get the image cleanly
+    // 2. External HTTP(S) Logo URL -> fetch safely with SSRF, redirect, MIME, and byte-cap protections
     if (rawLogo.startsWith('https://') || rawLogo.startsWith('http://')) {
-      try {
-        const imgRes = await fetch(rawLogo, { signal: AbortSignal.timeout(3000) });
-        if (imgRes.ok) {
-          const contentType = imgRes.headers.get('content-type') || 'image/jpeg';
-          const arrayBuffer = await imgRes.arrayBuffer();
-          const buf = Buffer.from(arrayBuffer);
-          res.setHeader('Content-Type', contentType);
-          res.setHeader('Content-Length', String(buf.length));
-          res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=300, stale-while-revalidate=600');
-          return res.status(200).send(buf);
-        }
-      } catch {
-        res.setHeader('Location', rawLogo);
-        return res.status(302).end();
+      const safeImg = await fetchSafeExternalImage(rawLogo);
+      if (safeImg && safeImg.buffer.length > 0) {
+        res.setHeader('Content-Type', safeImg.contentType);
+        res.setHeader('Content-Length', String(safeImg.buffer.length));
+        res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=300, stale-while-revalidate=600');
+        return res.status(200).send(safeImg.buffer);
       }
     }
 

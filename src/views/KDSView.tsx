@@ -22,6 +22,15 @@ export default function KDSView({ currentUser }: { currentUser?: any }) {
       details.push(`📏 VARIANTE: ${item.variantName.trim()}`);
     }
 
+    if (Array.isArray(item.customOptions) && item.customOptions.length > 0) {
+      const grouped = item.customOptions
+        .map((co: any) => co.groupName ? `${co.groupName}: ${co.name}` : co.name)
+        .filter(Boolean);
+      if (grouped.length > 0) {
+        details.push(`🛠️ ARMABLE: ${grouped.join(' | ')}`);
+      }
+    }
+
     if (item.note && typeof item.note === 'string' && item.note.trim()) {
       details.push(item.note.trim());
     }
@@ -174,7 +183,7 @@ export default function KDSView({ currentUser }: { currentUser?: any }) {
       const promises = ticket.items.map(async (item: any) => {
         const orderRef = doc(db, item.path);
         if (!item.inventoryDeducted) {
-          await inventoryService.deductIngredients(item.menuItemId, item.quantity, item.excludedIngredientIds || [], item.extras || [], item.variantId);
+          await inventoryService.deductIngredients(item.menuItemId, item.quantity, item.excludedIngredientIds || [], item.extras || [], item.variantId, item.customOptions || []);
           await updateDoc(orderRef, { 
             status: 'ready', 
             readyAt: new Date().toISOString(),
@@ -518,6 +527,15 @@ export default function KDSView({ currentUser }: { currentUser?: any }) {
                                   <span className="ml-2 inline-block px-2 py-0.5 rounded-lg bg-indigo-100 text-indigo-950 font-black text-xs border border-indigo-200">
                                     📏 {item.variantName}
                                   </span>
+                                )}
+                                {Array.isArray(item.customOptions) && item.customOptions.length > 0 && (
+                                  <div className="flex flex-wrap gap-1 mt-1">
+                                    {item.customOptions.map((co: any, cIdx: number) => (
+                                      <span key={cIdx} className="inline-block px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-950 font-black text-[11px] border border-emerald-200">
+                                        🛠️ {co.groupName ? `${co.groupName}: ` : ''}{co.name}
+                                      </span>
+                                    ))}
+                                  </div>
                                 )}
                                 
                                 {/* Notes & Excluded Ingredients */}

@@ -10,10 +10,12 @@ import {
   getDocs,
   addDoc,
   getDoc,
-  deleteDoc
+  deleteDoc,
+  setDoc
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { logAction } from '../lib/logger';
+import { sanitizeExternalHttpUrl, sanitizeReceiptHref } from '../lib/urlUtils';
 import { inventoryService } from '../services/inventoryService';
 import NumericInput from '../components/NumericInput';
 import { 
@@ -56,17 +58,28 @@ import {
   List,
   LayoutGrid
 } from 'lucide-react';
-import { useRestaurantData } from '../hooks/useRestaurantData';
+import { useRestaurantData, DEFAULT_PAYMENT_METHODS } from '../hooks/useRestaurantData';
 import { useCurrency } from '../context/CurrencyContext';
 import CurrencySelector from '../components/CurrencySelector';
 import ERPPageHeader from '../components/ERPPageHeader';
 import ERPSubMenuTabs from '../components/ERPSubMenuTabs';
 import { playClickSound, playCashSound, playSuccessSound, playErrorSound } from '../lib/audio';
 import { printKitchenTicket } from '../lib/printer';
+import { DivisaCashCalculator, VueltoDeliverySelector } from '../components/DivisaCashCalculator';
+import {
+  buildVueltoDetails,
+  recordCrossCurrencyVuelto,
+  redeemClientAbono,
+  getChangeMethodLabel,
+  type ChangeCurrency,
+  type ChangeMethod,
+  type VueltoDetails
+} from '../lib/vueltoHelper';
+import { findAccountsForMethod, normalizeMethodCode } from '../lib/financeAccounts';
 import ThermalReceiptTicket, { ThermalReceiptData } from '../components/ThermalReceiptTicket';
 
 export default function CajaView({ currentUser, onViewChange }: { currentUser?: any; onViewChange?: (view: string) => void }) {
-  const { settings, tables, coupons } = useRestaurantData();
+  const { settings, tables, coupons, financeAccounts } = useRestaurantData();
   const { 
     activeCurrency, 
     setActiveCurrency, 
@@ -130,6 +143,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
   const [movementAmountBs, setMovementAmountBs] = useState('');
   const [movementReason, setMovementReason] = useState('');
   const [movementPaymentMethod, setMovementPaymentMethod] = useState('cash');
+  const [movementFinanceAccountId, setMovementFinanceAccountId] = useState('');
   const [movementIsFiscal, setMovementIsFiscal] = useState(false);
   const [movementFiscalInvoice, setMovementFiscalInvoice] = useState('');
   const [movementTaxRate, setMovementTaxRate] = useState<number>(16);
@@ -206,7 +220,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                 ...orderData,
                 transferredFromSessionId: transferSession.id
               });
-              await deleteDoc(doc(db, 'sessions', transferSession.id, 'accounts', sAcc.id, 'orders')).catch(() => {});
+              await deleteDoc(doc(db, 'sessions', transferSession.id, 'accounts', sAcc.id, 'orders', orderDoc.id)).catch(() => {});
             }
           }
 
@@ -539,7 +553,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
 
   const shiftCashBs = shiftTransactions
     .filter(tx => (tx.method || '').toLowerCase() === 'efectivo_bs')
-    .reduce((sum, tx) => sum + (tx.amountBs || 0), 0);
+    .reduce((sum, tx) => sum + (Number(tx.amountBs) || (Number(tx.amount || 0) * exchangeRate)), 0);
 
   const shiftPagoMovilUSD = shiftTransactions
     .filter(tx => isPagoMovilMethod(tx.method))
@@ -571,12 +585,42 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
 
   // Cash In / Cash Out movements during active shift
   const shiftCashMovements = activeShift?.cashMovements || [];
-  const shiftCashInUSD = shiftCashMovements.filter((m: any) => m.type === 'in' && m.paymentMethod !== 'pesos_cop').reduce((sum: number, m: any) => sum + (Number(m.amountUSD) || 0), 0);
-  const shiftCashInBs = shiftCashMovements.filter((m: any) => m.type === 'in' && m.paymentMethod !== 'pesos_cop').reduce((sum: number, m: any) => sum + (Number(m.amountBs) || 0), 0);
-  const shiftCashInCOP = shiftCashMovements.filter((m: any) => m.type === 'in' && m.paymentMethod === 'pesos_cop').reduce((sum: number, m: any) => sum + (Number(m.amountCOP) || 0), 0);
-  const shiftCashOutUSD = shiftCashMovements.filter((m: any) => m.type === 'out' && m.paymentMethod !== 'pesos_cop').reduce((sum: number, m: any) => sum + (Number(m.amountUSD) || 0), 0);
-  const shiftCashOutBs = shiftCashMovements.filter((m: any) => m.type === 'out' && m.paymentMethod !== 'pesos_cop').reduce((sum: number, m: any) => sum + (Number(m.amountBs) || 0), 0);
-  const shiftCashOutCOP = shiftCashMovements.filter((m: any) => m.type === 'out' && m.paymentMethod === 'pesos_cop').reduce((sum: number, m: any) => sum + (Number(m.amountCOP) || 0), 0);
+  const shiftCashInUSD = shiftCashMovements
+    .filter((m: any) =>
+      m.type === 'in' &&
+      (m.isVueltoAdjustment ? m.paymentMethod === 'efectivo_usd' : m.paymentMethod !== 'pesos_cop')
+    )
+    .reduce((sum: number, m: any) => sum + (Number(m.amountUSD) || 0), 0);
+  const shiftCashInBs = shiftCashMovements
+    .filter((m: any) =>
+      m.type === 'in' &&
+      (m.isVueltoAdjustment ? m.paymentMethod === 'efectivo_bs' : m.paymentMethod !== 'pesos_cop')
+    )
+    .reduce((sum: number, m: any) => sum + (Number(m.amountBs) || 0), 0);
+  const shiftCashInCOP = shiftCashMovements
+    .filter((m: any) => m.type === 'in' && m.paymentMethod === 'pesos_cop')
+    .reduce((sum: number, m: any) => sum + (Number(m.amountCOP) || 0), 0);
+  const shiftCashOutUSD = shiftCashMovements
+    .filter((m: any) =>
+      m.type === 'out' &&
+      (m.isVueltoAdjustment ? m.paymentMethod === 'efectivo_usd' : m.paymentMethod !== 'pesos_cop')
+    )
+    .reduce((sum: number, m: any) => sum + (Number(m.amountUSD) || 0), 0);
+  const shiftCashOutBs = shiftCashMovements
+    .filter((m: any) =>
+      m.type === 'out' &&
+      (m.isVueltoAdjustment ? m.paymentMethod === 'efectivo_bs' : m.paymentMethod !== 'pesos_cop')
+    )
+    .reduce((sum: number, m: any) => sum + (Number(m.amountBs) || 0), 0);
+  const shiftCashOutCOP = shiftCashMovements
+    .filter((m: any) => m.type === 'out' && m.paymentMethod === 'pesos_cop')
+    .reduce((sum: number, m: any) => sum + (Number(m.amountCOP) || 0), 0);
+  const shiftVueltoPagoMovilUSD = shiftCashMovements
+    .filter((m: any) => m.type === 'out' && m.paymentMethod === 'pago_movil_vuelto')
+    .reduce((sum: number, m: any) => sum + (Number(m.amountUSD) || 0), 0);
+  const shiftVueltoPagoMovilBs = shiftCashMovements
+    .filter((m: any) => m.type === 'out' && m.paymentMethod === 'pago_movil_vuelto')
+    .reduce((sum: number, m: any) => sum + (Number(m.amountBs) || 0), 0);
 
   // Expected totals in register
   const expectedShiftCashUSD = (Number(activeShift?.initialCashUSD) || 0) + shiftCashUSD + shiftCashInUSD - shiftCashOutUSD;
@@ -645,7 +689,13 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
         ? Number((totalUSD * (movementWithholdingRate / 100)).toFixed(2))
         : 0;
 
-      const movementAmountCOP = movementPaymentMethod === 'pesos_cop' ? Math.round(totalUSD * copRate) : undefined;
+      const activeAccs = (financeAccounts || []).filter(a => a.isActive !== false);
+      const selectedMovAcc = activeAccs.find(a => a.id === movementFinanceAccountId)
+        || findAccountsForMethod(activeAccs, movementPaymentMethod)[0]
+        || activeAccs[0]
+        || null;
+
+      const movementAmountCOP = normalizeMethodCode(movementPaymentMethod) === 'pesos_cop' ? Math.round(totalUSD * copRate) : undefined;
       const newMovement = {
         id: `mov_${Date.now()}`,
         type: movementType,
@@ -655,6 +705,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
         ...(movementAmountCOP ? { amountCOP: movementAmountCOP, copRateUsed: copRate } : {}),
         reason: movementReason.trim(),
         paymentMethod: movementPaymentMethod,
+        ...(selectedMovAcc ? { financeAccountId: selectedMovAcc.id, financeAccountName: selectedMovAcc.name } : {}),
         isFiscal: movementIsFiscal,
         fiscalInvoice: movementFiscalInvoice,
         timestamp: new Date().toISOString(),
@@ -681,6 +732,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
         withholdingRate: movementWithholdingRate,
         withholdingAmount: calculatedWithholding,
         paymentMethod: movementPaymentMethod,
+        ...(selectedMovAcc ? { financeAccountId: selectedMovAcc.id, financeAccountName: selectedMovAcc.name } : {}),
         registeredBy: cashier,
         shiftId: activeShift.id
       });
@@ -704,6 +756,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
       setMovementAmountUSD('');
       setMovementAmountBs('');
       setMovementReason('');
+      setMovementFinanceAccountId('');
       setMovementIsFiscal(false);
       setMovementFiscalInvoice('');
       setMovementSelectedClientId('');
@@ -801,6 +854,12 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
   const [cajaCashReceivedUSD, setCajaCashReceivedUSD] = useState<string>('');
   const [cajaCashReceivedBs, setCajaCashReceivedBs] = useState<string>('');
   const [cajaCashReceivedCOP, setCajaCashReceivedCOP] = useState<string>('');
+  const [cajaChangeCurrency, setCajaChangeCurrency] = useState<ChangeCurrency>('USD');
+  const [cajaChangeMethod, setCajaChangeMethod] = useState<ChangeMethod>('efectivo_usd');
+  const [cajaVueltoPhone, setCajaVueltoPhone] = useState<string>('');
+  const [cajaVueltoBank, setCajaVueltoBank] = useState<string>('Banesco');
+  const [cajaVueltoIdNumber, setCajaVueltoIdNumber] = useState<string>('');
+  const [cajaVueltoRef, setCajaVueltoRef] = useState<string>('');
   const [cajaAppliedCoupon, setCajaAppliedCoupon] = useState<any | null>(null);
   const [cajaCouponCode, setCajaCouponCode] = useState<string>('');
   const [cajaCouponError, setCajaCouponError] = useState<string | null>(null);
@@ -809,6 +868,12 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
   const [cajaNewClientName, setCajaNewClientName] = useState<string>('');
   const [cajaNewClientPhone, setCajaNewClientPhone] = useState<string>('');
   const [cajaNewClientCedula, setCajaNewClientCedula] = useState<string>('');
+  const [cajaReceivedAccountId, setCajaReceivedAccountId] = useState<string>('');
+  const [cajaChangeAccountId, setCajaChangeAccountId] = useState<string>('');
+  const [cajaChangeMethodId, setCajaChangeMethodId] = useState<string>('');
+  const [cajaChangeMethodName, setCajaChangeMethodName] = useState<string>('');
+  const [cajaUseClientAbono, setCajaUseClientAbono] = useState<boolean>(false);
+  const [cajaAppliedAbonoInput, setCajaAppliedAbonoInput] = useState<string>('');
   const [isSubmittingCajaPayment, setIsSubmittingCajaPayment] = useState<boolean>(false);
 
   const [viewingCompletedSession, setViewingCompletedSession] = useState<any | null>(null);
@@ -817,7 +882,18 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
   const [viewingTicketData, setViewingTicketData] = useState<ThermalReceiptData | null>(null);
   const [isLoadingTicket, setIsLoadingTicket] = useState(false);
 
-  const buildThermalReceiptData = (session: any, orders: any[]): ThermalReceiptData => {
+  const buildThermalReceiptData = (
+    session: any,
+    orders: any[],
+    options?: {
+      isPreBill?: boolean;
+      overrideSubtotal?: number;
+      overrideDiscount?: number;
+      overrideServiceCharge?: number;
+      overrideTotal?: number;
+    }
+  ): ThermalReceiptData => {
+    const isPreBill = Boolean(options?.isPreBill);
     const isDelivery =
       session.type === 'delivery' ||
       session.type === 'takeout' ||
@@ -841,13 +917,14 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
             ? `Mesa ${session.tableNumber}`
             : undefined;
 
-    const isCredit = session.payment?.method === 'credito' || session.paymentMethod === 'credito';
+    const crmClient = session.clientId ? clientsList.find((c: any) => c.id === session.clientId) : null;
+    const isCredit = !isPreBill && (session.payment?.method === 'credito' || session.paymentMethod === 'credito');
     const paidAccount = session.accounts?.find(
       (a: any) => a.id === session.payment?.accountId || a.status === 'paid'
     );
     const baseName = isCredit
       ? session.payment?.creditClient?.nombre
-      : session.customerName || paidAccount?.name || session.accounts?.[0]?.name || '';
+      : session.customerName || crmClient?.name || paidAccount?.name || session.accounts?.[0]?.name || '';
     const customerDisplay = tableLabel
       ? baseName && !baseName.toLowerCase().includes(tableLabel.toLowerCase())
         ? `${tableLabel} (${baseName})`
@@ -855,12 +932,16 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
       : baseName || 'Consumidor Final';
 
     const deliveryFee = Number(session.deliveryFee || 0);
-    const totalAmount = Number(
-      session.payment?.totalUSD ??
-      session.pendingPayment?.totalUSD ??
-      session.totalAmount ??
-      0
-    );
+    const discountAmt = options?.overrideDiscount ?? Number(session.payment?.discountAmount ?? session.discountAmount ?? 0);
+    const serviceAmt = options?.overrideServiceCharge ?? Number(session.payment?.tipUSD ?? session.tipUSD ?? 0);
+    const totalAmount = options?.overrideTotal !== undefined
+      ? options.overrideTotal
+      : Number(
+          session.payment?.totalUSD ??
+          session.pendingPayment?.totalUSD ??
+          session.totalAmount ??
+          0
+        );
 
     const mappedItems = orders
       .filter((o: any) => o.status !== 'cancelled' && o.status !== 'rejected')
@@ -877,11 +958,14 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
           name: o.itemName || o.name || o.menuItem?.name || 'Producto',
           qty: Number(o.quantity || 1),
           price: Number(o.price || 0),
-          note: noteParts.length > 0 ? noteParts.join(' | ') : undefined
+          note: noteParts.length > 0 ? noteParts.join(' | ') : undefined,
+          customOptions: Array.isArray(o.customOptions) ? o.customOptions : undefined
         };
       });
 
-    const itemsSubtotal = mappedItems.reduce((sum, it) => sum + it.price * it.qty, 0);
+    const itemsSubtotal = options?.overrideSubtotal !== undefined
+      ? options.overrideSubtotal
+      : mappedItems.reduce((sum, it) => sum + it.price * it.qty, 0);
     const finalItems =
       mappedItems.length > 0
         ? mappedItems
@@ -893,16 +977,25 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
             }
           ];
 
+    const computedTotal = totalAmount > 0
+      ? totalAmount
+      : Math.max(0, itemsSubtotal - discountAmt + serviceAmt + deliveryFee);
+
     return {
       id: session.id,
-      timestamp:
-        session.payment?.timestamp ||
-        session.completedAt ||
-        session.startTime ||
-        new Date().toISOString(),
+      isPreBill,
+      timestamp: isPreBill
+        ? new Date().toISOString()
+        : (
+            session.payment?.timestamp ||
+            session.completedAt ||
+            session.startTime ||
+            new Date().toISOString()
+          ),
       customerName: customerDisplay,
-      customerPhone: session.customerPhone || session.payment?.creditClient?.tlf,
-      customerAddress: session.customerAddress,
+      customerPhone: session.customerPhone || session.payment?.creditClient?.tlf || crmClient?.phone,
+      customerCedula: session.customerCedula || session.payment?.creditClient?.cedula || crmClient?.cedula,
+      customerAddress: session.customerAddress || session.payment?.creditClient?.direccion || crmClient?.address,
       deliveryType:
         session.deliveryType ||
         (isDelivery ? (session.type === 'pickup' || session.type === 'takeout' ? 'pickup' : 'delivery') : 'dinein'),
@@ -910,19 +1003,37 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
       deliveryFee: deliveryFee > 0 ? deliveryFee : undefined,
       deliveryReference: session.deliveryReference,
       whatsappLocation: session.whatsappLocation || session.locationUrl,
-      waiterName: session.waiterName || session.payment?.approvedBy,
+      waiterName: session.waiterName || (!isPreBill ? session.payment?.approvedBy : undefined),
       tableName: tableLabel,
       items: finalItems,
-      subtotalAmount: itemsSubtotal > 0 ? itemsSubtotal : Math.max(0, totalAmount - deliveryFee),
-      totalAmount: totalAmount > 0 ? totalAmount : itemsSubtotal + deliveryFee,
-      paymentMethod: session.payment?.method || session.paymentMethod || session.pendingPayment?.method,
-      paymentReference:
-        session.payment?.reference && session.payment.reference !== 'N/A'
-          ? session.payment.reference
-          : session.paymentReference || session.pendingPayment?.reference,
-      paymentCurrency: session.payment?.currency || session.pendingPayment?.currency,
-      amountCOP: session.payment?.amountCOP ?? session.pendingPayment?.amountCOP,
-      copRateUsed: session.payment?.copRateUsed ?? session.pendingPayment?.copRateUsed
+      subtotalAmount: itemsSubtotal > 0 ? itemsSubtotal : Math.max(0, computedTotal - deliveryFee),
+      discountAmount: discountAmt > 0 ? discountAmt : undefined,
+      serviceChargeAmount: serviceAmt > 0 ? serviceAmt : undefined,
+      totalAmount: computedTotal,
+      ...(isPreBill ? {} : {
+        paymentMethod: session.payment?.method || session.paymentMethod || session.pendingPayment?.method,
+        paymentReference:
+          session.payment?.reference && session.payment.reference !== 'N/A'
+            ? session.payment.reference
+            : session.paymentReference || session.pendingPayment?.reference,
+        paymentCurrency: session.payment?.currency || session.pendingPayment?.currency,
+        amountCOP: session.payment?.amountCOP ?? session.pendingPayment?.amountCOP,
+        copRateUsed: session.payment?.copRateUsed ?? session.pendingPayment?.copRateUsed,
+        cashReceivedUSD: session.payment?.cashReceivedUSD ?? session.pendingPayment?.cashReceivedUSD ?? session.cashReceivedUSD,
+        cashReceivedBs: session.payment?.cashReceivedBs ?? session.pendingPayment?.cashReceivedBs,
+        cashReceivedCOP: session.payment?.cashReceivedCOP ?? session.pendingPayment?.cashReceivedCOP,
+        changeGivenUSD: session.payment?.changeGivenUSD ?? session.pendingPayment?.changeGivenUSD ?? session.changeGivenUSD,
+        changeGivenBs: session.payment?.changeGivenBs ?? session.pendingPayment?.changeGivenBs ?? session.changeGivenBs,
+        changeGivenCOP: session.payment?.changeGivenCOP ?? session.pendingPayment?.changeGivenCOP ?? session.changeGivenCOP,
+        changeCurrency: session.payment?.changeCurrency ?? session.pendingPayment?.changeCurrency ?? session.changeCurrency,
+        changeMethod: session.payment?.changeMethod ?? session.pendingPayment?.changeMethod ?? session.changeMethod,
+        vueltoPagoMovilDetails: session.payment?.vueltoPagoMovilDetails ?? session.pendingPayment?.vueltoPagoMovilDetails ?? session.vueltoPagoMovilDetails,
+        receivedFinanceAccountName: session.payment?.receivedFinanceAccountName ?? session.pendingPayment?.receivedFinanceAccountName,
+        changeFinanceAccountName: session.payment?.changeFinanceAccountName ?? session.pendingPayment?.changeFinanceAccountName,
+        changePaymentMethodName: session.payment?.changePaymentMethodName ?? session.pendingPayment?.changePaymentMethodName,
+        abonoClientName: session.payment?.abonoClientName ?? session.pendingPayment?.abonoClientName,
+        abonoAppliedUSD: session.payment?.abonoAppliedUSD ?? session.pendingPayment?.abonoAppliedUSD
+      })
     };
   };
 
@@ -962,6 +1073,67 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
     } catch (err) {
       console.error('Error loading receipt ticket orders:', err);
       setViewingTicketData(buildThermalReceiptData(session, []));
+    } finally {
+      setIsLoadingTicket(false);
+    }
+  };
+
+  const openPreBillForSession = async (
+    session: any,
+    preloadedOrders?: any[],
+    overrides?: { overrideDiscount?: number; overrideTotal?: number }
+  ) => {
+    if (!session) return;
+    const buildAndShow = (orders: any[]) => {
+      const validOrders = orders.filter((o: any) => o.status !== 'cancelled' && o.status !== 'rejected');
+      const itemsSub = validOrders.reduce((sum, o) => sum + (Number(o.price || 0) * Number(o.quantity || 1)), 0);
+      const feeToAdd = session.deliveryFee && !validOrders.some(o => o?.isDeliveryFee) ? Number(session.deliveryFee || 0) : 0;
+      const fallbackSub = itemsSub > 0 ? itemsSub : Math.max(0, Number(session.totalAmount || 0) - feeToAdd);
+      const disc = Number(overrides?.overrideDiscount ?? 0);
+      const computedTotal = overrides?.overrideTotal !== undefined
+        ? overrides.overrideTotal
+        : Math.max(0, fallbackSub - disc + feeToAdd);
+      setViewingTicketData(
+        buildThermalReceiptData(session, validOrders, {
+          isPreBill: true,
+          overrideSubtotal: fallbackSub,
+          overrideDiscount: disc,
+          overrideTotal: computedTotal
+        })
+      );
+    };
+
+    if (preloadedOrders && preloadedOrders.length > 0) {
+      buildAndShow(preloadedOrders);
+      return;
+    }
+
+    setIsLoadingTicket(true);
+    try {
+      const allAccounts =
+        session.accounts && session.accounts.length > 0
+          ? session.accounts
+          : [{ id: 'default', name: 'Única', status: 'active' }];
+      const unpaidAccounts = allAccounts.filter((a: any) => a.status !== 'paid');
+      const effectiveAccounts = unpaidAccounts.length > 0 ? unpaidAccounts : allAccounts;
+      const fetchedOrders: any[] = [];
+      for (const acc of effectiveAccounts) {
+        const accId = acc.id || 'default';
+        const ordersRef = collection(db, 'sessions', session.id, 'accounts', accId, 'orders');
+        const snap = await getDocs(ordersRef);
+        snap.forEach((docSnap) => {
+          fetchedOrders.push({
+            id: docSnap.id,
+            accountId: accId,
+            accountName: acc.name,
+            ...docSnap.data()
+          });
+        });
+      }
+      buildAndShow(fetchedOrders);
+    } catch (err) {
+      console.error('Error loading pre-bill orders:', err);
+      buildAndShow([]);
     } finally {
       setIsLoadingTicket(false);
     }
@@ -1101,58 +1273,98 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
     return Number.isFinite(base) ? Math.max(0, base) : 0;
   }, [cajaPayingSession, cajaPayingOrders, cajaAppliedCoupon]);
 
-  const isCopEnabledInSettings = useMemo(() => {
-    const list = (settings as any)?.paymentMethodsList;
-    if (!Array.isArray(list) || list.length === 0) return true;
-    const copItem = list.find((m: any) => m.id === 'pesos_cop' || m.currency === 'COP' || m.type === 'pesos_cop');
-    return copItem ? copItem.enabled !== false : true;
+  const activeFinanceAccounts = useMemo(
+    () => (financeAccounts || []).filter(a => a.isActive !== false),
+    [financeAccounts]
+  );
+
+  const availableCajaPaymentMethods = useMemo(() => {
+    const rawList =
+      Array.isArray((settings as any)?.paymentMethodsList) && (settings as any).paymentMethodsList.length > 0
+        ? (settings as any).paymentMethodsList
+        : DEFAULT_PAYMENT_METHODS;
+    return rawList.filter((m: any) => {
+      if (m.enabled === false) return false;
+      if (m.id === 'credito') return settings?.creditEnabled === true;
+      return true;
+    });
   }, [settings]);
 
-  const cajaPaymentMethodsList = useMemo(() => {
-    const base = [
-      { id: 'pago_movil', name: 'Pago Móvil (Bs)', icon: '📱', currency: 'Bs' },
-      { id: 'punto', name: 'Punto de Venta (Bs)', icon: '💳', currency: 'Bs' },
-      { id: 'divisa', name: 'Efectivo / Divisa', icon: '💵', currency: 'USD' },
-      { id: 'zelle', name: 'Zelle ($)', icon: '📧', currency: 'USD' },
-      { id: 'credito', name: 'Crédito', icon: '📜', currency: 'USD' }
-    ];
-    if (isCopEnabledInSettings) {
-      base.splice(3, 0, { id: 'pesos_cop', name: 'Pesos Colombianos (COP)', icon: '🇨🇴', currency: 'COP' });
+  const isCopEnabledInSettings = useMemo(() => {
+    return availableCajaPaymentMethods.some(
+      (m: any) => m.id === 'pesos_cop' || m.currency === 'COP' || m.type === 'pesos_cop'
+    );
+  }, [availableCajaPaymentMethods]);
+
+  const selectedCajaMethodObj = useMemo(
+    () => availableCajaPaymentMethods.find((m: any) => m.id === cajaPaymentMethod),
+    [availableCajaPaymentMethods, cajaPaymentMethod]
+  );
+
+  const candidateCajaReceivingAccounts = useMemo(
+    () => findAccountsForMethod(activeFinanceAccounts, cajaPaymentMethod, selectedCajaMethodObj),
+    [activeFinanceAccounts, cajaPaymentMethod, selectedCajaMethodObj]
+  );
+
+  useEffect(() => {
+    if (cajaPaymentMethod === 'credito') {
+      setCajaReceivedAccountId('');
+      return;
     }
-    return base;
-  }, [isCopEnabledInSettings]);
+    const stillValid = activeFinanceAccounts.some(a => a.id === cajaReceivedAccountId);
+    const matchesMethod = candidateCajaReceivingAccounts.some(a => a.id === cajaReceivedAccountId);
+    if (!stillValid || (!matchesMethod && candidateCajaReceivingAccounts.length > 0)) {
+      setCajaReceivedAccountId(candidateCajaReceivingAccounts[0]?.id || activeFinanceAccounts[0]?.id || '');
+    }
+  }, [cajaPaymentMethod, candidateCajaReceivingAccounts, activeFinanceAccounts, cajaReceivedAccountId]);
 
   const handleStartCajaPayment = (session: any) => {
     setCajaPayingSession(session);
-    const tentative = session.paymentMethod?.toLowerCase() || '';
-    if (tentative.includes('cop') || tentative.includes('pesos')) {
-      setCajaPaymentMethod('pesos_cop');
-      setCajaPaymentCurrency('COP');
-    } else if (tentative.includes('efectivo') || tentative === 'cash' || tentative === 'divisa') {
-      setCajaPaymentMethod('divisa');
-      setCajaPaymentCurrency('USD');
-    } else if (tentative.includes('punto')) {
-      setCajaPaymentMethod('punto');
-      setCajaPaymentCurrency('Bs');
-    } else if (tentative.includes('zelle')) {
-      setCajaPaymentMethod('zelle');
-      setCajaPaymentCurrency('USD');
-    } else if (tentative.includes('credito')) {
-      setCajaPaymentMethod('credito');
-      setCajaPaymentCurrency('USD');
+    const tentativeNorm = normalizeMethodCode(session.paymentMethod || '');
+    const matchedMethod = availableCajaPaymentMethods.find(
+      (m: any) => m.id === session.paymentMethod || normalizeMethodCode(m.id) === tentativeNorm
+    ) || availableCajaPaymentMethods[0];
+
+    const chosenId = matchedMethod?.id || 'pago_movil';
+    const chosenNorm = normalizeMethodCode(chosenId);
+    const chosenCurrency: 'Bs' | 'USD' | 'COP' =
+      matchedMethod?.currency === 'COP' || chosenNorm === 'pesos_cop'
+        ? 'COP'
+        : (matchedMethod?.currency === 'VES' || matchedMethod?.currency === 'Bs' || ['pago_movil', 'punto', 'efectivo_bs', 'bank_transfer'].includes(chosenNorm))
+          ? 'Bs'
+          : 'USD';
+
+    setCajaPaymentMethod(chosenId);
+    setCajaPaymentCurrency(chosenCurrency);
+    if (chosenNorm === 'pesos_cop') {
+      setCajaChangeCurrency('COP');
+      setCajaChangeMethod('pesos_cop');
+    } else if (chosenNorm === 'efectivo_bs') {
+      setCajaChangeCurrency('Bs');
+      setCajaChangeMethod('efectivo_bs');
     } else {
-      setCajaPaymentMethod('pago_movil');
-      setCajaPaymentCurrency('Bs');
+      setCajaChangeCurrency('USD');
+      setCajaChangeMethod('efectivo_usd');
     }
+
     setCajaPaymentRef(session.paymentReference || '');
     setCajaReceiptImage(session.paymentReceiptImage || session.payment?.receiptImage || null);
     setCajaCashReceivedUSD('');
     setCajaCashReceivedBs('');
     setCajaCashReceivedCOP('');
+    setCajaVueltoPhone('');
+    setCajaVueltoBank(settings?.pagoMovilBanco || 'Banesco');
+    setCajaVueltoIdNumber('');
+    setCajaVueltoRef('');
+    setCajaChangeAccountId('');
+    setCajaChangeMethodId('');
+    setCajaChangeMethodName('');
     setCajaAppliedCoupon(null);
     setCajaCouponCode('');
     setCajaCouponError(null);
-    setCajaCrmMode('none');
+    setCajaUseClientAbono(false);
+    setCajaAppliedAbonoInput('');
+    setCajaCrmMode(session.clientId ? 'existing' : 'none');
     setCajaSelectedClientId(session.clientId || '');
     setCajaNewClientName('');
     setCajaNewClientPhone('');
@@ -1352,10 +1564,58 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
         `Turno: ${shiftName} - Cliente: ${payerName} - Total: ${formatPrice(totalAmount)} ${activeCurrency} - Método: ${paymentMethod.toUpperCase()}`
       );
 
+      const creditClientData = session.pendingPayment?.creditClient || session.creditClient;
+      let resolvedClientId = creditClientData?.clientId || session.pendingPayment?.client?.clientId || session.clientId || null;
+      if (paymentMethod === 'credito' && creditClientData) {
+        const resId = await processClientCreditDebt(creditClientData, totalAmount);
+        if (resId) {
+          resolvedClientId = resId;
+        }
+      }
+
       // Record transaction
       const mixedPayments = session.pendingPayment?.mixedPayments;
+      const pendingRecAcc =
+        (session.pendingPayment?.receivedFinanceAccountId
+          ? activeFinanceAccounts.find(a => a.id === session.pendingPayment.receivedFinanceAccountId)
+          : null)
+        || findAccountsForMethod(activeFinanceAccounts, paymentMethod)[0]
+        || null;
+      const pendingRecId = session.pendingPayment?.receivedFinanceAccountId || pendingRecAcc?.id || undefined;
+      const pendingRecName = session.pendingPayment?.receivedFinanceAccountName || pendingRecAcc?.name || undefined;
+
+      const pendingVueltoUSD = Number(session.pendingPayment?.changeGivenUSD ?? session.changeGivenUSD ?? 0);
+      const pendingVuelto: VueltoDetails | null = pendingVueltoUSD > 0.005 ? {
+        cashReceivedUSD: Number(session.pendingPayment?.cashReceivedUSD ?? session.cashReceivedUSD ?? totalAmount),
+        ...(session.pendingPayment?.cashReceivedBs ? { cashReceivedBs: Number(session.pendingPayment.cashReceivedBs) } : {}),
+        ...(session.pendingPayment?.cashReceivedCOP ? { cashReceivedCOP: Number(session.pendingPayment.cashReceivedCOP) } : {}),
+        changeGivenUSD: pendingVueltoUSD,
+        changeGivenBs: Number(session.pendingPayment?.changeGivenBs ?? session.changeGivenBs ?? (pendingVueltoUSD * exchangeRate)),
+        changeGivenCOP: Number(session.pendingPayment?.changeGivenCOP ?? session.changeGivenCOP ?? Math.round(pendingVueltoUSD * copRate)),
+        changeCurrency: (session.pendingPayment?.changeCurrency ?? session.changeCurrency ?? 'USD') as ChangeCurrency,
+        changeMethod: (session.pendingPayment?.changeMethod ?? session.changeMethod ?? 'efectivo_usd') as ChangeMethod,
+        exchangeRateUsed: Number(session.pendingPayment?.exchangeRateUsed ?? exchangeRate),
+        copRateUsed: Number(session.pendingPayment?.copRateUsed ?? copRate),
+        vueltoPagoMovilDetails: session.pendingPayment?.vueltoPagoMovilDetails ?? session.vueltoPagoMovilDetails ?? null,
+        ...(pendingRecId ? { receivedFinanceAccountId: pendingRecId, receivedFinanceAccountName: pendingRecName } : {}),
+        ...(session.pendingPayment?.changeFinanceAccountId ? {
+          changeFinanceAccountId: session.pendingPayment.changeFinanceAccountId,
+          changeFinanceAccountName: session.pendingPayment.changeFinanceAccountName
+        } : {}),
+        ...(session.pendingPayment?.changePaymentMethodId ? {
+          changePaymentMethodId: session.pendingPayment.changePaymentMethodId,
+          changePaymentMethodName: session.pendingPayment.changePaymentMethodName
+        } : {}),
+        ...((session.pendingPayment?.abonoClientId || resolvedClientId) && (session.pendingPayment?.changeMethod ?? session.changeMethod) === 'abono_cliente' ? {
+          abonoClientId: session.pendingPayment?.abonoClientId || resolvedClientId || undefined,
+          abonoClientName: session.pendingPayment?.abonoClientName || payerName,
+          abonoAmountUSD: pendingVueltoUSD
+        } : {})
+      } : null;
+
       if (paymentMethod === 'mixto' && mixedPayments) {
         for (const mp of mixedPayments) {
+          const mpAcc = findAccountsForMethod(activeFinanceAccounts, mp.method)[0] || null;
           await addDoc(collection(db, 'transactions'), {
             sessionId: session.id,
             accountId: accountId,
@@ -1364,6 +1624,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
             amount: mp.amountUSD,
             amountCents: Math.round(mp.amountUSD * 100),
             method: mp.method,
+            ...(mpAcc ? { receivedFinanceAccountId: mpAcc.id, receivedFinanceAccountName: mpAcc.name } : {}),
             reference: mp.reference || null,
             timestamp: new Date().toISOString(),
             approvedBy: reviewerName
@@ -1373,7 +1634,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
         const pendingIsCop = session.pendingPayment?.currency === 'COP' || isCopMethod(paymentMethod, session.pendingPayment?.currency);
         const pendingCopAmount = pendingIsCop ? (Number(session.pendingPayment?.amountCOP) || Math.round(totalAmount * (Number(session.pendingPayment?.copRateUsed) || copRate))) : undefined;
         const pendingCopRate = pendingIsCop ? (Number(session.pendingPayment?.copRateUsed) || copRate) : undefined;
-        await addDoc(collection(db, 'transactions'), {
+        const approvedTxRef = await addDoc(collection(db, 'transactions'), {
           sessionId: session.id,
           accountId: accountId,
           shiftId: shiftId,
@@ -1383,18 +1644,26 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
           method: paymentMethod,
           currency: session.pendingPayment?.currency || (pendingIsCop ? 'COP' : activeCurrency),
           ...(pendingIsCop ? { amountCOP: pendingCopAmount, copRateUsed: pendingCopRate } : {}),
+          ...(pendingRecId ? { receivedFinanceAccountId: pendingRecId, receivedFinanceAccountName: pendingRecName } : {}),
+          ...(pendingVuelto ? { ...pendingVuelto } : {}),
           reference: paymentRef !== 'N/A' ? paymentRef : null,
           timestamp: new Date().toISOString(),
-          approvedBy: reviewerName
-        }).catch(() => {});
-      }
+          approvedBy: reviewerName,
+          ...(resolvedClientId ? { clientId: resolvedClientId, clientName: payerName } : {})
+        }).catch(() => null);
 
-      const creditClientData = session.pendingPayment?.creditClient || session.creditClient;
-      let resolvedClientId = creditClientData?.clientId || session.pendingPayment?.client?.clientId || null;
-      if (paymentMethod === 'credito' && creditClientData) {
-        const resId = await processClientCreditDebt(creditClientData, totalAmount);
-        if (resId) {
-          resolvedClientId = resId;
+        if (approvedTxRef && pendingVuelto) {
+          await recordCrossCurrencyVuelto({
+            txId: approvedTxRef.id,
+            sessionId: session.id,
+            paymentMethod,
+            totalUSD: totalAmount,
+            vuelto: pendingVuelto,
+            shiftId,
+            registeredBy: reviewerName,
+            tableOrClientLabel: `${tableLabel} (${payerName})`,
+            activeCurrency
+          });
         }
       }
 
@@ -1402,12 +1671,16 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
       const pendingCopAmountForSession = pendingIsCopForSession ? (Number(session.pendingPayment?.amountCOP) || Math.round((session.totalAmount || totalAmount) * (Number(session.pendingPayment?.copRateUsed) || copRate))) : undefined;
       const pendingCopRateForSession = pendingIsCopForSession ? (Number(session.pendingPayment?.copRateUsed) || copRate) : undefined;
 
+      const resolvedCedula = creditClientData?.cedula || session.pendingPayment?.client?.cedula || session.customerCedula || '';
+
       if (isDelivery) {
         // For delivery/pickup orders, validating payment leaves session active so it enters Kitchen KDS & Delivery/Pickup tab in Caja
         await updateDoc(doc(db, 'sessions', session.id), {
           status: 'active',
           paymentStatus: 'validated',
           accounts: updatedAccounts,
+          ...(resolvedClientId ? { clientId: resolvedClientId } : {}),
+          ...(resolvedCedula ? { customerCedula: resolvedCedula } : {}),
           customerPhone: session.pendingPayment?.creditClient?.tlf || session.pendingPayment?.client?.tlf || session.customerPhone || '',
           customerName: session.pendingPayment?.creditClient?.nombre || session.pendingPayment?.client?.nombre || session.customerName || 'Cliente',
           totalAmount: totalAmount,
@@ -1416,6 +1689,8 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
             reference: paymentRef,
             currency: session.pendingPayment?.currency || (pendingIsCopForSession ? 'COP' : activeCurrency),
             ...(pendingIsCopForSession ? { amountCOP: pendingCopAmountForSession, copRateUsed: pendingCopRateForSession } : {}),
+            ...(pendingRecId ? { receivedFinanceAccountId: pendingRecId, receivedFinanceAccountName: pendingRecName } : {}),
+            ...(pendingVuelto ? { ...pendingVuelto } : {}),
             totalUSD: session.totalAmount || totalAmount,
             totalBs: (session.totalAmount || totalAmount) * exchangeRate,
             timestamp: new Date().toISOString(),
@@ -1435,6 +1710,8 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
           status: 'completed',
           paymentStatus: 'validated',
           accounts: updatedAccounts,
+          ...(resolvedClientId ? { clientId: resolvedClientId } : {}),
+          ...(resolvedCedula ? { customerCedula: resolvedCedula } : {}),
           customerPhone: session.pendingPayment?.creditClient?.tlf || session.pendingPayment?.client?.tlf || session.customerPhone || '',
           customerName: session.pendingPayment?.creditClient?.nombre || session.pendingPayment?.client?.nombre || session.customerName || 'Cliente',
           totalAmount: totalAmount,
@@ -1443,6 +1720,8 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
             reference: paymentRef,
             currency: session.pendingPayment?.currency || (pendingIsCopForSession ? 'COP' : activeCurrency),
             ...(pendingIsCopForSession ? { amountCOP: pendingCopAmountForSession, copRateUsed: pendingCopRateForSession } : {}),
+            ...(pendingRecId ? { receivedFinanceAccountId: pendingRecId, receivedFinanceAccountName: pendingRecName } : {}),
+            ...(pendingVuelto ? { ...pendingVuelto } : {}),
             totalUSD: session.totalAmount || totalAmount,
             totalBs: (session.totalAmount || totalAmount) * exchangeRate,
             timestamp: new Date().toISOString(),
@@ -1505,7 +1784,8 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                     Number(oData.quantity || 1),
                     oData.excludedIngredientIds || [],
                     oData.extras || [],
-                    oData.variantId || undefined
+                    oData.variantId || undefined,
+                    oData.customOptions || []
                   );
                   deductedNow = true;
                 } catch (invErr) {
@@ -1524,10 +1804,14 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
               const data = d.data();
               return {
                 itemName: data.name || data.itemName || 'Platillo',
+                variantName: data.variantName || undefined,
                 quantity: data.quantity || 1,
                 note: data.notes || data.note || '',
                 excludedIngredients: data.excludedIngredients || [],
-                extras: data.extras || []
+                extras: data.extras || [],
+                customOptions: Array.isArray(data.customOptions)
+                  ? data.customOptions.map((co: any) => ({ groupName: co.groupName, name: co.name }))
+                  : undefined
               };
             });
             allItemsToPrint = [...allItemsToPrint, ...itemsFromAcc];
@@ -1566,6 +1850,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
         payment: {
           method: paymentMethod,
           reference: paymentRef,
+          ...(pendingVuelto ? { ...pendingVuelto } : {}),
           totalUSD: session.totalAmount || totalAmount,
           timestamp: new Date().toISOString(),
           approvedBy: reviewerName,
@@ -1705,10 +1990,22 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
       return;
     }
 
-    const configuredMethod = ((settings as any)?.paymentMethodsList || []).find((m: any) => m.id === cajaPaymentMethod);
-    const isDigital = configuredMethod
+    const totalUSD = cajaPayingTotalUSD;
+    const selectedCrmObj = (cajaCrmMode === 'existing' && cajaSelectedClientId)
+      ? clientsList.find(c => c.id === cajaSelectedClientId)
+      : null;
+    const availAbono = Math.max(0, Number(selectedCrmObj?.creditBalance || 0));
+    const appliedAbonoUSD = (cajaUseClientAbono && selectedCrmObj && availAbono > 0 && cajaPaymentMethod !== 'credito')
+      ? Math.min(availAbono, totalUSD, Math.max(0, Number(cajaAppliedAbonoInput) || 0))
+      : 0;
+    const remainingToPayUSD = Math.max(0, Number((totalUSD - appliedAbonoUSD).toFixed(2)));
+    const isFullAbonoCoverage = appliedAbonoUSD > 0 && remainingToPayUSD <= 0.005;
+
+    const normCajaMethod = normalizeMethodCode(cajaPaymentMethod);
+    const configuredMethod = availableCajaPaymentMethods.find((m: any) => m.id === cajaPaymentMethod);
+    const isDigital = !isFullAbonoCoverage && (configuredMethod
       ? configuredMethod.requiresReference
-      : (cajaPaymentMethod === 'pago_movil' || cajaPaymentMethod === 'punto' || cajaPaymentMethod === 'zelle' || cajaPaymentMethod === 'transferencia');
+      : (normCajaMethod === 'pago_movil' || normCajaMethod === 'punto' || normCajaMethod === 'zelle' || normCajaMethod === 'bank_transfer'));
     if (isDigital && !cajaPaymentRef.trim()) {
       alert('Por favor ingresa el número de referencia bancaria.');
       return;
@@ -1727,12 +2024,40 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
           ? (clientsList.find(c => c.id === cajaSelectedClientId)?.name || cajaPayingSession.customerName || 'Cliente')
           : (cajaPayingSession.customerName || cajaPayingSession.accounts?.[0]?.name || 'Cliente');
 
-      const totalUSD = cajaPayingTotalUSD;
-      const totalBs = totalUSD * exchangeRate;
-      const isCopPayment = cajaPaymentCurrency === 'COP' || cajaPaymentMethod === 'pesos_cop';
-      const amountCOP = isCopPayment ? Math.round(toCOP(totalUSD)) : undefined;
+      const totalBs = remainingToPayUSD * exchangeRate;
+      const isCopPayment = cajaPaymentCurrency === 'COP' || normCajaMethod === 'pesos_cop' || configuredMethod?.currency === 'COP';
+      const amountCOP = isCopPayment ? Math.round(toCOP(remainingToPayUSD)) : undefined;
 
-      // If registered as new CRM client
+      const recUsdNum = Number(cajaCashReceivedUSD) || 0;
+      const recBsNum = Number(cajaCashReceivedBs) || 0;
+      const recCopNum = Math.round(Number(cajaCashReceivedCOP) || 0);
+
+      if (!isFullAbonoCoverage && normCajaMethod === 'cash' && recUsdNum > 0 && recUsdNum < remainingToPayUSD - 0.01) {
+        alert(`El efectivo recibido (${formatPrice(recUsdNum)}) es menor al monto a cobrar (${formatPrice(remainingToPayUSD)}).`);
+        setIsSubmittingCajaPayment(false);
+        return;
+      }
+      if (!isFullAbonoCoverage && normCajaMethod === 'efectivo_bs' && recBsNum > 0 && recBsNum < totalBs - 0.5) {
+        alert(`El efectivo Bs. recibido (Bs. ${recBsNum.toFixed(2)}) es menor al monto a cobrar (Bs. ${totalBs.toFixed(2)}).`);
+        setIsSubmittingCajaPayment(false);
+        return;
+      }
+      if (!isFullAbonoCoverage && isCopPayment && recCopNum > 0 && recCopNum < Math.round(toCOP(remainingToPayUSD)) - 50) {
+        alert(`El monto COP recibido (${formatCOP(recCopNum)}) es menor al monto a cobrar (${formatCOP(toCOP(remainingToPayUSD))}).`);
+        setIsSubmittingCajaPayment(false);
+        return;
+      }
+
+      const rawExcessUSD =
+        normCajaMethod === 'cash' && recUsdNum > remainingToPayUSD + 0.005
+          ? recUsdNum - remainingToPayUSD
+          : normCajaMethod === 'efectivo_bs' && recBsNum > totalBs + 0.5
+            ? (recBsNum - totalBs) / (exchangeRate > 0 ? exchangeRate : 1)
+            : isCopPayment && recCopNum > Math.round(toCOP(remainingToPayUSD)) + 50
+              ? (recCopNum - Math.round(toCOP(remainingToPayUSD))) / (copRate > 0 ? copRate : 4000)
+              : 0;
+
+      // Resolve or create CRM client BEFORE buildVueltoDetails so abono_cliente always gets a valid clientId
       let finalClientId = cajaSelectedClientId || cajaPayingSession.clientId || null;
       if (cajaCrmMode === 'new' && cajaNewClientName.trim()) {
         try {
@@ -1751,24 +2076,124 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
         }
       }
 
-      // Record transaction
-      await addDoc(collection(db, 'transactions'), {
-        sessionId: cajaPayingSession.id,
-        accountId: 'default',
-        shiftId: shiftId,
-        shiftName: shiftName,
-        amount: totalUSD,
-        amountCents: Math.round(totalUSD * 100),
-        method: cajaPaymentMethod,
-        currency: isCopPayment ? 'COP' : cajaPaymentCurrency,
-        ...(isCopPayment ? { amountCOP, copRateUsed: copRate } : {}),
-        reference: cajaPaymentRef.trim() || null,
-        receiptImage: cajaReceiptImage || null,
-        timestamp: new Date().toISOString(),
-        approvedBy: reviewerName,
-        clientName: payerName,
-        clientId: finalClientId
-      });
+      if (!isFullAbonoCoverage && rawExcessUSD > 0.005 && cajaChangeMethod === 'abono_cliente' && !finalClientId) {
+        alert('Para abonar el vuelto como Saldo a Favor, selecciona o registra primero el cliente en Control de Cliente (CRM).');
+        setIsSubmittingCajaPayment(false);
+        return;
+      }
+
+      const recAccObj = activeFinanceAccounts.find(a => a.id === cajaReceivedAccountId)
+        || findAccountsForMethod(activeFinanceAccounts, cajaPaymentMethod, configuredMethod)[0]
+        || null;
+      const chgAccObj = cajaChangeAccountId ? (activeFinanceAccounts.find(a => a.id === cajaChangeAccountId) || null) : null;
+
+      const cajaVuelto = (!isFullAbonoCoverage && (normCajaMethod === 'cash' || normCajaMethod === 'efectivo_bs' || isCopPayment))
+        ? buildVueltoDetails({
+            paymentMethod: normCajaMethod,
+            methodCurrency: isCopPayment ? 'COP' : cajaPaymentCurrency,
+            totalUSD: remainingToPayUSD,
+            cashReceivedUSD: recUsdNum,
+            cashReceivedBs: recBsNum,
+            cashReceivedCOP: recCopNum,
+            changeCurrency: cajaChangeCurrency,
+            changeMethod: cajaChangeMethod,
+            exchangeRate,
+            copRate,
+            receivedFinanceAccountId: recAccObj?.id,
+            receivedFinanceAccountName: recAccObj?.name,
+            changeFinanceAccountId: chgAccObj?.id,
+            changeFinanceAccountName: chgAccObj?.name,
+            changePaymentMethodId: cajaChangeMethodId || undefined,
+            changePaymentMethodName: cajaChangeMethodName || undefined,
+            abonoClientId: cajaChangeMethod === 'abono_cliente' ? (finalClientId || undefined) : undefined,
+            abonoClientName: cajaChangeMethod === 'abono_cliente' ? payerName : undefined,
+            vueltoPagoMovilDetails: (cajaChangeMethod === 'pago_movil_vuelto' || cajaChangeMethod === 'transferencia_vuelto' || cajaChangeMethod === 'custom_vuelto')
+              ? {
+                  phone: cajaVueltoPhone.trim(),
+                  bank: cajaVueltoBank,
+                  idNumber: cajaVueltoIdNumber.trim(),
+                  reference: cajaVueltoRef.trim()
+                }
+              : null
+          })
+        : null;
+
+      const targetLabelForVuelto = isDelivery
+        ? `Delivery (${payerName})`
+        : `Mesa ${cajaPayingSession.tableNumber || cajaPayingSession.tableId} (${payerName})`;
+
+      // 1. If CRM Saldo a Favor was applied, deduct atomically & record 'saldo_favor' transaction
+      if (appliedAbonoUSD > 0 && finalClientId) {
+        const abonoTxRef = doc(collection(db, 'transactions'));
+        await redeemClientAbono({
+          txId: abonoTxRef.id,
+          clientId: finalClientId,
+          clientName: payerName,
+          amountUSD: appliedAbonoUSD,
+          sessionId: cajaPayingSession.id,
+          registeredBy: reviewerName,
+          tableOrClientLabel: targetLabelForVuelto
+        });
+
+        await setDoc(abonoTxRef, {
+          sessionId: cajaPayingSession.id,
+          accountId: 'default',
+          shiftId,
+          shiftName,
+          amount: appliedAbonoUSD,
+          amountCents: Math.round(appliedAbonoUSD * 100),
+          method: 'saldo_favor',
+          currency: 'USD',
+          reference: 'SALDO-FAVOR-CRM',
+          timestamp: new Date().toISOString(),
+          approvedBy: reviewerName,
+          clientName: payerName,
+          clientId: finalClientId,
+          abonoClientId: finalClientId,
+          abonoAmountUSD: appliedAbonoUSD
+        });
+      }
+
+      // 2. If remaining > 0, record normal transaction & cross-currency vuelto
+      if (remainingToPayUSD > 0.005) {
+        const cajaTxRef = await addDoc(collection(db, 'transactions'), {
+          sessionId: cajaPayingSession.id,
+          accountId: 'default',
+          shiftId: shiftId,
+          shiftName: shiftName,
+          amount: remainingToPayUSD,
+          amountCents: Math.round(remainingToPayUSD * 100),
+          ...(normCajaMethod === 'efectivo_bs' ? { amountBs: Number(totalBs.toFixed(2)) } : {}),
+          method: cajaPaymentMethod,
+          currency: isCopPayment ? 'COP' : cajaPaymentCurrency,
+          ...(isCopPayment ? { amountCOP, copRateUsed: copRate } : {}),
+          ...(recAccObj ? { receivedFinanceAccountId: recAccObj.id, receivedFinanceAccountName: recAccObj.name } : {}),
+          ...(cajaVuelto ? { ...cajaVuelto } : {}),
+          reference: cajaPaymentRef.trim() || null,
+          receiptImage: cajaReceiptImage || null,
+          timestamp: new Date().toISOString(),
+          approvedBy: reviewerName,
+          clientName: payerName,
+          clientId: finalClientId
+        });
+
+        if (cajaVuelto) {
+          await recordCrossCurrencyVuelto({
+            txId: cajaTxRef.id,
+            sessionId: cajaPayingSession.id,
+            paymentMethod: cajaPaymentMethod,
+            totalUSD: remainingToPayUSD,
+            vuelto: cajaVuelto,
+            shiftId,
+            registeredBy: reviewerName,
+            tableOrClientLabel: targetLabelForVuelto,
+            activeCurrency
+          });
+        }
+      }
+
+      const effectiveMethodForSession = isFullAbonoCoverage ? 'saldo_favor' : cajaPaymentMethod;
+      const effectiveRefForSession = isFullAbonoCoverage ? 'SALDO-FAVOR-CRM' : (cajaPaymentRef.trim() || 'N/A');
 
       // Update session to completed & validated
       const accounts = cajaPayingSession.accounts || [{ id: 'default', name: 'Cuenta 1' }];
@@ -1777,20 +2202,23 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
       await updateDoc(doc(db, 'sessions', cajaPayingSession.id), {
         status: 'completed',
         paymentStatus: 'validated',
-        paymentMethod: cajaPaymentMethod,
-        paymentReference: cajaPaymentRef.trim() || null,
+        paymentMethod: effectiveMethodForSession,
+        paymentReference: cajaPaymentRef.trim() || (isFullAbonoCoverage ? 'SALDO-FAVOR-CRM' : null),
         customerName: payerName,
         clientId: finalClientId,
         accounts: paidAccounts,
         totalAmount: totalUSD,
         payment: {
-          method: cajaPaymentMethod,
-          reference: cajaPaymentRef.trim() || 'N/A',
+          method: effectiveMethodForSession,
+          reference: effectiveRefForSession,
           receiptImage: cajaReceiptImage || null,
-          currency: isCopPayment ? 'COP' : cajaPaymentCurrency,
-          ...(isCopPayment ? { amountCOP, copRateUsed: copRate } : {}),
+          currency: isFullAbonoCoverage ? 'USD' : (isCopPayment ? 'COP' : cajaPaymentCurrency),
+          ...(isCopPayment && !isFullAbonoCoverage ? { amountCOP, copRateUsed: copRate } : {}),
+          ...(recAccObj && !isFullAbonoCoverage ? { receivedFinanceAccountId: recAccObj.id, receivedFinanceAccountName: recAccObj.name } : {}),
+          ...(cajaVuelto ? { ...cajaVuelto } : {}),
+          ...(appliedAbonoUSD > 0 ? { abonoAppliedUSD: Number(appliedAbonoUSD.toFixed(2)), abonoClientName: payerName } : {}),
           totalUSD: totalUSD,
-          totalBs: totalBs,
+          totalBs: totalUSD * exchangeRate,
           timestamp: new Date().toISOString(),
           approvedBy: reviewerName
         }
@@ -1825,25 +2253,30 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
         'finance',
         reviewerName,
         `Cobro y Cierre en Caja (${targetLabel})`,
-        `Turno: ${shiftName} - Cliente: ${payerName} - Total: ${formatPrice(totalUSD)} ${activeCurrency} (${cajaPaymentMethod.toUpperCase()})`
+        `Turno: ${shiftName} - Cliente: ${payerName} - Total: ${formatPrice(totalUSD)} ${activeCurrency} (${effectiveMethodForSession.toUpperCase()})`
       );
 
       const completedPaidSession = {
         ...cajaPayingSession,
         status: 'completed',
         paymentStatus: 'validated',
-        paymentMethod: cajaPaymentMethod,
-        paymentReference: cajaPaymentRef.trim() || null,
+        paymentMethod: effectiveMethodForSession,
+        paymentReference: cajaPaymentRef.trim() || (isFullAbonoCoverage ? 'SALDO-FAVOR-CRM' : null),
         customerName: payerName,
+        clientId: finalClientId,
+        customerCedula: (cajaCrmMode === 'new' ? cajaNewClientCedula.trim() : selectedCrmObj?.cedula) || cajaPayingSession.customerCedula || '',
         accounts: paidAccounts,
         totalAmount: totalUSD,
         payment: {
-          method: cajaPaymentMethod,
-          reference: cajaPaymentRef.trim() || 'N/A',
-          currency: isCopPayment ? 'COP' : cajaPaymentCurrency,
-          ...(isCopPayment ? { amountCOP, copRateUsed: copRate } : {}),
+          method: effectiveMethodForSession,
+          reference: effectiveRefForSession,
+          currency: isFullAbonoCoverage ? 'USD' : (isCopPayment ? 'COP' : cajaPaymentCurrency),
+          ...(isCopPayment && !isFullAbonoCoverage ? { amountCOP, copRateUsed: copRate } : {}),
+          ...(recAccObj && !isFullAbonoCoverage ? { receivedFinanceAccountId: recAccObj.id, receivedFinanceAccountName: recAccObj.name } : {}),
+          ...(cajaVuelto ? { ...cajaVuelto } : {}),
+          ...(appliedAbonoUSD > 0 ? { abonoAppliedUSD: Number(appliedAbonoUSD.toFixed(2)), abonoClientName: payerName } : {}),
           totalUSD: totalUSD,
-          totalBs: totalBs,
+          totalBs: totalUSD * exchangeRate,
           timestamp: new Date().toISOString(),
           approvedBy: reviewerName
         }
@@ -1874,10 +2307,14 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
         const od = d.data();
         return {
           itemName: od.itemName || od.name || 'Producto',
+          variantName: od.variantName || undefined,
           quantity: od.quantity || 1,
           price: od.price || 0,
           note: od.note || od.notes || '',
-          extras: od.extras || []
+          extras: od.extras || [],
+          customOptions: Array.isArray(od.customOptions)
+            ? od.customOptions.map((co: any) => ({ groupName: co.groupName, name: co.name }))
+            : undefined
         };
       });
 
@@ -1991,6 +2428,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                   onClick={() => {
                     setClosingCountedCashUSD(expectedShiftCashUSD > 0 ? expectedShiftCashUSD.toFixed(2) : '0.00');
                     setClosingCountedCashBs(expectedShiftCashBs > 0 ? expectedShiftCashBs.toFixed(2) : '0.00');
+                    setClosingCountedCashCOP(expectedShiftCashCOP > 0 ? String(Math.round(expectedShiftCashCOP)) : '0');
                     setClosingCountedTarjetaBs('');
                     setIsClosingShiftModalOpen(true);
                   }}
@@ -2209,6 +2647,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                       onClick={() => {
                         setClosingCountedCashUSD(expectedShiftCashUSD > 0 ? expectedShiftCashUSD.toFixed(2) : '0.00');
                         setClosingCountedCashBs(expectedShiftCashBs > 0 ? expectedShiftCashBs.toFixed(2) : '0.00');
+                        setClosingCountedCashCOP(expectedShiftCashCOP > 0 ? String(Math.round(expectedShiftCashCOP)) : '0');
                         setClosingCountedTarjetaBs('');
                         setIsClosingShiftModalOpen(true);
                       }}
@@ -2255,6 +2694,11 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                       <span className="text-[10px] font-bold text-slate-400 uppercase block">📱 Pago Móvil</span>
                       <span className="text-base font-black text-slate-900">{formatPrice(shiftPagoMovilUSD)}</span>
                       <span className="text-[10px] font-bold text-slate-500 block">Bs. {(shiftPagoMovilUSD * exchangeRate).toFixed(2)}</span>
+                      {shiftVueltoPagoMovilUSD > 0 && (
+                        <span className="text-[10px] font-bold text-rose-600 block mt-0.5">
+                          Vueltos PM: -{formatBs(shiftVueltoPagoMovilBs)}
+                        </span>
+                      )}
                     </div>
                     <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100">
                       <span className="text-[10px] font-bold text-slate-400 uppercase block">📧 Zelle</span>
@@ -2313,9 +2757,23 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                                 ({new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})
                               </span>
                             </div>
-                            <div className="font-bold font-mono">
-                              {m.type === 'in' ? '+' : '-'}{formatPrice(Number(m.amountUSD || 0))} {activeCurrency}
-                              {m.amountBs > 0 && <span className="text-[10px] text-slate-400 ml-1">(Bs. {m.amountBs})</span>}
+                            <div className="font-bold font-mono text-right shrink-0">
+                              {m.paymentMethod === 'pesos_cop' && m.amountCOP > 0 ? (
+                                <>
+                                  <span>{m.type === 'in' ? '+' : '-'}{formatCOP(Number(m.amountCOP))}</span>
+                                  <span className="text-[10px] text-slate-400 ml-1">({formatPrice(Number(m.amountUSD || 0))})</span>
+                                </>
+                              ) : m.isVueltoAdjustment && (m.paymentMethod === 'efectivo_bs' || m.paymentMethod === 'pago_movil_vuelto') ? (
+                                <>
+                                  <span>{m.type === 'in' ? '+' : '-'}{formatBs(Number(m.amountBs || 0))}</span>
+                                  <span className="text-[10px] text-slate-400 ml-1">({formatPrice(Number(m.amountUSD || 0))})</span>
+                                </>
+                              ) : (
+                                <>
+                                  <span>{m.type === 'in' ? '+' : '-'}{formatPrice(Number(m.amountUSD || 0))} {activeCurrency}</span>
+                                  {m.amountBs > 0 && <span className="text-[10px] text-slate-400 ml-1">(Bs. {m.amountBs})</span>}
+                                </>
+                              )}
                             </div>
                           </div>
                         ))}
@@ -2460,6 +2918,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                       tables={tables} 
                       exchangeRate={exchangeRate} 
                       onViewDelivery={(s) => setViewingDeliveryOrder(s)}
+                      onViewPreBill={(s) => openPreBillForSession(s)}
                       onOpenTransfer={(s) => {
                         setTransferSession(s);
                         setTargetTableId('');
@@ -2664,16 +3123,19 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                                       Ref: {session.deliveryReference}
                                     </p>
                                   )}
-                                  {session.whatsappLocation && (
-                                    <a
-                                      href={session.whatsappLocation}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      className="inline-flex items-center gap-1 text-[10px] text-emerald-700 font-bold hover:underline mt-0.5"
-                                    >
-                                      <ExternalLink size={10} /> Ubicación GPS / Mapa
-                                    </a>
-                                  )}
+                                  {(() => {
+                                    const safeMapUrl = sanitizeExternalHttpUrl(session.whatsappLocation);
+                                    return safeMapUrl ? (
+                                      <a
+                                        href={safeMapUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center gap-1 text-[10px] text-emerald-700 font-bold hover:underline mt-0.5"
+                                      >
+                                        <ExternalLink size={10} /> Ubicación GPS / Mapa
+                                      </a>
+                                    ) : null;
+                                  })()}
                                 </div>
                               )}
                             </div>
@@ -3581,19 +4043,24 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                           <span className="font-medium text-slate-600 italic">{viewingCompletedSession.deliveryReference}</span>
                         </div>
                       )}
-                      {(viewingCompletedSession.whatsappLocation || viewingCompletedSession.locationUrl) && (
-                        <div>
-                          <span className="text-[9px] text-slate-400 uppercase font-black block mb-0.5">Ubicación GPS</span>
-                          <a 
-                            href={(viewingCompletedSession.whatsappLocation || viewingCompletedSession.locationUrl).startsWith('http') ? (viewingCompletedSession.whatsappLocation || viewingCompletedSession.locationUrl) : `https://${viewingCompletedSession.whatsappLocation || viewingCompletedSession.locationUrl}`} 
-                            target="_blank" 
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 hover:underline"
-                          >
-                            📍 Abrir enlace de ubicación GPS
-                          </a>
-                        </div>
-                      )}
+                      {(() => {
+                        const safeCompletedMapUrl = sanitizeExternalHttpUrl(
+                          viewingCompletedSession.whatsappLocation || viewingCompletedSession.locationUrl
+                        );
+                        return safeCompletedMapUrl ? (
+                          <div>
+                            <span className="text-[9px] text-slate-400 uppercase font-black block mb-0.5">Ubicación GPS</span>
+                            <a 
+                              href={safeCompletedMapUrl} 
+                              target="_blank" 
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 hover:underline"
+                            >
+                              📍 Abrir enlace de ubicación GPS
+                            </a>
+                          </div>
+                        ) : null;
+                      })()}
                     </div>
                   </div>
                 )}
@@ -3614,19 +4081,24 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                         {viewingCompletedSession.payment?.reference ? `#${viewingCompletedSession.payment.reference}` : (viewingCompletedSession.paymentReference ? `#${viewingCompletedSession.paymentReference}` : 'Sin referencia')}
                       </span>
                     </div>
-                    {(viewingCompletedSession.paymentReceiptImage || viewingCompletedSession.payment?.receiptImage) && (
-                      <div className="col-span-2 pt-2 border-t border-slate-200/60 flex items-center justify-between">
-                        <span className="text-[9px] text-slate-400 uppercase font-black block">Comprobante de Pago</span>
-                        <a 
-                          href={viewingCompletedSession.paymentReceiptImage || viewingCompletedSession.payment?.receiptImage} 
-                          target="_blank" 
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2.5 py-1 rounded-xl transition-colors"
-                        >
-                          📷 Ver Comprobante Adjunto
-                        </a>
-                      </div>
-                    )}
+                    {(() => {
+                      const safeReceiptHref = sanitizeReceiptHref(
+                        viewingCompletedSession.paymentReceiptImage || viewingCompletedSession.payment?.receiptImage
+                      );
+                      return safeReceiptHref ? (
+                        <div className="col-span-2 pt-2 border-t border-slate-200/60 flex items-center justify-between">
+                          <span className="text-[9px] text-slate-400 uppercase font-black block">Comprobante de Pago</span>
+                          <a 
+                            href={safeReceiptHref} 
+                            target="_blank" 
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2.5 py-1 rounded-xl transition-colors"
+                          >
+                            📷 Ver Comprobante Adjunto
+                          </a>
+                        </div>
+                      ) : null;
+                    })()}
                   </div>
                 </div>
 
@@ -3737,8 +4209,12 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                 <ArrowLeft size={14} /> Volver a Caja
               </button>
               <div>
-                <h3 className="text-base font-extrabold text-slate-900">Ticket / Comprobante de Compra</h3>
-                <p className="text-xs text-slate-400">Vista térmica lista para imprimir o compartir</p>
+                <h3 className={`text-base font-extrabold ${viewingTicketData?.isPreBill ? 'text-amber-800' : 'text-slate-900'}`}>
+                  {viewingTicketData?.isPreBill ? 'Pre-Cuenta / Por Cobrar (No Pagado)' : 'Ticket / Comprobante de Compra'}
+                </h3>
+                <p className="text-xs text-slate-400">
+                  {viewingTicketData?.isPreBill ? 'Estado de cuenta informativo previo al pago' : 'Vista térmica lista para imprimir o compartir'}
+                </p>
               </div>
             </div>
           </div>
@@ -3747,7 +4223,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
             {isLoadingTicket && !viewingTicketData ? (
               <div className="bg-white rounded-2xl border border-slate-200 px-6 py-5 flex items-center gap-3 text-slate-800 text-xs font-bold">
                 <div className="w-5 h-5 border-2 border-slate-900 border-t-transparent rounded-full animate-spin" />
-                <span>Generando ticket...</span>
+                <span>Generando pre-cuenta / ticket...</span>
               </div>
             ) : viewingTicketData ? (
               <div className="w-full">
@@ -3888,7 +4364,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
       )}
 
       {/* VIEW DELIVERY DETAILS INLINE VIEW */}
-      {viewingDeliveryOrder && !viewingReceiptImage && (
+      {viewingDeliveryOrder && !viewingReceiptImage && !viewingTicketData && !isLoadingTicket && (
         <motion.div
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
@@ -3972,10 +4448,19 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                   
                   <div className="bg-slate-50 p-6 rounded-3xl border border-slate-100 space-y-3">
                     {deliveryOrders.map(order => (
-                      <div key={order.id} className="flex justify-between items-center text-xs pb-2 border-b border-slate-200/50 last:border-0 last:pb-0">
+                      <div key={order.id} className="flex justify-between items-start text-xs pb-2 border-b border-slate-200/50 last:border-0 last:pb-0">
                         <div>
                           <span className="font-extrabold text-slate-900">{order.quantity}x</span>{' '}
                           <span className="font-medium text-slate-700">{order.itemName}</span>
+                          {Array.isArray(order.customOptions) && order.customOptions.length > 0 && (
+                            <div className="flex flex-wrap gap-1 mt-1">
+                              {order.customOptions.map((co: any, cIdx: number) => (
+                                <span key={cIdx} className="text-[10px] font-bold bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded">
+                                  🛠️ {co.groupName ? `${co.groupName}: ` : ''}{co.name}
+                                </span>
+                              ))}
+                            </div>
+                          )}
                         </div>
                         <span className="font-mono font-bold text-slate-900">
                           ${(order.price * order.quantity).toFixed(2)}
@@ -4048,10 +4533,14 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                   onClick={() => {
                     const formatted = deliveryOrders.map(o => ({
                       itemName: o.name || o.itemName || 'Platillo',
+                      variantName: o.variantName || undefined,
                       quantity: o.quantity || 1,
                       note: o.notes || o.note || '',
                       excludedIngredients: o.excludedIngredients || [],
-                      extras: o.extras || []
+                      extras: o.extras || [],
+                      customOptions: Array.isArray(o.customOptions)
+                        ? o.customOptions.map((co: any) => ({ groupName: co.groupName, name: co.name }))
+                        : undefined
                     }));
                     printKitchenTicket({
                       tableName: `DELIVERY/LLEVAR: ${viewingDeliveryOrder.customerName || 'Cliente'}`,
@@ -4068,6 +4557,17 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                   <Printer size={18} />
                   <span>Imprimir Comanda</span>
                 </button>
+                {viewingDeliveryOrder.paymentStatus !== 'validated' && (
+                  <button
+                    type="button"
+                    onClick={() => openPreBillForSession(viewingDeliveryOrder, deliveryOrders)}
+                    className="bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300 px-5 py-4 rounded-xl font-bold text-sm transition-colors flex items-center justify-center gap-2 shrink-0 cursor-pointer"
+                    title="Ver o imprimir pre-cuenta sin marcar como pagado"
+                  >
+                    <Receipt size={17} className="text-amber-700" />
+                    <span>Pre-Cuenta</span>
+                  </button>
+                )}
                 {viewingDeliveryOrder.paymentStatus === 'validated' ? (
                   <button 
                     onClick={() => handleMarkDeliveryAsDelivered(viewingDeliveryOrder)}
@@ -4094,7 +4594,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
       )}
 
       {/* CAJA COMPREHENSIVE PAYMENT & CONFIRMATION INLINE VIEW */}
-      {cajaPayingSession && !viewingReceiptImage && (
+      {cajaPayingSession && !viewingReceiptImage && !viewingTicketData && !isLoadingTicket && (
         <motion.div
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
@@ -4131,9 +4631,29 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 bg-emerald-50 text-emerald-800 border border-emerald-200 px-3.5 py-1.5 rounded-full text-xs font-bold">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                  <span>Turno: {activeShift ? activeShift.shiftName : 'Turno General'}</span>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const rawBase = cajaPayingOrders.reduce((sum, o) => sum + ((Number(o?.price) || 0) * (Number(o?.quantity) || 1)), 0);
+                      const fee = cajaPayingSession.deliveryFee && !cajaPayingOrders.some(o => o?.isDeliveryFee) ? Number(cajaPayingSession.deliveryFee || 0) : 0;
+                      const basePlusFee = (rawBase > 0 ? rawBase : (Number(cajaPayingSession.totalAmount) || 0)) + fee;
+                      const disc = Math.max(0, basePlusFee - cajaPayingTotalUSD);
+                      openPreBillForSession(cajaPayingSession, cajaPayingOrders.length > 0 ? cajaPayingOrders : undefined, {
+                        overrideDiscount: disc,
+                        overrideTotal: cajaPayingTotalUSD
+                      });
+                    }}
+                    className="px-3.5 py-2 bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300 rounded-xl font-extrabold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+                    title="Imprimir o enviar Pre-Cuenta al cliente antes de cobrar"
+                  >
+                    <Printer size={14} className="text-amber-700" />
+                    <span>Pre-Cuenta</span>
+                  </button>
+                  <div className="flex items-center gap-2 bg-emerald-50 text-emerald-800 border border-emerald-200 px-3.5 py-1.5 rounded-full text-xs font-bold">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                    <span>Turno: {activeShift ? activeShift.shiftName : 'Turno General'}</span>
+                  </div>
                 </div>
               </div>
 
@@ -4254,30 +4774,40 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                       )}
                     </div>
 
-                    {/* 1. Payment Method Selector */}
+                    {/* 1. Payment Method Selector (Zero Fictitious — synced with Settings & Treasury) */}
                     <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-xs space-y-3">
                       <span className="text-[11px] font-black uppercase tracking-wider text-slate-800 block">
                         1. Selecciona Método de Pago
                       </span>
 
                       <div className="grid grid-cols-2 gap-2.5">
-                        {[
-                          { id: 'pago_movil', label: 'Pago Móvil', icon: '📱', badge: 'BS', defaultCurr: 'Bs' },
-                          { id: 'punto', label: 'Punto de Venta', icon: '💳', badge: 'BS', defaultCurr: 'Bs' },
-                          { id: 'divisa', label: 'Efectivo / Divisa', icon: '💵', badge: '$', defaultCurr: 'USD' },
-                          ...(isCopEnabledInSettings ? [{ id: 'pesos_cop', label: 'Pesos (COP)', icon: '🇨🇴', badge: 'COP', defaultCurr: 'COP' }] : []),
-                          { id: 'efectivo_bs', label: 'Efectivo Bs', icon: '💵', badge: 'BS', defaultCurr: 'Bs' },
-                          { id: 'zelle', label: 'Zelle', icon: '📧', badge: '$', defaultCurr: 'USD' },
-                          { id: 'credito', label: 'Crédito (CRM)', icon: '📜', badge: 'CRM', defaultCurr: 'USD' }
-                        ].map(method => {
+                        {availableCajaPaymentMethods.map((method: any) => {
                           const isSelected = cajaPaymentMethod === method.id;
+                          const norm = normalizeMethodCode(method.id);
+                          const badge = method.currency || (['pago_movil', 'punto', 'efectivo_bs', 'bank_transfer'].includes(norm) ? 'BS' : norm === 'credito' ? 'CRM' : '$');
+                          const defaultCurr: 'Bs' | 'USD' | 'COP' =
+                            method.currency === 'COP' || norm === 'pesos_cop'
+                              ? 'COP'
+                              : (method.currency === 'VES' || method.currency === 'Bs' || ['pago_movil', 'punto', 'efectivo_bs', 'bank_transfer'].includes(norm))
+                                ? 'Bs'
+                                : 'USD';
                           return (
                             <button
                               key={method.id}
                               type="button"
                               onClick={() => {
                                 setCajaPaymentMethod(method.id);
-                                setCajaPaymentCurrency(method.defaultCurr as 'Bs' | 'USD' | 'COP');
+                                setCajaPaymentCurrency(defaultCurr);
+                                if (norm === 'pesos_cop') {
+                                  setCajaChangeCurrency('COP');
+                                  setCajaChangeMethod('pesos_cop');
+                                } else if (norm === 'efectivo_bs') {
+                                  setCajaChangeCurrency('Bs');
+                                  setCajaChangeMethod('efectivo_bs');
+                                } else {
+                                  setCajaChangeCurrency('USD');
+                                  setCajaChangeMethod('efectivo_usd');
+                                }
                               }}
                               className={`p-3 rounded-xl border text-left transition-all cursor-pointer relative flex flex-col justify-between h-16 ${
                                 isSelected
@@ -4286,434 +4816,697 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                               }`}
                             >
                               <div className="flex items-center justify-between w-full">
-                                <span className="text-base">{method.icon}</span>
+                                <span className="text-base">{method.icon || '💳'}</span>
                                 <span className={`text-[9px] font-black px-1.5 py-0.5 rounded ${
                                   isSelected ? 'bg-white/20 text-white' : 'bg-slate-200/80 text-slate-700'
                                 }`}>
-                                  {method.badge}
+                                  {badge}
                                 </span>
                               </div>
-                              <span className="text-xs font-extrabold truncate">{method.label}</span>
+                              <span className="text-xs font-extrabold truncate">{method.name}</span>
                             </button>
                           );
                         })}
                       </div>
+
+                      {cajaPaymentMethod !== 'credito' && activeFinanceAccounts.length > 0 && (
+                        <div className="pt-2 border-t border-slate-100 space-y-1">
+                          <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block">
+                            Banco / Caja Receptora (Tesorería)
+                          </label>
+                          <select
+                            value={cajaReceivedAccountId}
+                            onChange={e => setCajaReceivedAccountId(e.target.value)}
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:border-indigo-600 focus:bg-white cursor-pointer"
+                          >
+                            {candidateCajaReceivingAccounts.map(acc => (
+                              <option key={acc.id} value={acc.id}>
+                                ✓ {acc.name}{acc.bankOrDetail ? ` (${acc.bankOrDetail})` : ''}
+                              </option>
+                            ))}
+                            {activeFinanceAccounts.some(a => !candidateCajaReceivingAccounts.some(c => c.id === a.id)) && (
+                              <optgroup label="Otras cuentas / cajas registradas">
+                                {activeFinanceAccounts
+                                  .filter(a => !candidateCajaReceivingAccounts.some(c => c.id === a.id))
+                                  .map(acc => (
+                                    <option key={acc.id} value={acc.id}>
+                                      {acc.name}{acc.bankOrDetail ? ` (${acc.bankOrDetail})` : ''}
+                                    </option>
+                                  ))}
+                              </optgroup>
+                            )}
+                          </select>
+                        </div>
+                      )}
                     </div>
                   </div>
 
                   {/* RIGHT COLUMN: Official Bank Details, Transaction Verification, CRM, Confirm */}
                   <div className="space-y-5">
-                    
-                    {/* Official Bank Info Card (Pago Móvil / Zelle) */}
-                    {cajaPaymentMethod === 'pago_movil' && (
-                      <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-4 space-y-3">
-                        <div className="flex items-center justify-between pb-2 border-b border-emerald-200/80">
-                          <div className="flex items-center gap-2">
-                            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
-                            <span className="text-[11px] font-black text-emerald-950 uppercase tracking-wider">
-                              Datos Pago Móvil Oficial
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const bank = (settings as any)?.pagoMovilBank || 'Banesco';
-                              const phone = (settings as any)?.pagoMovilPhone || '0412-1234567';
-                              const id = (settings as any)?.pagoMovilId || 'V-12345678';
-                              const amt = (cajaPayingTotalUSD * exchangeRate).toFixed(2);
-                              const text = `Banco: ${bank}\nTel: ${phone}\nCédula: ${id}\nMonto: Bs. ${amt}`;
-                              navigator.clipboard?.writeText(text);
-                              showToast('📋 Datos de Pago Móvil copiados');
-                            }}
-                            className="px-2.5 py-1 bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg text-[10px] font-black uppercase tracking-wider flex items-center gap-1 transition-colors cursor-pointer"
-                          >
-                            <Copy size={11} />
-                            <span>Copiar Datos 📋</span>
-                          </button>
-                        </div>
+                    {(() => {
+                      const selectedCrmClientObj = (cajaCrmMode === 'existing' && cajaSelectedClientId)
+                        ? clientsList.find(c => c.id === cajaSelectedClientId)
+                        : null;
+                      const availCajaAbono = Math.max(0, Number(selectedCrmClientObj?.creditBalance || 0));
+                      const appliedCajaAbono = (cajaUseClientAbono && selectedCrmClientObj && availCajaAbono > 0 && cajaPaymentMethod !== 'credito')
+                        ? Math.min(availCajaAbono, cajaPayingTotalUSD, Math.max(0, Number(cajaAppliedAbonoInput) || 0))
+                        : 0;
+                      const dueAfterCajaAbono = Math.max(0, Number((cajaPayingTotalUSD - appliedCajaAbono).toFixed(2)));
+                      const isFullCajaAbono = appliedCajaAbono > 0 && dueAfterCajaAbono <= 0.005;
+                      const cajaAbonoClientName = cajaCrmMode === 'new' && cajaNewClientName.trim()
+                        ? cajaNewClientName.trim()
+                        : (selectedCrmClientObj?.name || cajaPayingSession.customerName || '');
 
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                          <div className="bg-white/80 p-2.5 rounded-xl border border-emerald-100">
-                            <span className="text-[9px] uppercase font-black text-slate-400 block mb-0.5">Banco</span>
-                            <span className="font-extrabold text-slate-900 block truncate">{(settings as any)?.pagoMovilBank || 'Banesco'}</span>
-                          </div>
-                          <div className="bg-white/80 p-2.5 rounded-xl border border-emerald-100">
-                            <span className="text-[9px] uppercase font-black text-slate-400 block mb-0.5">Teléfono</span>
-                            <span className="font-mono font-bold text-slate-900 block truncate">{(settings as any)?.pagoMovilPhone || '0412-1234567'}</span>
-                          </div>
-                          <div className="bg-white/80 p-2.5 rounded-xl border border-emerald-100">
-                            <span className="text-[9px] uppercase font-black text-slate-400 block mb-0.5">Cédula / RIF</span>
-                            <span className="font-mono font-bold text-slate-900 block truncate">{(settings as any)?.pagoMovilId || 'V-12345678'}</span>
-                          </div>
-                          <div className="bg-white/80 p-2.5 rounded-xl border border-emerald-100">
-                            <span className="text-[9px] uppercase font-black text-slate-400 block mb-0.5">Monto Total Bs</span>
-                            <span className="font-mono font-black text-emerald-700 block truncate">Bs. {(cajaPayingTotalUSD * exchangeRate).toFixed(2)}</span>
-                          </div>
-                        </div>
-                      </div>
-                    )}
+                      const normCajaMethod = normalizeMethodCode(cajaPaymentMethod);
+                      const pmBank = selectedCajaMethodObj?.details?.bank || settings?.pagoMovilBanco || 'Banesco';
+                      const pmPhone = selectedCajaMethodObj?.details?.phone || settings?.pagoMovilPhone || '0412-1234567';
+                      const pmId = selectedCajaMethodObj?.details?.accountHolder || settings?.pagoMovilId || 'V-12345678';
+                      const zEmail = selectedCajaMethodObj?.details?.email || settings?.zelleEmail || 'pagos@restaurante.com';
+                      const zHolder = selectedCajaMethodObj?.details?.accountHolder || settings?.zelleName || 'BistroFlow Inversiones';
+                      const isCopSelected = normCajaMethod === 'pesos_cop' || cajaPaymentCurrency === 'COP' || selectedCajaMethodObj?.currency === 'COP';
 
-                    {cajaPaymentMethod === 'zelle' && (
-                      <div className="bg-indigo-50/70 border border-indigo-200 rounded-2xl p-4 space-y-3">
-                        <div className="flex items-center justify-between pb-2 border-b border-indigo-200/80">
-                          <div className="flex items-center gap-2">
-                            <span className="w-2.5 h-2.5 rounded-full bg-indigo-500" />
-                            <span className="text-[11px] font-black text-indigo-950 uppercase tracking-wider">
-                              Datos Zelle Oficial
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const email = (settings as any)?.zelleEmail || 'pagos@restaurante.com';
-                              const holder = (settings as any)?.zelleHolder || 'BistroFlow Inversiones';
-                              const amt = cajaPayingTotalUSD.toFixed(2);
-                              const text = `Zelle: ${email}\nTitular: ${holder}\nMonto: ${formatPrice(cajaPayingTotalUSD)} ${activeCurrency}`;
-                              navigator.clipboard?.writeText(text);
-                              showToast('📋 Datos de Zelle copiados');
-                            }}
-                            className="px-2.5 py-1 bg-white hover:bg-indigo-100 text-indigo-800 border border-indigo-300 rounded-lg text-[10px] font-black uppercase tracking-wider flex items-center gap-1 transition-colors cursor-pointer"
-                          >
-                            <Copy size={11} />
-                            <span>Copiar Datos 📋</span>
-                          </button>
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-3 text-xs">
-                          <div className="bg-white/80 p-2.5 rounded-xl border border-indigo-100">
-                            <span className="text-[9px] uppercase font-black text-slate-400 block mb-0.5">Correo Zelle</span>
-                            <span className="font-mono font-bold text-slate-900 block truncate">{(settings as any)?.zelleEmail || 'pagos@restaurante.com'}</span>
-                          </div>
-                          <div className="bg-white/80 p-2.5 rounded-xl border border-indigo-100">
-                            <span className="text-[9px] uppercase font-black text-slate-400 block mb-0.5">Titular</span>
-                            <span className="font-extrabold text-slate-900 block truncate">{(settings as any)?.zelleHolder || 'BistroFlow Inversiones'}</span>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* 2. Transaction Verification Box */}
-                    <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs space-y-4">
-                      <span className="text-[11px] font-black uppercase tracking-wider text-slate-800 block">
-                        2. Verificación de Transacción
-                      </span>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div>
-                          <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
-                            Moneda Recibida
-                          </label>
-                          <select
-                            value={cajaPaymentCurrency}
-                            onChange={e => setCajaPaymentCurrency(e.target.value as 'Bs' | 'USD' | 'COP')}
-                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:border-indigo-600 focus:bg-white cursor-pointer"
-                          >
-                            <option value="Bs">Bolívares (Bs)</option>
-                            <option value="USD">{activeCurrency === 'EUR' ? 'Euros (€ EUR)' : activeCurrency === 'USDT' ? 'USDT (Cripto)' : 'Dólares ($ USD)'}</option>
-                            <option value="COP">Pesos Colombianos (COP)</option>
-                          </select>
-                        </div>
-
-                        <div>
-                          <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
-                            Nº de Referencia {((settings as any)?.paymentMethodsList?.find((m: any) => m.id === cajaPaymentMethod)?.requiresReference ?? ['pago_movil', 'punto', 'zelle'].includes(cajaPaymentMethod)) && <span className="text-rose-500">*</span>}
-                          </label>
-                          <input
-                            type="text"
-                            value={cajaPaymentRef}
-                            onChange={e => setCajaPaymentRef(e.target.value)}
-                            placeholder="Ej. 849201"
-                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold font-mono text-slate-900 outline-none focus:border-indigo-600 focus:bg-white"
-                          />
-                        </div>
-                      </div>
-
-                      {/* COP Calculator if pesos_cop or COP currency */}
-                      {(cajaPaymentMethod === 'pesos_cop' || cajaPaymentCurrency === 'COP') && (() => {
-                        const totalCopDue = Math.round(toCOP(cajaPayingTotalUSD));
-                        const receivedCop = Math.round(Number(cajaCashReceivedCOP) || 0);
-                        const changeCop = receivedCop - totalCopDue;
-                        return (
-                          <div className="bg-amber-50/75 border border-amber-200 rounded-2xl p-4 space-y-3">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="text-[10px] font-black uppercase tracking-wider text-amber-950">
-                                🇨🇴 Cobro en Pesos COP (Tasa: {copRate.toLocaleString('es-CO')} / {currencySymbol})
-                              </span>
-                              <span className="text-xs font-black font-mono text-amber-950 bg-white px-2.5 py-1 rounded-lg border border-amber-200">
-                                Total: {formatCOP(totalCopDue)}
-                              </span>
-                            </div>
-
-                            <div className="flex flex-wrap gap-1.5">
+                      return (
+                        <>
+                          {appliedCajaAbono > 0 && (
+                            <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <div>
+                                <span className="font-black text-emerald-950 block">
+                                  💰 Saldo a Favor CRM Aplicado: -{formatPrice(appliedCajaAbono)}
+                                </span>
+                                <span className="text-[11px] font-semibold text-emerald-800">
+                                  {isFullCajaAbono
+                                    ? 'La cuenta queda cubierta al 100% con el saldo a favor del cliente.'
+                                    : `Restante por cobrar con ${selectedCajaMethodObj?.name || cajaPaymentMethod}: ${formatPrice(dueAfterCajaAbono)} (${formatBs(dueAfterCajaAbono * exchangeRate)})`}
+                                </span>
+                              </div>
                               <button
                                 type="button"
-                                onClick={() => setCajaCashReceivedCOP(String(totalCopDue))}
-                                className="px-2.5 py-1 bg-amber-600 text-white rounded text-[10px] font-black cursor-pointer"
+                                onClick={() => {
+                                  setCajaUseClientAbono(false);
+                                  setCajaAppliedAbonoInput('');
+                                }}
+                                className="px-2.5 py-1 bg-white border border-emerald-300 text-emerald-800 rounded-lg text-[10px] font-black uppercase cursor-pointer"
                               >
-                                Exacto
+                                Quitar
                               </button>
-                              {[10000, 20000, 50000, 100000].map(bill => (
+                            </div>
+                          )}
+
+                          {/* Official Bank Info Card (Pago Móvil / Zelle / Custom Registered Details) */}
+                          {!isFullCajaAbono && normCajaMethod === 'pago_movil' && (
+                            <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-4 space-y-3">
+                              <div className="flex items-center justify-between pb-2 border-b border-emerald-200/80">
+                                <div className="flex items-center gap-2">
+                                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
+                                  <span className="text-[11px] font-black text-emerald-950 uppercase tracking-wider">
+                                    Datos {selectedCajaMethodObj?.name || 'Pago Móvil Oficial'}
+                                  </span>
+                                </div>
                                 <button
-                                  key={bill}
                                   type="button"
-                                  onClick={() => setCajaCashReceivedCOP(String((Number(cajaCashReceivedCOP) || 0) + bill))}
-                                  className="px-2 py-1 bg-white hover:bg-amber-100 text-amber-900 border border-amber-200 rounded text-[10px] font-bold transition-colors cursor-pointer"
+                                  onClick={() => {
+                                    const amt = (dueAfterCajaAbono * exchangeRate).toFixed(2);
+                                    const text = `Banco: ${pmBank}\nTel: ${pmPhone}\nCédula: ${pmId}\nMonto: Bs. ${amt}`;
+                                    navigator.clipboard?.writeText(text);
+                                    showToast('📋 Datos de Pago Móvil copiados');
+                                  }}
+                                  className="px-2.5 py-1 bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg text-[10px] font-black uppercase tracking-wider flex items-center gap-1 transition-colors cursor-pointer"
                                 >
-                                  +${(bill / 1000).toFixed(0)}k
+                                  <Copy size={11} />
+                                  <span>Copiar Datos 📋</span>
+                                </button>
+                              </div>
+
+                              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                                <div className="bg-white/80 p-2.5 rounded-xl border border-emerald-100">
+                                  <span className="text-[9px] uppercase font-black text-slate-400 block mb-0.5">Banco</span>
+                                  <span className="font-extrabold text-slate-900 block truncate">{pmBank}</span>
+                                </div>
+                                <div className="bg-white/80 p-2.5 rounded-xl border border-emerald-100">
+                                  <span className="text-[9px] uppercase font-black text-slate-400 block mb-0.5">Teléfono</span>
+                                  <span className="font-mono font-bold text-slate-900 block truncate">{pmPhone}</span>
+                                </div>
+                                <div className="bg-white/80 p-2.5 rounded-xl border border-emerald-100">
+                                  <span className="text-[9px] uppercase font-black text-slate-400 block mb-0.5">Cédula / RIF</span>
+                                  <span className="font-mono font-bold text-slate-900 block truncate">{pmId}</span>
+                                </div>
+                                <div className="bg-white/80 p-2.5 rounded-xl border border-emerald-100">
+                                  <span className="text-[9px] uppercase font-black text-slate-400 block mb-0.5">Monto Total Bs</span>
+                                  <span className="font-mono font-black text-emerald-700 block truncate">Bs. {(dueAfterCajaAbono * exchangeRate).toFixed(2)}</span>
+                                </div>
+                              </div>
+                            </div>
+                          )}
+
+                          {!isFullCajaAbono && normCajaMethod === 'zelle' && (
+                            <div className="bg-indigo-50/70 border border-indigo-200 rounded-2xl p-4 space-y-3">
+                              <div className="flex items-center justify-between pb-2 border-b border-indigo-200/80">
+                                <div className="flex items-center gap-2">
+                                  <span className="w-2.5 h-2.5 rounded-full bg-indigo-500" />
+                                  <span className="text-[11px] font-black text-indigo-950 uppercase tracking-wider">
+                                    Datos {selectedCajaMethodObj?.name || 'Zelle Oficial'}
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const text = `Zelle: ${zEmail}\nTitular: ${zHolder}\nMonto: ${formatPrice(dueAfterCajaAbono)} ${activeCurrency}`;
+                                    navigator.clipboard?.writeText(text);
+                                    showToast('📋 Datos de Zelle copiados');
+                                  }}
+                                  className="px-2.5 py-1 bg-white hover:bg-indigo-100 text-indigo-800 border border-indigo-300 rounded-lg text-[10px] font-black uppercase tracking-wider flex items-center gap-1 transition-colors cursor-pointer"
+                                >
+                                  <Copy size={11} />
+                                  <span>Copiar Datos 📋</span>
+                                </button>
+                              </div>
+
+                              <div className="grid grid-cols-2 gap-3 text-xs">
+                                <div className="bg-white/80 p-2.5 rounded-xl border border-indigo-100">
+                                  <span className="text-[9px] uppercase font-black text-slate-400 block mb-0.5">Correo Zelle</span>
+                                  <span className="font-mono font-bold text-slate-900 block truncate">{zEmail}</span>
+                                </div>
+                                <div className="bg-white/80 p-2.5 rounded-xl border border-indigo-100">
+                                  <span className="text-[9px] uppercase font-black text-slate-400 block mb-0.5">Titular</span>
+                                  <span className="font-extrabold text-slate-900 block truncate">{zHolder}</span>
+                                </div>
+                              </div>
+                            </div>
+                          )}
+
+                          {!isFullCajaAbono && !['pago_movil', 'zelle', 'cash', 'efectivo_bs', 'pesos_cop'].includes(normCajaMethod) && cajaPaymentMethod !== 'credito' && (selectedCajaMethodObj?.details?.bank || selectedCajaMethodObj?.details?.phone || selectedCajaMethodObj?.details?.email || selectedCajaMethodObj?.details?.accountHolder || selectedCajaMethodObj?.details?.notes) && (
+                            <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 text-xs space-y-1 text-slate-700">
+                              <span className="font-black uppercase tracking-wider text-slate-900 block mb-1">Datos de {selectedCajaMethodObj?.name}</span>
+                              {selectedCajaMethodObj?.details?.bank && <div><strong>Banco / Plataforma:</strong> {selectedCajaMethodObj.details.bank}</div>}
+                              {selectedCajaMethodObj?.details?.phone && <div><strong>Teléfono / Cuenta:</strong> <span className="font-mono">{selectedCajaMethodObj.details.phone}</span></div>}
+                              {selectedCajaMethodObj?.details?.email && <div><strong>Correo / Usuario:</strong> <span className="font-mono">{selectedCajaMethodObj.details.email}</span></div>}
+                              {selectedCajaMethodObj?.details?.accountHolder && <div><strong>Titular:</strong> {selectedCajaMethodObj.details.accountHolder}</div>}
+                              {selectedCajaMethodObj?.details?.notes && <div className="text-[11px] italic text-slate-500">{selectedCajaMethodObj.details.notes}</div>}
+                            </div>
+                          )}
+
+                          {/* 2. Transaction Verification Box */}
+                          {!isFullCajaAbono && (
+                            <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs space-y-4">
+                              <span className="text-[11px] font-black uppercase tracking-wider text-slate-800 block">
+                                2. Verificación de Transacción
+                              </span>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                  <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
+                                    Moneda Recibida
+                                  </label>
+                                  <select
+                                    value={cajaPaymentCurrency}
+                                    onChange={e => setCajaPaymentCurrency(e.target.value as 'Bs' | 'USD' | 'COP')}
+                                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:border-indigo-600 focus:bg-white cursor-pointer"
+                                  >
+                                    <option value="Bs">Bolívares (Bs)</option>
+                                    <option value="USD">{activeCurrency === 'EUR' ? 'Euros (€ EUR)' : activeCurrency === 'USDT' ? 'USDT (Cripto)' : 'Dólares ($ USD)'}</option>
+                                    <option value="COP">Pesos Colombianos (COP)</option>
+                                  </select>
+                                </div>
+
+                                <div>
+                                  <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
+                                    Nº de Referencia {(selectedCajaMethodObj?.requiresReference ?? ['pago_movil', 'punto', 'zelle', 'bank_transfer'].includes(normCajaMethod)) && <span className="text-rose-500">*</span>}
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={cajaPaymentRef}
+                                    onChange={e => setCajaPaymentRef(e.target.value)}
+                                    placeholder="Ej. 849201"
+                                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold font-mono text-slate-900 outline-none focus:border-indigo-600 focus:bg-white"
+                                  />
+                                </div>
+                              </div>
+
+                              {/* COP Calculator if pesos_cop or COP currency */}
+                              {isCopSelected && (() => {
+                                const totalCopDue = Math.round(toCOP(dueAfterCajaAbono));
+                                const receivedCop = Math.round(Number(cajaCashReceivedCOP) || 0);
+                                const changeCop = receivedCop - totalCopDue;
+                                const changeUsdFromCop = changeCop > 0 ? changeCop / (copRate > 0 ? copRate : 4000) : 0;
+                                return (
+                                  <div className="bg-amber-50/75 border border-amber-200 rounded-2xl p-4 space-y-3">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <span className="text-[10px] font-black uppercase tracking-wider text-amber-950">
+                                        🇨🇴 Cobro en Pesos COP (Tasa: {copRate.toLocaleString('es-CO')} / {currencySymbol})
+                                      </span>
+                                      <span className="text-xs font-black font-mono text-amber-950 bg-white px-2.5 py-1 rounded-lg border border-amber-200">
+                                        Total: {formatCOP(totalCopDue)}
+                                      </span>
+                                    </div>
+
+                                    <div className="flex flex-wrap gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => setCajaCashReceivedCOP(String(totalCopDue))}
+                                        className="px-2.5 py-1 bg-amber-600 text-white rounded text-[10px] font-black cursor-pointer"
+                                      >
+                                        Exacto
+                                      </button>
+                                      {[10000, 20000, 50000, 100000].map(bill => (
+                                        <button
+                                          key={bill}
+                                          type="button"
+                                          onClick={() => setCajaCashReceivedCOP(String((Number(cajaCashReceivedCOP) || 0) + bill))}
+                                          className="px-2 py-1 bg-white hover:bg-amber-100 text-amber-900 border border-amber-200 rounded text-[10px] font-bold transition-colors cursor-pointer"
+                                        >
+                                          +${(bill / 1000).toFixed(0)}k
+                                        </button>
+                                      ))}
+                                      {cajaCashReceivedCOP && (
+                                        <button
+                                          type="button"
+                                          onClick={() => setCajaCashReceivedCOP('')}
+                                          className="px-2 py-1 bg-slate-100 text-slate-600 rounded text-[10px] font-bold cursor-pointer"
+                                        >
+                                          Limpiar
+                                        </button>
+                                      )}
+                                    </div>
+
+                                    <div>
+                                      <label className="text-[10px] font-bold text-slate-600 uppercase block mb-1">
+                                        Pesos Recibidos del Cliente (COP)
+                                      </label>
+                                      <NumericInput
+                                        step="100"
+                                        min="0"
+                                        value={cajaCashReceivedCOP}
+                                        onChange={e => setCajaCashReceivedCOP(e.target.value)}
+                                        placeholder={String(totalCopDue)}
+                                        className="w-full bg-white border border-amber-200 rounded-xl px-3 py-2 text-sm font-bold text-slate-900 outline-none focus:border-amber-600 font-mono"
+                                      />
+                                    </div>
+
+                                    {receivedCop > 0 && (
+                                      <div className="pt-2 border-t border-amber-200/70 flex items-center justify-between text-xs">
+                                        <span className="font-extrabold text-amber-950">
+                                          {changeCop >= 0 ? 'Vuelto a devolver (COP):' : 'Faltante por pagar:'}
+                                        </span>
+                                        <span className={`font-black px-2.5 py-1 rounded-lg border font-mono ${
+                                          changeCop >= 0 ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-rose-50 text-rose-700 border-rose-200'
+                                        }`}>
+                                          {formatCOP(Math.abs(changeCop))}
+                                        </span>
+                                      </div>
+                                    )}
+
+                                    {changeUsdFromCop > 0.005 && (
+                                      <div className="bg-white border border-amber-200 rounded-xl p-3 space-y-2">
+                                        <VueltoDeliverySelector
+                                          changeUSD={changeUsdFromCop}
+                                          currentRateBs={exchangeRate}
+                                          changeCurrency={cajaChangeCurrency}
+                                          onChangeCurrency={setCajaChangeCurrency}
+                                          changeMethod={cajaChangeMethod}
+                                          onChangeMethod={setCajaChangeMethod}
+                                          vueltoPhone={cajaVueltoPhone}
+                                          onChangeVueltoPhone={setCajaVueltoPhone}
+                                          vueltoBank={cajaVueltoBank}
+                                          onChangeVueltoBank={setCajaVueltoBank}
+                                          vueltoIdNumber={cajaVueltoIdNumber}
+                                          onChangeVueltoIdNumber={setCajaVueltoIdNumber}
+                                          vueltoRef={cajaVueltoRef}
+                                          onChangeVueltoRef={setCajaVueltoRef}
+                                          isCopEnabled={isCopEnabledInSettings}
+                                          receivedMethodLabel="COP"
+                                          availableMethods={availableCajaPaymentMethods}
+                                          financeAccounts={activeFinanceAccounts}
+                                          selectedChangeAccountId={cajaChangeAccountId}
+                                          onChangeSelectedAccountId={setCajaChangeAccountId}
+                                          changePaymentMethodId={cajaChangeMethodId}
+                                          onChangePaymentMethodId={(id, name) => {
+                                            setCajaChangeMethodId(id);
+                                            setCajaChangeMethodName(name || '');
+                                          }}
+                                          showAccountPicker={true}
+                                          allowAbono={true}
+                                          abonoClientId={cajaCrmMode === 'existing' ? cajaSelectedClientId : (cajaCrmMode === 'new' && cajaNewClientName.trim() ? 'new' : '')}
+                                          abonoClientName={cajaAbonoClientName}
+                                          onRequestSelectAbonoClient={() => setCajaCrmMode('existing')}
+                                          businessDefaultBank={settings?.pagoMovilBanco}
+                                        />
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })()}
+
+                              {/* Cash Calculator if divisa / cash (USD/EUR/USDT) */}
+                              {normCajaMethod === 'cash' && !isCopSelected && (
+                                <DivisaCashCalculator
+                                  totalUSD={dueAfterCajaAbono}
+                                  currentRateBs={exchangeRate}
+                                  cashReceivedUSD={Number(cajaCashReceivedUSD) || 0}
+                                  onChangeCashReceivedUSD={(val) => setCajaCashReceivedUSD(val > 0 ? String(val) : '')}
+                                  changeCurrency={cajaChangeCurrency}
+                                  onChangeCurrency={setCajaChangeCurrency}
+                                  changeMethod={cajaChangeMethod}
+                                  onChangeMethod={setCajaChangeMethod}
+                                  vueltoPhone={cajaVueltoPhone}
+                                  onChangeVueltoPhone={setCajaVueltoPhone}
+                                  vueltoBank={cajaVueltoBank}
+                                  onChangeVueltoBank={setCajaVueltoBank}
+                                  vueltoIdNumber={cajaVueltoIdNumber}
+                                  onChangeVueltoIdNumber={setCajaVueltoIdNumber}
+                                  vueltoRef={cajaVueltoRef}
+                                  onChangeVueltoRef={setCajaVueltoRef}
+                                  isCopEnabled={isCopEnabledInSettings}
+                                  availableMethods={availableCajaPaymentMethods}
+                                  financeAccounts={activeFinanceAccounts}
+                                  selectedChangeAccountId={cajaChangeAccountId}
+                                  onChangeSelectedAccountId={setCajaChangeAccountId}
+                                  changePaymentMethodId={cajaChangeMethodId}
+                                  onChangePaymentMethodId={(id, name) => {
+                                    setCajaChangeMethodId(id);
+                                    setCajaChangeMethodName(name || '');
+                                  }}
+                                  showAccountPicker={true}
+                                  allowAbono={true}
+                                  abonoClientId={cajaCrmMode === 'existing' ? cajaSelectedClientId : (cajaCrmMode === 'new' && cajaNewClientName.trim() ? 'new' : '')}
+                                  abonoClientName={cajaAbonoClientName}
+                                  onRequestSelectAbonoClient={() => setCajaCrmMode('existing')}
+                                  businessDefaultBank={settings?.pagoMovilBanco}
+                                />
+                              )}
+
+                              {/* Cash Calculator if Efectivo Bs */}
+                              {normCajaMethod === 'efectivo_bs' && (() => {
+                                const targetBs = toBolivares(dueAfterCajaAbono);
+                                const receivedBs = Number(cajaCashReceivedBs) || 0;
+                                const excessBs = Math.max(0, receivedBs - targetBs);
+                                const changeUsdFromBs = excessBs > 0 ? excessBs / (exchangeRate > 0 ? exchangeRate : 1) : 0;
+                                return (
+                                  <div className="bg-emerald-50/60 border border-emerald-100 rounded-2xl p-4 space-y-3">
+                                    <div className="flex items-center justify-between">
+                                      <span className="text-[10px] font-black uppercase tracking-wider text-emerald-950">
+                                        Calculadora de Vuelto (Efectivo Bs.)
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => setCajaCashReceivedBs(targetBs.toFixed(2))}
+                                        className="px-2.5 py-0.5 bg-emerald-700 text-white rounded text-[10px] font-black cursor-pointer"
+                                      >
+                                        Exacto ({formatBs(targetBs)})
+                                      </button>
+                                    </div>
+
+                                    <div>
+                                      <label className="text-[10px] font-bold text-slate-600 uppercase block mb-1">
+                                        Monto Entregado por el Cliente (Bs)
+                                      </label>
+                                      <NumericInput
+                                        step="any"
+                                        value={cajaCashReceivedBs}
+                                        onChange={e => setCajaCashReceivedBs(e.target.value)}
+                                        placeholder={targetBs.toFixed(2)}
+                                        className="w-full bg-white border border-emerald-200 rounded-xl px-3 py-2 text-sm font-bold text-slate-900 outline-none focus:border-emerald-500 font-mono"
+                                      />
+                                    </div>
+
+                                    {receivedBs > 0 && receivedBs < targetBs - 0.5 && (
+                                      <div className="text-xs font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+                                        Faltan {formatBs(targetBs - receivedBs)} ({formatPrice((targetBs - receivedBs) / (exchangeRate > 0 ? exchangeRate : 1))})
+                                      </div>
+                                    )}
+
+                                    {changeUsdFromBs > 0.005 && (
+                                      <div className="bg-white border border-emerald-200 rounded-xl p-3 space-y-2.5">
+                                        <div className="flex items-center justify-between text-xs pb-2 border-b border-slate-100">
+                                          <span className="font-extrabold text-emerald-900">Vuelto a devolver:</span>
+                                          <span className="font-black text-emerald-800 font-mono">
+                                            {formatBs(excessBs)} (≈ {formatPrice(changeUsdFromBs)})
+                                          </span>
+                                        </div>
+                                        <VueltoDeliverySelector
+                                          changeUSD={changeUsdFromBs}
+                                          currentRateBs={exchangeRate}
+                                          changeCurrency={cajaChangeCurrency}
+                                          onChangeCurrency={setCajaChangeCurrency}
+                                          changeMethod={cajaChangeMethod}
+                                          onChangeMethod={setCajaChangeMethod}
+                                          vueltoPhone={cajaVueltoPhone}
+                                          onChangeVueltoPhone={setCajaVueltoPhone}
+                                          vueltoBank={cajaVueltoBank}
+                                          onChangeVueltoBank={setCajaVueltoBank}
+                                          vueltoIdNumber={cajaVueltoIdNumber}
+                                          onChangeVueltoIdNumber={setCajaVueltoIdNumber}
+                                          vueltoRef={cajaVueltoRef}
+                                          onChangeVueltoRef={setCajaVueltoRef}
+                                          isCopEnabled={isCopEnabledInSettings}
+                                          receivedMethodLabel="Bs"
+                                          availableMethods={availableCajaPaymentMethods}
+                                          financeAccounts={activeFinanceAccounts}
+                                          selectedChangeAccountId={cajaChangeAccountId}
+                                          onChangeSelectedAccountId={setCajaChangeAccountId}
+                                          changePaymentMethodId={cajaChangeMethodId}
+                                          onChangePaymentMethodId={(id, name) => {
+                                            setCajaChangeMethodId(id);
+                                            setCajaChangeMethodName(name || '');
+                                          }}
+                                          showAccountPicker={true}
+                                          allowAbono={true}
+                                          abonoClientId={cajaCrmMode === 'existing' ? cajaSelectedClientId : (cajaCrmMode === 'new' && cajaNewClientName.trim() ? 'new' : '')}
+                                          abonoClientName={cajaAbonoClientName}
+                                          onRequestSelectAbonoClient={() => setCajaCrmMode('existing')}
+                                          businessDefaultBank={settings?.pagoMovilBanco}
+                                        />
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })()}
+
+                              {/* Voucher Upload Box */}
+                              <div>
+                                <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1.5">
+                                  Comprobante / Captura de Pago (Opcional)
+                                </label>
+                                {cajaReceiptImage ? (
+                                  <div className="relative rounded-2xl overflow-hidden border border-slate-200 bg-slate-50 p-2 flex items-center justify-between">
+                                    <div className="flex items-center gap-3">
+                                      <img src={cajaReceiptImage} alt="Voucher" className="w-12 h-12 object-cover rounded-xl border border-slate-200" />
+                                      <span className="text-xs font-bold text-slate-700">Comprobante adjuntado</span>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => setCajaReceiptImage(null)}
+                                      className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg text-xs font-bold transition-colors cursor-pointer"
+                                    >
+                                      <X size={14} />
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <label className="border-2 border-dashed border-slate-200 hover:border-indigo-400 rounded-2xl p-4 flex flex-col items-center justify-center gap-1.5 cursor-pointer bg-slate-50/50 hover:bg-indigo-50/30 transition-all text-center">
+                                    <Upload size={18} className="text-slate-400" />
+                                    <span className="text-xs font-bold text-slate-700">Adjuntar Foto de Comprobante / Voucher</span>
+                                    <span className="text-[10px] text-slate-400">Soporta PNG, JPG o fotos tomadas con cámara</span>
+                                    <input
+                                      type="file"
+                                      accept="image/*"
+                                      className="hidden"
+                                      onChange={e => {
+                                        const file = e.target.files?.[0];
+                                        if (file) {
+                                          const reader = new FileReader();
+                                          reader.onloadend = () => setCajaReceiptImage(reader.result as string);
+                                          reader.readAsDataURL(file);
+                                        }
+                                      }}
+                                    />
+                                  </label>
+                                )}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* 3. CRM Client Control Box */}
+                          <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs space-y-3">
+                            <div className="flex items-center justify-between">
+                              <span className="text-[11px] font-black uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
+                                <User size={13} /> Control de Cliente (CRM)
+                              </span>
+                              <span className="text-[10px] font-bold text-slate-400 uppercase">(Opcional)</span>
+                            </div>
+
+                            {/* 3 Pills */}
+                            <div className="grid grid-cols-3 gap-2">
+                              {[
+                                { id: 'none', label: 'Sin Registro' },
+                                { id: 'existing', label: 'Elegir CRM' },
+                                { id: 'new', label: 'Nuevo Cliente' }
+                              ].map(mode => (
+                                <button
+                                  key={mode.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setCajaCrmMode(mode.id as any);
+                                    if (mode.id !== 'existing') {
+                                      setCajaUseClientAbono(false);
+                                      setCajaAppliedAbonoInput('');
+                                    }
+                                  }}
+                                  className={`py-2 px-2 text-center rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                                    cajaCrmMode === mode.id
+                                      ? 'bg-[#0B1523] text-white shadow-xs'
+                                      : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                                  }`}
+                                >
+                                  {mode.label}
                                 </button>
                               ))}
-                              {cajaCashReceivedCOP && (
-                                <button
-                                  type="button"
-                                  onClick={() => setCajaCashReceivedCOP('')}
-                                  className="px-2 py-1 bg-slate-100 text-slate-600 rounded text-[10px] font-bold cursor-pointer"
-                                >
-                                  Limpiar
-                                </button>
-                              )}
                             </div>
 
-                            <div>
-                              <label className="text-[10px] font-bold text-slate-600 uppercase block mb-1">
-                                Pesos Recibidos del Cliente (COP)
-                              </label>
-                              <NumericInput
-                                step="100"
-                                min="0"
-                                value={cajaCashReceivedCOP}
-                                onChange={e => setCajaCashReceivedCOP(e.target.value)}
-                                placeholder={String(totalCopDue)}
-                                className="w-full bg-white border border-amber-200 rounded-xl px-3 py-2 text-sm font-bold text-slate-900 outline-none focus:border-amber-600 font-mono"
-                              />
-                            </div>
+                            {cajaCrmMode === 'existing' && (
+                              <div className="space-y-2.5 pt-1">
+                                <div>
+                                  <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">Seleccionar Cliente Registrado</label>
+                                  <select
+                                    value={cajaSelectedClientId}
+                                    onChange={e => {
+                                      setCajaSelectedClientId(e.target.value);
+                                      setCajaUseClientAbono(false);
+                                      setCajaAppliedAbonoInput('');
+                                    }}
+                                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:border-indigo-600 focus:bg-white cursor-pointer"
+                                  >
+                                    <option value="">-- Buscar / Seleccionar cliente --</option>
+                                    {clientsList.map(c => (
+                                      <option key={c.id} value={c.id}>
+                                        {c.name || c.nombre} {c.phone ? `(${c.phone})` : ''} {c.cedula ? `- ${c.cedula}` : ''}{(c.creditBalance || 0) > 0 ? ` · Saldo a Favor: ${formatPrice(c.creditBalance)}` : ''}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
 
-                            {receivedCop > 0 && (
-                              <div className="pt-2 border-t border-amber-200/70 flex items-center justify-between text-xs">
-                                <span className="font-extrabold text-amber-950">
-                                  {changeCop >= 0 ? 'Vuelto a devolver (COP):' : 'Faltante por pagar:'}
-                                </span>
-                                <span className={`font-black px-2.5 py-1 rounded-lg border font-mono ${
-                                  changeCop >= 0 ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-rose-50 text-rose-700 border-rose-200'
-                                }`}>
-                                  {formatCOP(Math.abs(changeCop))}
-                                </span>
+                                {selectedCrmClientObj && availCajaAbono > 0 && cajaPaymentMethod !== 'credito' && (
+                                  <div className="bg-emerald-50/80 border border-emerald-200 rounded-xl p-3 space-y-2">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <div>
+                                        <span className="text-[11px] font-black text-emerald-950 block">
+                                          💰 Saldo a Favor Disponible: {formatPrice(availCajaAbono)}
+                                        </span>
+                                        <span className="text-[10px] text-emerald-800 font-semibold">
+                                          Aplica este saldo para cubrir total o parcialmente la cuenta.
+                                        </span>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const next = !cajaUseClientAbono;
+                                          setCajaUseClientAbono(next);
+                                          if (next) {
+                                            setCajaAppliedAbonoInput(Math.min(availCajaAbono, cajaPayingTotalUSD).toFixed(2));
+                                          } else {
+                                            setCajaAppliedAbonoInput('');
+                                          }
+                                        }}
+                                        className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase cursor-pointer shrink-0 border ${
+                                          cajaUseClientAbono
+                                            ? 'bg-emerald-700 text-white border-emerald-700'
+                                            : 'bg-white text-emerald-800 border-emerald-300 hover:bg-emerald-100'
+                                        }`}
+                                      >
+                                        {cajaUseClientAbono ? '✓ Aplicando' : 'Aplicar Saldo'}
+                                      </button>
+                                    </div>
+
+                                    {cajaUseClientAbono && (
+                                      <div className="grid grid-cols-2 gap-2 pt-2 border-t border-emerald-200/80 items-center">
+                                        <div>
+                                          <label className="text-[9px] font-black uppercase text-emerald-900 block mb-0.5">
+                                            Monto a descontar ({currencySymbol})
+                                          </label>
+                                          <NumericInput
+                                            min="0"
+                                            max={Math.min(availCajaAbono, cajaPayingTotalUSD)}
+                                            step="0.01"
+                                            value={cajaAppliedAbonoInput}
+                                            onChange={(e) => setCajaAppliedAbonoInput(e.target.value)}
+                                            className="w-full bg-white border border-emerald-300 rounded-lg px-2.5 py-1.5 text-xs font-mono font-black text-slate-900 outline-none"
+                                          />
+                                        </div>
+                                        <div className="text-right">
+                                          <span className="text-[9px] font-black uppercase text-emerald-800 block">Restante a Cobrar</span>
+                                          <span className="text-sm font-black font-mono text-slate-900">{formatPrice(dueAfterCajaAbono)}</span>
+                                        </div>
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
+                            {cajaCrmMode === 'new' && (
+                              <div className="space-y-2.5 pt-1">
+                                <div>
+                                  <label className="text-[10px] font-bold text-slate-500 uppercase block mb-0.5">Nombre Completo *</label>
+                                  <input
+                                    type="text"
+                                    value={cajaNewClientName}
+                                    onChange={e => setCajaNewClientName(e.target.value)}
+                                    placeholder="Ej. Juan Pérez"
+                                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:border-indigo-600 focus:bg-white"
+                                  />
+                                </div>
+                                <div className="grid grid-cols-2 gap-2">
+                                  <div>
+                                    <label className="text-[10px] font-bold text-slate-500 uppercase block mb-0.5">Teléfono / WhatsApp</label>
+                                    <input
+                                      type="tel"
+                                      value={cajaNewClientPhone}
+                                      onChange={e => setCajaNewClientPhone(e.target.value)}
+                                      placeholder="04141234567"
+                                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:border-indigo-600 focus:bg-white"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="text-[10px] font-bold text-slate-500 uppercase block mb-0.5">Cédula / RIF</label>
+                                    <input
+                                      type="text"
+                                      value={cajaNewClientCedula}
+                                      onChange={e => setCajaNewClientCedula(e.target.value)}
+                                      placeholder="V-12345678"
+                                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:border-indigo-600 focus:bg-white"
+                                    />
+                                  </div>
+                                </div>
                               </div>
                             )}
                           </div>
-                        );
-                      })()}
 
-                      {/* Cash Calculator if cash or divisa */}
-                      {(cajaPaymentMethod === 'divisa' || cajaPaymentMethod === 'efectivo_bs') && (
-                        <div className="bg-emerald-50/60 border border-emerald-100 rounded-2xl p-4 space-y-3">
-                          <div className="flex items-center justify-between">
-                            <span className="text-[10px] font-black uppercase tracking-wider text-emerald-950">
-                              Calculadora de Vuelto (Efectivo {activeCurrency})
-                            </span>
-                            <div className="flex gap-1">
-                              {[10, 20, 50, 100].map(bill => (
-                                <button
-                                  key={bill}
-                                  type="button"
-                                  onClick={() => {
-                                    if (cajaPaymentCurrency === 'USD') setCajaCashReceivedUSD(String(bill));
-                                    else setCajaCashReceivedBs(String((bill * exchangeRate).toFixed(0)));
-                                  }}
-                                  className="px-2 py-0.5 bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded text-[10px] font-bold transition-colors cursor-pointer"
-                                >
-                                  +{activeCurrency === 'EUR' ? `${bill}€` : `${currencySymbol}${bill}`}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-
-                          <div>
-                            <label className="text-[10px] font-bold text-slate-600 uppercase block mb-1">
-                              Monto Entregado por el Cliente ({cajaPaymentCurrency === 'USD' ? activeCurrency : 'Bs'})
-                            </label>
-                            <NumericInput
-                              step="any"
-                              value={cajaPaymentCurrency === 'USD' ? cajaCashReceivedUSD : cajaCashReceivedBs}
-                              onChange={e => {
-                                if (cajaPaymentCurrency === 'USD') setCajaCashReceivedUSD(e.target.value);
-                                else setCajaCashReceivedBs(e.target.value);
-                              }}
-                              placeholder={cajaPaymentCurrency === 'USD' ? formatPrice(cajaPayingTotalUSD) : formatBs(toBolivares(cajaPayingTotalUSD))}
-                              className="w-full bg-white border border-emerald-200 rounded-xl px-3 py-2 text-sm font-bold text-slate-900 outline-none focus:border-emerald-500 font-mono"
-                            />
-                          </div>
-
-                          {/* Calculated Change */}
-                          {(() => {
-                            const received = cajaPaymentCurrency === 'USD' ? Number(cajaCashReceivedUSD) : Number(cajaCashReceivedBs);
-                            const target = cajaPaymentCurrency === 'USD' ? cajaPayingTotalUSD : toBolivares(cajaPayingTotalUSD);
-                            if (received > target) {
-                              const change = received - target;
-                              return (
-                                <div className="pt-2 border-t border-emerald-200/60 flex items-center justify-between text-xs">
-                                  <span className="font-extrabold text-emerald-900">Vuelto a devolver:</span>
-                                  <span className="font-black text-emerald-800 bg-white px-2.5 py-1 rounded-lg border border-emerald-200 font-mono">
-                                    {cajaPaymentCurrency === 'USD' 
-                                      ? `${formatPrice(change)} (o ${formatBs(toBolivares(change))})`
-                                      : `${formatBs(change)} (o ${formatPrice(change / exchangeRate)})`
-                                    }
-                                  </span>
-                                </div>
-                              );
-                            }
-                            return null;
-                          })()}
-                        </div>
-                      )}
-
-                      {/* Voucher Upload Box */}
-                      <div>
-                        <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1.5">
-                          Comprobante / Captura de Pago (Opcional)
-                        </label>
-                        {cajaReceiptImage ? (
-                          <div className="relative rounded-2xl overflow-hidden border border-slate-200 bg-slate-50 p-2 flex items-center justify-between">
-                            <div className="flex items-center gap-3">
-                              <img src={cajaReceiptImage} alt="Voucher" className="w-12 h-12 object-cover rounded-xl border border-slate-200" />
-                              <span className="text-xs font-bold text-slate-700">Comprobante adjuntado</span>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => setCajaReceiptImage(null)}
-                              className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg text-xs font-bold transition-colors cursor-pointer"
-                            >
-                              <X size={14} />
-                            </button>
-                          </div>
-                        ) : (
-                          <label className="border-2 border-dashed border-slate-200 hover:border-indigo-400 rounded-2xl p-4 flex flex-col items-center justify-center gap-1.5 cursor-pointer bg-slate-50/50 hover:bg-indigo-50/30 transition-all text-center">
-                            <Upload size={18} className="text-slate-400" />
-                            <span className="text-xs font-bold text-slate-700">Adjuntar Foto de Comprobante / Voucher</span>
-                            <span className="text-[10px] text-slate-400">Soporta PNG, JPG o fotos tomadas con cámara</span>
-                            <input
-                              type="file"
-                              accept="image/*"
-                              className="hidden"
-                              onChange={e => {
-                                const file = e.target.files?.[0];
-                                if (file) {
-                                  const reader = new FileReader();
-                                  reader.onloadend = () => setCajaReceiptImage(reader.result as string);
-                                  reader.readAsDataURL(file);
-                                }
-                              }}
-                            />
-                          </label>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* 3. CRM Client Control Box */}
-                    <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs space-y-3">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[11px] font-black uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
-                          <User size={13} /> Control de Cliente (CRM)
-                        </span>
-                        <span className="text-[10px] font-bold text-slate-400 uppercase">(Opcional)</span>
-                      </div>
-
-                      {/* 3 Pills */}
-                      <div className="grid grid-cols-3 gap-2">
-                        {[
-                          { id: 'none', label: 'Sin Registro' },
-                          { id: 'existing', label: 'Elegir CRM' },
-                          { id: 'new', label: 'Nuevo Cliente' }
-                        ].map(mode => (
+                          {/* Confirm Button */}
                           <button
-                            key={mode.id}
                             type="button"
-                            onClick={() => setCajaCrmMode(mode.id as any)}
-                            className={`py-2 px-2 text-center rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                              cajaCrmMode === mode.id
-                                ? 'bg-[#0B1523] text-white shadow-xs'
-                                : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-                            }`}
+                            onClick={handleConfirmCajaPayment}
+                            disabled={isSubmittingCajaPayment}
+                            className="w-full bg-[#0B1523] hover:bg-emerald-600 text-white py-4 px-6 rounded-2xl font-black text-sm uppercase tracking-wider flex items-center justify-center gap-2 transition-all shadow-xl shadow-slate-950/20 cursor-pointer disabled:opacity-50"
                           >
-                            {mode.label}
+                            {isSubmittingCajaPayment ? (
+                              <>
+                                <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                                <span>Procesando y Sincronizando...</span>
+                              </>
+                            ) : (
+                              <>
+                                <CheckCircle2 size={18} className="text-emerald-400" />
+                                <span>
+                                  {isFullCajaAbono
+                                    ? `Confirmar con Saldo a Favor (${formatPrice(cajaPayingTotalUSD)})`
+                                    : appliedCajaAbono > 0
+                                      ? `Confirmar Pago (Cobrar ${formatPrice(dueAfterCajaAbono)})`
+                                      : `Confirmar Pago (${formatPrice(cajaPayingTotalUSD)})`}
+                                </span>
+                              </>
+                            )}
                           </button>
-                        ))}
-                      </div>
-
-                      {cajaCrmMode === 'existing' && (
-                        <div className="space-y-1 pt-1">
-                          <label className="text-[10px] font-bold text-slate-500 uppercase block">Seleccionar Cliente Registrado</label>
-                          <select
-                            value={cajaSelectedClientId}
-                            onChange={e => setCajaSelectedClientId(e.target.value)}
-                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:border-indigo-600 focus:bg-white cursor-pointer"
-                          >
-                            <option value="">-- Buscar / Seleccionar cliente --</option>
-                            {clientsList.map(c => (
-                              <option key={c.id} value={c.id}>
-                                {c.name || c.nombre} {c.phone ? `(${c.phone})` : ''} {c.cedula ? `- ${c.cedula}` : ''}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      )}
-
-                      {cajaCrmMode === 'new' && (
-                        <div className="space-y-2.5 pt-1">
-                          <div>
-                            <label className="text-[10px] font-bold text-slate-500 uppercase block mb-0.5">Nombre Completo *</label>
-                            <input
-                              type="text"
-                              value={cajaNewClientName}
-                              onChange={e => setCajaNewClientName(e.target.value)}
-                              placeholder="Ej. Juan Pérez"
-                              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:border-indigo-600 focus:bg-white"
-                            />
-                          </div>
-                          <div className="grid grid-cols-2 gap-2">
-                            <div>
-                              <label className="text-[10px] font-bold text-slate-500 uppercase block mb-0.5">Teléfono / WhatsApp</label>
-                              <input
-                                type="tel"
-                                value={cajaNewClientPhone}
-                                onChange={e => setCajaNewClientPhone(e.target.value)}
-                                placeholder="04141234567"
-                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:border-indigo-600 focus:bg-white"
-                              />
-                            </div>
-                            <div>
-                              <label className="text-[10px] font-bold text-slate-500 uppercase block mb-0.5">Cédula / RIF</label>
-                              <input
-                                type="text"
-                                value={cajaNewClientCedula}
-                                onChange={e => setCajaNewClientCedula(e.target.value)}
-                                placeholder="V-12345678"
-                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:border-indigo-600 focus:bg-white"
-                              />
-                            </div>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Confirm Button */}
-                    <button
-                      type="button"
-                      onClick={handleConfirmCajaPayment}
-                      disabled={isSubmittingCajaPayment}
-                      className="w-full bg-[#0B1523] hover:bg-emerald-600 text-white py-4 px-6 rounded-2xl font-black text-sm uppercase tracking-wider flex items-center justify-center gap-2 transition-all shadow-xl shadow-slate-950/20 cursor-pointer disabled:opacity-50"
-                    >
-                      {isSubmittingCajaPayment ? (
-                        <>
-                          <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                          <span>Procesando y Sincronizando...</span>
                         </>
-                      ) : (
-                        <>
-                          <CheckCircle2 size={18} className="text-emerald-400" />
-                          <span>Confirmar Pago ({formatPrice(cajaPayingTotalUSD)})</span>
-                        </>
-                      )}
-                    </button>
+                      );
+                    })()}
                   </div>
                 </div>
               </div>
@@ -5025,21 +5818,47 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                   />
                 </div>
 
-                {/* Payment Method */}
-                <div>
-                  <label className="text-[10px] font-black uppercase text-slate-500 block mb-1">Vía de Pago / Medio</label>
-                  <select
-                    value={movementPaymentMethod}
-                    onChange={e => setMovementPaymentMethod(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs font-bold text-slate-800 focus:border-black outline-none cursor-pointer"
-                  >
-                    <option value="cash">💵 Efectivo ($ USD / Bs)</option>
-                    <option value="pesos_cop">🇨🇴 Pesos Colombianos (COP)</option>
-                    <option value="pagomovil">📱 Pago Móvil</option>
-                    <option value="zelle">📧 Zelle</option>
-                    <option value="card">💳 Tarjeta (Punto de Venta)</option>
-                    <option value="bank_transfer">🏦 Transferencia Bancaria</option>
-                  </select>
+                {/* Payment Method & Registered Treasury Account */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[10px] font-black uppercase text-slate-500 block mb-1">Vía de Pago / Medio</label>
+                    <select
+                      value={movementPaymentMethod}
+                      onChange={e => {
+                        setMovementPaymentMethod(e.target.value);
+                        setMovementFinanceAccountId('');
+                      }}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs font-bold text-slate-800 focus:border-black outline-none cursor-pointer"
+                    >
+                      {availableCajaPaymentMethods
+                        .filter((m: any) => m.id !== 'credito')
+                        .map((m: any) => (
+                          <option key={m.id} value={m.id}>
+                            {m.icon ? `${m.icon} ` : ''}{m.name}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+
+                  {activeFinanceAccounts.length > 0 && (
+                    <div>
+                      <label className="text-[10px] font-black uppercase text-slate-500 block mb-1">Banco / Caja Tesorería</label>
+                      <select
+                        value={movementFinanceAccountId}
+                        onChange={e => setMovementFinanceAccountId(e.target.value)}
+                        className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs font-bold text-slate-800 focus:border-black outline-none cursor-pointer"
+                      >
+                        <option value="">
+                          Automática ({findAccountsForMethod(activeFinanceAccounts, movementPaymentMethod)[0]?.name || activeFinanceAccounts[0]?.name || 'Sin asignar'})
+                        </option>
+                        {activeFinanceAccounts.map(acc => (
+                          <option key={acc.id} value={acc.id}>
+                            {acc.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                 </div>
 
                 {/* Fiscal Toggle & Details */}
@@ -5691,6 +6510,53 @@ function PendingPaymentCard({
                 <span className="font-black font-mono text-amber-950">{formatCOP(pendingAmountCOP)}</span>
               </div>
             )}
+            {(() => {
+              const pRecAccName = session.pendingPayment?.receivedFinanceAccountName;
+              const pChgAccName = session.pendingPayment?.changeFinanceAccountName;
+              const pChgMethodName = session.pendingPayment?.changePaymentMethodName;
+              const pChangeUSD = Number(session.pendingPayment?.changeGivenUSD ?? session.changeGivenUSD ?? 0);
+              const pMethod = session.pendingPayment?.changeMethod ?? session.changeMethod ?? 'efectivo_usd';
+              const pCurr = session.pendingPayment?.changeCurrency ?? session.changeCurrency ?? 'USD';
+              const pChangeBs = Number(session.pendingPayment?.changeGivenBs ?? session.changeGivenBs ?? (pChangeUSD * exchangeRate));
+              const pChangeCOP = Number(session.pendingPayment?.changeGivenCOP ?? session.changeGivenCOP ?? Math.round(pChangeUSD * copRate));
+              const pPm = session.pendingPayment?.vueltoPagoMovilDetails ?? session.vueltoPagoMovilDetails;
+              const formattedChange = pMethod === 'pesos_cop' || pCurr === 'COP'
+                ? formatCOP(pChangeCOP)
+                : (pMethod === 'efectivo_bs' || pMethod === 'pago_movil_vuelto' || pMethod === 'transferencia_vuelto' || pCurr === 'Bs')
+                  ? `Bs. ${pChangeBs.toFixed(2)}`
+                  : formatPrice(pChangeUSD);
+              return (
+                <>
+                  {pRecAccName && (
+                    <div className="mt-1.5 text-[10px] font-bold text-slate-600">
+                      🏦 Cuenta receptora: <span className="text-slate-900">{pRecAccName}</span>
+                    </div>
+                  )}
+                  {pChangeUSD > 0.005 && (
+                    <div className="mt-2 bg-indigo-50/90 border border-indigo-200 rounded-xl p-2.5 space-y-1 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="font-extrabold text-indigo-950">
+                          {pMethod === 'abono_cliente'
+                            ? 'Abono a Saldo a Favor CRM:'
+                            : `Vuelto Solicitado (${getChangeMethodLabel(pMethod, activeCurrency, pChgMethodName)}):`}
+                        </span>
+                        <span className="font-black font-mono text-indigo-900">{formattedChange}</span>
+                      </div>
+                      {pChgAccName && pMethod !== 'abono_cliente' && (
+                        <div className="text-[10px] text-indigo-800 font-semibold">
+                          Sale de: {pChgAccName}
+                        </div>
+                      )}
+                      {pMethod !== 'abono_cliente' && pPm && (pPm.phone || pPm.bank || pPm.idNumber) && (
+                        <div className="text-[10px] text-indigo-800 font-mono">
+                          {[pPm.bank, pPm.phone, pPm.idNumber, pPm.reference ? `Ref: ${pPm.reference}` : ''].filter(Boolean).join(' · ')}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </>
+              );
+            })()}
           </div>
 
           <div className="mt-4 pt-3 border-t border-slate-200/60">
@@ -5743,7 +6609,7 @@ function PendingPaymentCard({
   );
 }
 
-function CajaTableSessionCard({ session, tables, exchangeRate, onViewDelivery, onOpenTransfer, onPayAndCloseSession }: { key?: any; session: any; tables: any[]; exchangeRate: number; onViewDelivery?: (session: any) => void; onOpenTransfer?: (session: any) => void; onPayAndCloseSession?: (session: any) => void }) {
+function CajaTableSessionCard({ session, tables, exchangeRate, onViewDelivery, onViewPreBill, onOpenTransfer, onPayAndCloseSession }: { key?: any; session: any; tables: any[]; exchangeRate: number; onViewDelivery?: (session: any) => void; onViewPreBill?: (session: any) => void; onOpenTransfer?: (session: any) => void; onPayAndCloseSession?: (session: any) => void }) {
   const { formatPrice } = useCurrency();
   const isDelivery = session.type === 'delivery' || session.tableId?.startsWith('delivery');
   const [orders, setOrders] = useState<any[]>([]);
@@ -5835,14 +6701,19 @@ function CajaTableSessionCard({ session, tables, exchangeRate, onViewDelivery, o
   
   return (
     <div className="bg-white rounded-[32px] border border-slate-100 p-6 shadow-sm hover:shadow-md transition-shadow">
-      <div className="flex justify-between items-start mb-4 pb-4 border-b border-slate-50">
+      <div className="flex justify-between items-start mb-4 pb-4 border-b border-slate-50 gap-2">
         <div>
           <span className="text-[9px] font-black uppercase tracking-widest text-slate-400 block mb-0.5">Mesa Abierta</span>
-          <h4 className="font-black text-slate-900 text-base flex items-center gap-2">
-            {tableName}
+          <h4 className="font-black text-slate-900 text-base flex items-center gap-2 flex-wrap">
+            <span>{tableName}</span>
             {(session.customerName || session.accounts?.[0]?.name) && (
               <span className="text-xs font-medium text-slate-500">
                 ({session.customerName || session.accounts?.[0]?.name})
+              </span>
+            )}
+            {session.clientId && (
+              <span className="text-[9px] font-black uppercase bg-emerald-100 text-emerald-800 border border-emerald-200 px-1.5 py-0.5 rounded">
+                CRM
               </span>
             )}
           </h4>
@@ -5858,6 +6729,16 @@ function CajaTableSessionCard({ session, tables, exchangeRate, onViewDelivery, o
             <span>Inició: {new Date(session.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
           </div>
           <div className="flex items-center gap-1.5 flex-wrap justify-end">
+            <button
+              type="button"
+              onClick={() => onViewPreBill?.(session)}
+              className="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-950 font-extrabold text-xs flex items-center gap-1.5 transition-colors cursor-pointer border border-amber-300/80"
+              title="Ver o imprimir pre-cuenta antes de pagar"
+            >
+              <Printer size={13} className="text-amber-700" />
+              <span>Pre-Cuenta</span>
+            </button>
+
             <button
               onClick={() => onOpenTransfer?.(session)}
               className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 font-extrabold text-xs flex items-center gap-1.5 transition-colors cursor-pointer border border-slate-200/60"

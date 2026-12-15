@@ -11,6 +11,7 @@ import {
   getDoc
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
+import { getCaracasIsoDate } from '../lib/dateUtils';
 import NumericInput from '../components/NumericInput';
 import { 
   TrendingUp, 
@@ -51,7 +52,7 @@ import {
   Landmark,
   Wallet
 } from 'lucide-react';
-import { useRestaurantData } from '../hooks/useRestaurantData';
+import { useRestaurantData, DEFAULT_PAYMENT_METHODS } from '../hooks/useRestaurantData';
 import { useCurrency } from '../context/CurrencyContext';
 import ThermalReceiptTicket from '../components/ThermalReceiptTicket';
 import FinanceAccountsSection from '../components/FinanceAccountsSection';
@@ -64,7 +65,8 @@ import {
   FinanceAccount,
   computeAccountBalances,
   findAccountForEntry,
-  getDefaultFinanceAccounts
+  getDefaultFinanceAccounts,
+  normalizeMethodCode
 } from '../lib/financeAccounts';
 import {
   AreaChart,
@@ -178,36 +180,52 @@ export default function FinanceView() {
   // Exportación Contable state
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [exportPeriod, setExportPeriod] = useState<'current_month' | 'last_month' | 'current_quarter' | 'current_year' | 'custom'>('current_month');
-  const [exportStartDate, setExportStartDate] = useState(() => {
-    const d = new Date();
-    d.setDate(1);
-    return d.toISOString().split('T')[0];
-  });
-  const [exportEndDate, setExportEndDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [exportStartDate, setExportStartDate] = useState(() => `${getCaracasIsoDate().slice(0, 7)}-01`);
+  const [exportEndDate, setExportEndDate] = useState(() => getCaracasIsoDate());
   const [exportModule, setExportModule] = useState<'all' | 'fiscal' | 'payable' | 'pl'>('all');
   const [exportFormat, setExportFormat] = useState<'excel' | 'csv' | 'pdf'>('excel');
 
+  const enabledFinancePaymentMethods = useMemo(() => {
+    const raw =
+      Array.isArray((settings as any)?.paymentMethodsList) && (settings as any).paymentMethodsList.length > 0
+        ? (settings as any).paymentMethodsList
+        : DEFAULT_PAYMENT_METHODS;
+    return raw.filter((m: any) => m.enabled !== false && normalizeMethodCode(m.id) !== 'credito');
+  }, [settings]);
+
   const getPaymentMethodText = (method: string) => {
     const m = (method || '').toLowerCase();
-    if (m === 'cash' || m === 'divisa') return 'Efectivo';
-    if (m === 'pagomovil' || m === 'pago_movil') return 'Pago Móvil';
-    if (m === 'zelle') return 'Zelle';
-    if (m === 'card' || m === 'punto') return 'Tarjeta de Crédito/Débito';
-    if (m === 'bank_transfer' || m === 'transfer_bank') return 'Transferencia Bancaria';
-    if (m === 'pesos_cop' || m === 'cop' || m === 'efectivo_cop' || m === 'pesos') return 'Pesos Colombianos (COP)';
+    const norm = normalizeMethodCode(m);
+    if (norm === 'saldo_favor') return 'Saldo a Favor (CRM)';
+    if (norm === 'cash') return 'Efectivo (Divisas)';
+    if (norm === 'efectivo_bs') return 'Efectivo Bolívares';
+    if (norm === 'pago_movil') return 'Pago Móvil';
+    if (norm === 'zelle') return 'Zelle';
+    if (norm === 'punto') return 'Tarjeta de Crédito/Débito';
+    if (norm === 'bank_transfer') return 'Transferencia Bancaria';
+    if (norm === 'binance') return 'Binance / USDT';
+    if (norm === 'pesos_cop') return 'Pesos Colombianos (COP)';
     if (m === 'credito') return 'Crédito de Cliente';
-    return 'Transferencia / Otro';
+    const custom = enabledFinancePaymentMethods.find((pm: any) => pm.id === method);
+    if (custom?.name) return custom.name;
+    return method || 'Transferencia / Otro';
   };
 
   const getPaymentMethodLabel = (method: string) => {
     const m = (method || '').toLowerCase();
-    if (m === 'cash' || m === 'divisa') return `💵 Efectivo (${currencySymbol} ${activeCurrency})`;
-    if (m === 'pagomovil' || m === 'pago_movil') return '📱 Pago Móvil';
-    if (m === 'zelle') return '📧 Zelle';
-    if (m === 'card' || m === 'punto') return '💳 Tarjeta (Punto/Bs)';
-    if (m === 'bank_transfer' || m === 'transfer_bank') return '🏦 Transferencia Bancaria';
-    if (m === 'pesos_cop' || m === 'cop' || m === 'efectivo_cop' || m === 'pesos') return '🇨🇴 Pesos (COP)';
+    const norm = normalizeMethodCode(m);
+    if (norm === 'saldo_favor') return '💰 Saldo a Favor (CRM)';
+    if (norm === 'cash') return `💵 Efectivo (${currencySymbol} ${activeCurrency})`;
+    if (norm === 'efectivo_bs') return '💵 Efectivo Bolívares (Bs.)';
+    if (norm === 'pago_movil') return '📱 Pago Móvil';
+    if (norm === 'zelle') return '📧 Zelle';
+    if (norm === 'punto') return '💳 Tarjeta (Punto/Bs)';
+    if (norm === 'bank_transfer') return '🏦 Transferencia Bancaria';
+    if (norm === 'binance') return '🪙 Binance / USDT';
+    if (norm === 'pesos_cop') return '🇨🇴 Pesos (COP)';
     if (m === 'credito') return '👤 Crédito de Cliente';
+    const custom = enabledFinancePaymentMethods.find((pm: any) => pm.id === method);
+    if (custom?.name) return `💳 ${custom.name}`;
     return '🏦 Transferencia / Otro';
   };
 
@@ -417,7 +435,7 @@ Referencia:  ${reference}
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', `LIBRO_SENIAT_${new Date().toISOString().slice(0, 10)}.txt`);
+    link.setAttribute('download', `LIBRO_SENIAT_${getCaracasIsoDate()}.txt`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -434,11 +452,11 @@ Referencia:  ${reference}
     const rif = settings?.pagoMovilId || 'J-123456789';
 
     let xmlContent = `<?xml version="1.0" encoding="UTF-8"?>\n`;
-    xmlContent += `<LibroVentasComprasSeniat Periodo="${new Date().toISOString().slice(0, 7)}" RifEmpresa="${rif}" NombreEmpresa="${restName}">\n`;
+    xmlContent += `<LibroVentasComprasSeniat Periodo="${getCaracasIsoDate().slice(0, 7)}" RifEmpresa="${rif}" NombreEmpresa="${restName}">\n`;
 
     fiscalEntries.forEach((entry, idx) => {
       const isIncome = entry.type === 'income';
-      const dateStr = entry.timestamp ? new Date(entry.timestamp).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10);
+      const dateStr = entry.timestamp ? getCaracasIsoDate(entry.timestamp) : getCaracasIsoDate();
       const invoiceNum = entry.fiscalInvoice || `FACT-${idx + 1001}`;
       const controlNum = entry.fiscalControl || `00-${idx + 5001}`;
       const rate = entry.taxRate || 16;
@@ -465,7 +483,7 @@ Referencia:  ${reference}
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', `LIBRO_SENIAT_${new Date().toISOString().slice(0, 10)}.xml`);
+    link.setAttribute('download', `LIBRO_SENIAT_${getCaracasIsoDate()}.xml`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -502,7 +520,7 @@ Referencia:  ${reference}
     supplierName: '',
     amount: 0,
     description: '',
-    dueDate: new Date(Date.now() + 15 * 24 * 60 * 60 * 1000).toISOString().substring(0, 10), // 15 days default due date
+    dueDate: getCaracasIsoDate(Date.now() + 15 * 24 * 60 * 60 * 1000), // 15 days default due date
     isFiscal: false,
     fiscalInvoice: '',
     category: 'Insumos',
@@ -633,14 +651,18 @@ Referencia:  ${reference}
       const sessionPayment = session?.payment || {};
 
       // Standardize as a FinanceEntry
+      const isAbonoRedemption = normalizeMethodCode(t.method) === 'saldo_favor';
       return {
         id: `sale-${t.id}`,
         sessionId: t.sessionId,
         accountId: t.accountId || 'default',
+        financeAccountId: t.receivedFinanceAccountId || t.financeAccountId || sessionPayment.receivedFinanceAccountId || undefined,
         type: 'income' as const,
         category: 'Ventas de Restaurante',
         amount: Number(t.amount || 0),
-        description: `Venta facturada - ${originName}`,
+        description: isAbonoRedemption
+          ? `Consumo cubierto con Saldo a Favor CRM - ${originName}`
+          : `Venta facturada - ${originName}`,
         timestamp: t.timestamp || new Date().toISOString(),
         isFiscal: true, // sales are fiscal transactions by default in POS
         fiscalInvoice: t.fiscalInvoice || `F-${t.id?.substring(0, 6).toUpperCase() || 'POS'}`,
@@ -685,6 +707,11 @@ Referencia:  ${reference}
 
     allEntries.forEach(entry => {
       if (entry.type === 'income') {
+        // Customer advance deposits ('Abono / Saldo a Favor Cliente') sit in Bancos y Cuentas as cash
+        // and as creditBalance liability in CRM; operational revenue is recognized when consumed (saldo_favor).
+        if (entry.category === 'Abono / Saldo a Favor Cliente') {
+          return;
+        }
         totalIncomes += entry.amount;
         if (entry.isFiscal) {
           // Assume 16% is inside the amount
@@ -692,7 +719,7 @@ Referencia:  ${reference}
           totalIvaDebito += entry.amount * (rate / (100 + rate));
         }
         // If payment was cash USD, collect IGTF 3% as reference
-        if (entry.paymentMethod === 'cash' && entry.amount > 0) {
+        if (normalizeMethodCode(entry.paymentMethod) === 'cash' && entry.amount > 0) {
           totalIgtfCollected += entry.amount * 0.03;
         }
       } else {
@@ -757,23 +784,11 @@ Referencia:  ${reference}
       // 4. Method Filter
       let matchMethod = selectedMethod === 'all';
       if (!matchMethod && entry.paymentMethod) {
-        const sel = selectedMethod;
-        const entryMethod = entry.paymentMethod.toLowerCase();
-        if (sel === 'cash') {
-          matchMethod = entryMethod === 'cash' || entryMethod === 'divisa';
-        } else if (sel === 'pagomovil') {
-          matchMethod = entryMethod === 'pagomovil' || entryMethod === 'pago_movil';
-        } else if (sel === 'zelle') {
-          matchMethod = entryMethod === 'zelle';
-        } else if (sel === 'card') {
-          matchMethod = entryMethod === 'card' || entryMethod === 'punto';
-        } else if (sel === 'bank_transfer') {
-          matchMethod = entryMethod === 'bank_transfer' || entryMethod === 'credito';
-        } else if (sel === 'pesos_cop') {
-          matchMethod = entryMethod === 'pesos_cop' || entryMethod === 'cop' || entryMethod === 'efectivo_cop' || entryMethod === 'pesos';
-        } else {
-          matchMethod = entryMethod === sel;
-        }
+        const selNorm = normalizeMethodCode(selectedMethod);
+        const entryNorm = normalizeMethodCode(entry.paymentMethod);
+        matchMethod =
+          entry.paymentMethod.toLowerCase() === selectedMethod.toLowerCase() ||
+          (selNorm !== '' && selNorm === entryNorm);
       }
 
       // 5. Fiscal Filter
@@ -806,6 +821,7 @@ Referencia:  ${reference}
     
     // Only take the last 15 days or entries with data to avoid cluttering
     chronological.forEach(entry => {
+      if (entry.type === 'income' && entry.category === 'Abono / Saldo a Favor Cliente') return;
       const dateStr = new Date(entry.timestamp).toLocaleDateString([], { month: 'short', day: 'numeric' });
       if (!dailyMap[dateStr]) {
         dailyMap[dateStr] = { date: dateStr, ingresos: 0, egresos: 0 };
@@ -1101,7 +1117,7 @@ Referencia:  ${reference}
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.setAttribute('href', url);
-      link.setAttribute('download', `Reporte_Contable_Excel_${restaurantName.replace(/\s+/g, '_')}_${new Date().toISOString().split('T')[0]}.csv`);
+      link.setAttribute('download', `Reporte_Contable_Excel_${restaurantName.replace(/\s+/g, '_')}_${getCaracasIsoDate()}.csv`);
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -1111,7 +1127,7 @@ Referencia:  ${reference}
 
       exportEntries.forEach((e) => {
         const d = new Date(e.timestamp);
-        const fechaStr = d.toISOString().split('T')[0];
+        const fechaStr = getCaracasIsoDate(e.timestamp);
         const horaStr = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
         const tipoStr = e.type.toUpperCase();
         const catStr = `"${e.category.replace(/"/g, '""')}"`;
@@ -1131,7 +1147,7 @@ Referencia:  ${reference}
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.setAttribute('href', url);
-      link.setAttribute('download', `Export_Contable_Sistemas_${new Date().toISOString().split('T')[0]}.csv`);
+      link.setAttribute('download', `Export_Contable_Sistemas_${getCaracasIsoDate()}.csv`);
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -1173,7 +1189,7 @@ Referencia:  ${reference}
         supplierName: '',
         amount: 0,
         description: '',
-        dueDate: new Date(Date.now() + 15 * 24 * 60 * 60 * 1000).toISOString().substring(0, 10),
+        dueDate: getCaracasIsoDate(Date.now() + 15 * 24 * 60 * 60 * 1000),
         isFiscal: false,
         fiscalInvoice: '',
         category: 'Insumos',
@@ -1690,19 +1706,20 @@ Referencia:  ${reference}
                     <option value="expense">🔴 Egresos</option>
                   </select>
 
-                  {/* Method Filter */}
+                  {/* Method Filter (Synced with registered payment methods + CRM Saldo a Favor) */}
                   <select
                     value={selectedMethod}
                     onChange={e => setSelectedMethod(e.target.value)}
                     className="bg-slate-50 border border-slate-100 rounded-xl py-2 px-3 text-xs font-bold text-slate-600 outline-none focus:border-black cursor-pointer"
                   >
                     <option value="all">💳 Todos los Métodos</option>
-                    <option value="cash">💵 Efectivo</option>
-                    <option value="pagomovil">📱 Pago Móvil</option>
-                    <option value="zelle">📧 Zelle</option>
-                    <option value="card">💳 Tarjeta de Débito/Crédito</option>
-                    <option value="bank_transfer">🏦 Transferencia Bancaria</option>
-                    <option value="pesos_cop">🇨🇴 Pesos Colombianos (COP)</option>
+                    {enabledFinancePaymentMethods.map((m: any) => (
+                      <option key={m.id} value={m.id}>
+                        {getPaymentMethodText(m.id)}
+                      </option>
+                    ))}
+                    <option value="saldo_favor">💰 Saldo a Favor (CRM)</option>
+                    <option value="abono_crm">📥 Abono Recibido (CRM)</option>
                   </select>
 
                   {/* Fiscal Filter */}
@@ -2787,20 +2804,20 @@ Referencia:  ${reference}
                   </div>
                   <div>
                     <label className="text-[10px] font-black uppercase text-slate-400 block mb-1">Método de Pago</label>
-                    <select
+                    <select 
                       name="paymentMethod"
                       value={formData.paymentMethod}
                       onChange={handleFormChange}
                       className="px-3 py-2.5 w-full bg-slate-50 border border-slate-100 rounded-xl text-xs outline-none focus:border-black font-bold cursor-pointer text-slate-700"
                     >
-                      <option value="cash">💵 Efectivo ({activeCurrency})</option>
-                      <option value="pagomovil">📱 Pago Móvil (Bs.)</option>
-                      <option value="zelle">📧 Zelle</option>
-                      <option value="card">💳 Punto / Tarjeta (Bs.)</option>
-                      <option value="efectivo_bs">🇻🇪 Efectivo Bolívares</option>
-                      <option value="bank_transfer">🏦 Transferencia Bancaria</option>
-                      <option value="binance">🪙 Binance / USDT</option>
-                      <option value="pesos_cop">🇨🇴 Pesos Colombianos (COP)</option>
+                      {enabledFinancePaymentMethods.map((m: any) => (
+                        <option key={m.id} value={m.id}>
+                          {getPaymentMethodText(m.id)}
+                        </option>
+                      ))}
+                      {!enabledFinancePaymentMethods.some((m: any) => m.id === formData.paymentMethod || normalizeMethodCode(m.id) === normalizeMethodCode(formData.paymentMethod)) && (
+                        <option value={formData.paymentMethod}>{getPaymentMethodText(formData.paymentMethod)}</option>
+                      )}
                     </select>
                   </div>
                 </div>

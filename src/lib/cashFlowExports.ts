@@ -1,5 +1,6 @@
 import { jsPDF } from 'jspdf';
 import { sanitizeCsvCell, formatBsPlain, formatFixedDot } from './seniatExports';
+import { getCaracasIsoDate } from './dateUtils';
 
 export type CashFlowLedgerRowType =
   | 'Cobro CxC'
@@ -117,7 +118,7 @@ export function exportCashFlowCsv(rows: CashFlowTableRow[], meta: CashFlowExport
 
   downloadFile(
     '\uFEFF' + lines.join('\r\n'),
-    `FLUJO_DE_CAJA_${meta.currencyMode}_${new Date().toISOString().slice(0, 10)}.csv`,
+    `FLUJO_DE_CAJA_${meta.currencyMode}_${getCaracasIsoDate()}.csv`,
     'text/csv;charset=utf-8;'
   );
 }
@@ -263,5 +264,5 @@ export function exportCashFlowPdf(rows: CashFlowTableRow[], meta: CashFlowExport
     doc.text(text, startX + colWidths[col] - 2.5, y + 6.5, { align: 'right' });
   });
 
-  doc.save(`FLUJO_DE_CAJA_${meta.currencyMode}_${new Date().toISOString().slice(0, 10)}.pdf`);
+  doc.save(`FLUJO_DE_CAJA_${meta.currencyMode}_${getCaracasIsoDate()}.pdf`);
 }

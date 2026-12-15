@@ -62,6 +62,19 @@ service cloud.firestore {
       allow read, write: if true;
     }
 
+    // Client Abono Ledger: Append-only customer credit ledger
+    match /client_abono_ledger/{ledgerId} {
+      allow read: if true;
+      allow create: if request.resource.data.amountUSD > 0 && request.resource.data.balanceAfterUSD >= 0;
+      allow update, delete: if false;
+    }
+
+    // Clients: ensure creditBalance cannot become negative
+    match /clients/{clientId} {
+      allow read, delete: if true;
+      allow create, update: if !('creditBalance' in request.resource.data) || request.resource.data.creditBalance >= 0;
+    }
+
     // All other collections fallback
     match /{document=**} {
       allow read, write: if true;
