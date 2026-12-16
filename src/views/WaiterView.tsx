@@ -1173,7 +1173,8 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
               entry.excludedIngredientIds || [],
               entry.selectedExtras || [],
               entry.selectedVariant?.id,
-              entry.selectedCustomOptions || []
+              entry.selectedCustomOptions || [],
+              { source: 'POS', sessionId: session.id, itemName: entry.item.name }
             );
             deductedNow = true;
           } catch (invErr) {

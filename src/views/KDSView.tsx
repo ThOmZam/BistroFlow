@@ -13,6 +13,7 @@ export default function KDSView({ currentUser }: { currentUser?: any }) {
   const { ingredients, settings, menu } = useRestaurantData();
   const [activeTab, setActiveTab] = useState<'pending' | 'history'>('pending');
   const [checkedItemIds, setCheckedItemIds] = useState<Record<string, boolean>>({});
+  const [processingTicketIds, setProcessingTicketIds] = useState<Record<string, boolean>>({});
 
   // Helper function to extract notes & excluded ingredients
   const getItemNotesAndExclusions = (item: any, ingredientsList: any[] = []) => {
@@ -179,11 +180,24 @@ export default function KDSView({ currentUser }: { currentUser?: any }) {
 
   // Direct 1-Click completion
   const markTicketReady = async (ticket: any) => {
+    if (!ticket?.id || processingTicketIds[ticket.id]) return;
+    setProcessingTicketIds(prev => ({ ...prev, [ticket.id]: true }));
     try {
-      const promises = ticket.items.map(async (item: any) => {
+      for (const item of ticket.items) {
         const orderRef = doc(db, item.path);
         if (!item.inventoryDeducted) {
-          await inventoryService.deductIngredients(item.menuItemId, item.quantity, item.excludedIngredientIds || [], item.extras || [], item.variantId, item.customOptions || []);
+          await inventoryService.deductIngredients(
+            item.menuItemId,
+            item.quantity,
+            item.excludedIngredientIds || [],
+            item.extras || [],
+            item.variantId,
+            item.customOptions || [],
+            {
+              source: 'KDS',
+              itemName: item.rawItemName || item.itemName || undefined
+            }
+          );
           await updateDoc(orderRef, { 
             status: 'ready', 
             readyAt: new Date().toISOString(),
@@ -195,8 +209,7 @@ export default function KDSView({ currentUser }: { currentUser?: any }) {
             readyAt: new Date().toISOString() 
           });
         }
-      });
-      await Promise.all(promises);
+      }
 
       // Log activity to trigger waiter real-time notifications
       const itemSummary = ticket.items.map((i: any) => `${i.quantity}x ${i.itemName}`).join(', ');
@@ -210,6 +223,12 @@ export default function KDSView({ currentUser }: { currentUser?: any }) {
       }).catch(() => {});
     } catch (err) {
       console.error(err);
+    } finally {
+      setProcessingTicketIds(prev => {
+        const next = { ...prev };
+        delete next[ticket.id];
+        return next;
+      });
     }
   };
 
@@ -593,10 +612,11 @@ export default function KDSView({ currentUser }: { currentUser?: any }) {
                       
                       <button
                         onClick={() => markTicketReady(ticket)}
-                        className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 sm:py-3 px-3 rounded-xl font-bold uppercase tracking-wider text-xs transition-all flex items-center justify-center gap-1.5 shadow-sm active:scale-95 cursor-pointer"
+                        disabled={Boolean(processingTicketIds[ticket.id])}
+                        className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 sm:py-3 px-3 rounded-xl font-bold uppercase tracking-wider text-xs transition-all flex items-center justify-center gap-1.5 shadow-sm active:scale-95 cursor-pointer disabled:opacity-50"
                       >
                         <CheckCircle2 size={16} />
-                        <span>¡LISTO PARA SERVIR! 🍳</span>
+                        <span>{processingTicketIds[ticket.id] ? 'PROCESANDO...' : '¡LISTO PARA SERVIR! 🍳'}</span>
                       </button>
                     </div>
                   </motion.div>

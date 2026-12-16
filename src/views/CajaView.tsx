@@ -1809,10 +1809,10 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
           const orderSnaps = await getDocs(ordersRef).catch(() => ({ docs: [] } as any));
           
           if (orderSnaps.docs && orderSnaps.docs.length > 0) {
-            const promises = orderSnaps.docs.map(async (orderDoc: any) => {
+            for (const orderDoc of orderSnaps.docs) {
               const oData = orderDoc.data();
               // Do not revert orders that were already prepared or delivered
-              if (oData.status === 'ready' || oData.status === 'delivered') return;
+              if (oData.status === 'ready' || oData.status === 'delivered') continue;
 
               let deductedNow = Boolean(oData.inventoryDeducted);
               if (isDirectPrint && !deductedNow && oData.menuItemId) {
@@ -1823,7 +1823,12 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                     oData.excludedIngredientIds || [],
                     oData.extras || [],
                     oData.variantId || undefined,
-                    oData.customOptions || []
+                    oData.customOptions || [],
+                    {
+                      source: 'Caja',
+                      sessionId: session.id,
+                      itemName: oData.rawItemName || oData.itemName || oData.name || undefined
+                    }
                   );
                   deductedNow = true;
                 } catch (invErr) {
@@ -1831,12 +1836,11 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                 }
               }
 
-              return updateDoc(doc(db, 'sessions', session.id, 'accounts', accId, 'orders', orderDoc.id), {
+              await updateDoc(doc(db, 'sessions', session.id, 'accounts', accId, 'orders', orderDoc.id), {
                 status: targetStatus,
                 ...(deductedNow ? { inventoryDeducted: true } : {})
               }).catch(() => {});
-            });
-            await Promise.all(promises);
+            }
 
             const itemsFromAcc = orderSnaps.docs.map((d: any) => {
               const data = d.data();

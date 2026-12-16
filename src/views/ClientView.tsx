@@ -998,7 +998,8 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                 entry.excludedIngredientIds || [],
                 entry.selectedExtras || [],
                 entry.selectedVariant?.id,
-                entry.selectedCustomOptions || []
+                entry.selectedCustomOptions || [],
+                { source: 'Portal QR', sessionId: sessionToUseId, itemName: entry.item.name }
               );
               deductedNow = true;
             } catch (invErr) {
