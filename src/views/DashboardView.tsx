@@ -160,13 +160,19 @@ export default function DashboardView({ currentUser, onViewChange }: { currentUs
       setChatsCount(snap.size);
     });
 
-    // Listen to pending kitchen orders
+    // Listen to active kitchen orders (pending, preparing, ready, enviado)
     const qKitchen = query(
       collectionGroup(db, 'orders'),
-      where('status', '==', 'pending')
+      where('status', 'in', ['pending', 'preparing', 'ready', 'enviado'])
     );
     const unsubKitchen = onSnapshot(qKitchen, (snap) => {
-      setKitchenOrders(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+      setKitchenOrders(
+        snap.docs.map(d => ({
+          id: d.id,
+          sessionId: d.ref.path.match(/sessions\/([^\/]+)/)?.[1] || null,
+          ...d.data()
+        }))
+      );
     }, (err) => {
       console.error('Error listening to kitchen orders in Dashboard:', err);
     });
@@ -1151,12 +1157,19 @@ export default function DashboardView({ currentUser, onViewChange }: { currentUs
                         </div>
                       )}
                       
-                      {widgetId === 'cocina' && (
+                      {widgetId === 'cocina' && (() => {
+                        const activeSessionIds = new Set(activeSessions.map(s => s.id));
+                        const liveKitchenCount = kitchenOrders.filter(
+                          o => o.status !== 'completed' && o.status !== 'delivered' && (!o.sessionId || activeSessionIds.has(o.sessionId))
+                        ).length;
+                        return (
                         <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-2xs h-full flex flex-col">
                           <div className="flex items-center justify-between mb-5">
                             <div>
                               <h3 className="font-extrabold text-base text-slate-900">Cocina</h3>
-                              <p className="text-slate-400 text-xs font-medium">Producción KDS</p>
+                              <p className="text-slate-400 text-xs font-medium">
+                                {(settings as any)?.kitchenMode === 'direct_print' ? 'Impresión Directa · Monitor KDS' : 'Producción KDS'}
+                              </p>
                             </div>
                             <div className="w-10 h-10 bg-rose-50 text-rose-600 border border-rose-100 rounded-xl flex items-center justify-center">
                               <Flame size={18} />
@@ -1166,22 +1179,23 @@ export default function DashboardView({ currentUser, onViewChange }: { currentUs
                           <div className="space-y-2.5 mb-6">
                             <div className="flex justify-between items-center bg-slate-50 p-3.5 rounded-xl border border-slate-100">
                               <span className="font-semibold text-slate-600 text-xs">Órdenes Activas</span>
-                              <span className="font-extrabold text-lg text-slate-900 tabular-nums">{kitchenOrders.filter(o => o.status !== 'completed').length}</span>
+                              <span className="font-extrabold text-lg text-slate-900 tabular-nums">{liveKitchenCount}</span>
                             </div>
                             <div className="flex justify-between items-center bg-slate-50 p-3.5 rounded-xl border border-slate-100">
                               <span className="font-semibold text-slate-600 text-xs">Estado General</span>
                               <span className={`font-bold text-[11px] px-2.5 py-0.5 rounded-lg border ${
-                                kitchenOrders.filter(o => o.status !== 'completed').length > 10
+                                liveKitchenCount > 10
                                   ? 'bg-rose-50 text-rose-700 border-rose-200'
                                   : 'bg-emerald-50 text-emerald-700 border-emerald-200'
                               }`}>
-                                {kitchenOrders.filter(o => o.status !== 'completed').length > 10 ? 'Alta Demanda' : 'Operativo'}
+                                {liveKitchenCount > 10 ? 'Alta Demanda' : 'Operativo'}
                               </span>
                             </div>
                           </div>
                           
                           <div className="mt-auto pt-3 border-t border-slate-100">
                             <button 
+                              type="button"
                               onClick={() => onViewChange('kitchen')}
                               className="w-full btn-brand py-2.5 px-4 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer"
                             >
@@ -1190,7 +1204,8 @@ export default function DashboardView({ currentUser, onViewChange }: { currentUs
                             </button>
                           </div>
                         </div>
-                      )}
+                        );
+                      })()}
                       
                       {widgetId === 'chat' && (
                         <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-2xs h-full flex flex-col">

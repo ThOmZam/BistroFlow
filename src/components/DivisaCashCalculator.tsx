@@ -350,14 +350,6 @@ export const VueltoDeliverySelector: React.FC<VueltoDeliverySelectorProps> = ({
     }
   }, [showAccountPicker, changeMethod, matchingAccounts, selectedChangeAccountId]);
 
-  if (changeUSD <= 0.005) {
-    return (
-      <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 text-center text-xs text-emerald-900 font-extrabold">
-        ✓ Pago Exacto — No requiere entregar vuelto
-      </div>
-    );
-  }
-
   const bankSuggestions = useMemo(() => {
     const list = new Set<string>();
     if (businessDefaultBank) list.add(businessDefaultBank);
@@ -367,6 +359,14 @@ export const VueltoDeliverySelector: React.FC<VueltoDeliverySelectorProps> = ({
     VE_BANKS_SUGGESTIONS.forEach(b => list.add(b));
     return Array.from(list);
   }, [businessDefaultBank, activeAccounts]);
+
+  if (changeUSD <= 0.005) {
+    return (
+      <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 text-center text-xs text-emerald-900 font-extrabold">
+        ✓ Pago Exacto — No requiere entregar vuelto
+      </div>
+    );
+  }
 
   const isCrossCurrency =
     changeMethod !== 'abono_cliente' &&
@@ -655,6 +655,8 @@ export interface DivisaCashCalculatorProps {
   abonoClientName?: string;
   onRequestSelectAbonoClient?: () => void;
   businessDefaultBank?: string;
+  igtfUSD?: number;
+  baseTotalUSD?: number;
 }
 
 export const DivisaCashCalculator: React.FC<DivisaCashCalculatorProps> = ({
@@ -687,7 +689,9 @@ export const DivisaCashCalculator: React.FC<DivisaCashCalculatorProps> = ({
   abonoClientId = '',
   abonoClientName = '',
   onRequestSelectAbonoClient,
-  businessDefaultBank
+  businessDefaultBank,
+  igtfUSD = 0,
+  baseTotalUSD
 }) => {
   const { activeCurrency, currencySymbol, copRate, formatPrice, formatBs, formatCOP } = useCurrency();
   const safeRate = currentRateBs > 0 ? currentRateBs : 1;
@@ -734,12 +738,19 @@ export const DivisaCashCalculator: React.FC<DivisaCashCalculatorProps> = ({
       {/* Bill summary vs Rate */}
       <div className="grid grid-cols-2 gap-2 sm:gap-3 text-xs">
         <div className="bg-white/90 p-3 rounded-xl border border-emerald-100 shadow-2xs">
-          <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block">Total de la Cuenta</span>
+          <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block">
+            {igtfUSD > 0 ? 'Total con IGTF (3%)' : 'Total de la Cuenta'}
+          </span>
           <span className="font-black text-sm text-slate-900 font-mono">{formatPrice(totalUSD)} {activeCurrency}</span>
+          {igtfUSD > 0 && baseTotalUSD !== undefined && (
+            <span className="text-[10px] text-emerald-700 font-bold block mt-0.5 font-mono">
+              Base {formatPrice(baseTotalUSD)} + IGTF {formatPrice(igtfUSD)}
+            </span>
+          )}
         </div>
         <div className="bg-white/90 p-3 rounded-xl border border-emerald-100 shadow-2xs">
           <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block">Total en Bolívares ({safeRate.toFixed(2)} Bs/{currencySymbol})</span>
-          <span className="font-black text-sm text-emerald-700 font-mono">{formatBs(totalUSD)}</span>
+          <span className="font-black text-sm text-emerald-700 font-mono">{formatBs(totalUSD * safeRate)}</span>
         </div>
       </div>
 

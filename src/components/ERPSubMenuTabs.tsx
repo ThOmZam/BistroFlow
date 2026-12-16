@@ -24,9 +24,9 @@ export default function ERPSubMenuTabs({
 }: ERPSubMenuTabsProps) {
   return (
     <div
-      className={`w-full bg-white border border-slate-200/80 rounded-2xl p-1.5 shadow-2xs flex items-center justify-between gap-2 shrink-0 ${className}`}
+      className={`w-full bg-white border border-slate-200/80 rounded-2xl p-1.5 shadow-2xs flex flex-wrap items-center justify-between gap-2 shrink-0 ${className}`}
     >
-      <div className="flex items-center gap-1 overflow-x-auto no-scrollbar flex-1 min-w-0">
+      <div className="flex flex-wrap items-center gap-1 flex-1 min-w-0">
         {tabs.map((tab) => {
           const isActive = activeId === tab.id;
           return (

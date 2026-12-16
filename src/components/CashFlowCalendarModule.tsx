@@ -717,6 +717,8 @@ export default function CashFlowCalendarModule({
           description: `Pago a Proveedor: ${liveBill.supplierName || 'Proveedor'} - ${liveBill.description || ''}`,
           timestamp: nowIso,
           isFiscal,
+          supplierBillId: item.billRecord.id,
+          supplierName: liveBill.supplierName || 'Proveedor',
           fiscalInvoice: liveBill.fiscalInvoice || '',
           taxRate: taxRateValue,
           taxAmount: calculatedTaxAmount,
@@ -1626,7 +1628,15 @@ export default function CashFlowCalendarModule({
 
             <button
               type="button"
-              onClick={() => exportCashFlowCsv(cashFlowTableRows, exportMeta)}
+              onClick={() => {
+                try {
+                  exportCashFlowCsv(cashFlowTableRows, exportMeta);
+                  notify('success', 'CSV de Flujo de Caja descargado.');
+                } catch (err) {
+                  console.error('Error exporting Cash Flow CSV:', err);
+                  notify('error', 'No se pudo generar el archivo CSV.');
+                }
+              }}
               className="px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
             >
               <Download size={14} />
@@ -1634,7 +1644,15 @@ export default function CashFlowCalendarModule({
             </button>
             <button
               type="button"
-              onClick={() => exportCashFlowPdf(cashFlowTableRows, exportMeta)}
+              onClick={() => {
+                try {
+                  const filename = exportCashFlowPdf(cashFlowTableRows, exportMeta);
+                  notify('success', `PDF generado y descargado (${filename}).`);
+                } catch (err) {
+                  console.error('Error exporting Cash Flow PDF:', err);
+                  notify('error', 'No se pudo generar el PDF de Flujo de Caja.');
+                }
+              }}
               className="px-3.5 py-2 btn-brand rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
             >
               <Printer size={14} />
@@ -1646,10 +1664,11 @@ export default function CashFlowCalendarModule({
         {/* Visual ComposedChart (Bars for Entradas vs Salidas + Line for Saldo Acumulado) */}
         <div className="bg-slate-50/70 border border-slate-200/70 rounded-2xl p-4">
           <SafeChartContainer className="h-[300px] w-full min-w-0">
-            <ComposedChart data={projectionChartData} margin={{ top: 10, right: 16, left: 4, bottom: 5 }}>
+            <ComposedChart data={projectionChartData} margin={{ top: 10, right: 20, left: 16, bottom: 5 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
               <XAxis dataKey="label" tick={{ fontSize: 10, fill: '#64748b' }} />
               <YAxis
+                width={currencyMode === 'VES' ? 105 : 74}
                 tick={{ fontSize: 10, fill: '#64748b' }}
                 tickFormatter={val =>
                   currencyMode === 'VES'

@@ -76,6 +76,7 @@ import {
   type VueltoDetails
 } from '../lib/vueltoHelper';
 import { findAccountsForMethod, normalizeMethodCode } from '../lib/financeAccounts';
+import { formatTableLabel } from '../lib/tableUtils';
 import ThermalReceiptTicket, { ThermalReceiptData } from '../components/ThermalReceiptTicket';
 
 export default function CajaView({ currentUser, onViewChange }: { currentUser?: any; onViewChange?: (view: string) => void }) {
@@ -874,6 +875,10 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
   const [cajaChangeMethodName, setCajaChangeMethodName] = useState<string>('');
   const [cajaUseClientAbono, setCajaUseClientAbono] = useState<boolean>(false);
   const [cajaAppliedAbonoInput, setCajaAppliedAbonoInput] = useState<string>('');
+  const [cajaIncludeService, setCajaIncludeService] = useState<boolean>(true);
+  const [cajaIncludeIgtf, setCajaIncludeIgtf] = useState<boolean>(true);
+  const [cajaCreditAddress, setCajaCreditAddress] = useState<string>('');
+  const [cajaCreditEmail, setCajaCreditEmail] = useState<string>('');
   const [isSubmittingCajaPayment, setIsSubmittingCajaPayment] = useState<boolean>(false);
 
   const [viewingCompletedSession, setViewingCompletedSession] = useState<any | null>(null);
@@ -910,11 +915,11 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
     const tableLabel = isDelivery
       ? undefined
       : matchedTable
-        ? `Mesa ${matchedTable.number}`
+        ? formatTableLabel(matchedTable.number)
         : session.tableName
-          ? session.tableName
+          ? formatTableLabel(session.tableName)
           : session.tableNumber
-            ? `Mesa ${session.tableNumber}`
+            ? formatTableLabel(session.tableNumber)
             : undefined;
 
     const crmClient = session.clientId ? clientsList.find((c: any) => c.id === session.clientId) : null;
@@ -1251,27 +1256,51 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
     };
   }, [cajaPayingSession]);
 
-  const cajaPayingTotalUSD = useMemo(() => {
-    if (!cajaPayingSession) return 0;
-    let base = 0;
-    if (cajaPayingOrders && cajaPayingOrders.length > 0) {
-      base = cajaPayingOrders.reduce((sum, o) => sum + ((Number(o?.price) || 0) * (Number(o?.quantity) || 1)), 0);
-    } else {
-      base = Number(cajaPayingSession.totalAmount) || Number(cajaPayingSession.pendingPayment?.totalUSD) || 0;
+  const serviceChargePercent = Number((settings as any)?.defaultTipPercent ?? 10) || 10;
+  const isCajaServiceEligible = Boolean(
+    cajaPayingSession &&
+    !isDeliverySession(cajaPayingSession) &&
+    (settings as any)?.serviceChargeEnabled !== false &&
+    (settings as any)?.suggestedTipsEnabled !== false
+  );
+
+  const cajaPayingBreakdown = useMemo(() => {
+    if (!cajaPayingSession) {
+      return { itemsSubtotal: 0, deliveryFee: 0, couponDiscount: 0, serviceUSD: 0, totalUSD: 0 };
     }
-    if (cajaPayingSession.deliveryFee && !cajaPayingOrders.some(o => o?.isDeliveryFee)) {
-      base += Number(cajaPayingSession.deliveryFee) || 0;
-    }
+    const itemsSubtotal = cajaPayingOrders && cajaPayingOrders.length > 0
+      ? cajaPayingOrders.reduce((sum, o) => sum + ((Number(o?.price) || 0) * (Number(o?.quantity) || 1)), 0)
+      : (Number(cajaPayingSession.totalAmount) || Number(cajaPayingSession.pendingPayment?.totalUSD) || 0);
+
+    const deliveryFee = cajaPayingSession.deliveryFee && !cajaPayingOrders.some(o => o?.isDeliveryFee)
+      ? Number(cajaPayingSession.deliveryFee) || 0
+      : 0;
+
+    let couponDiscount = 0;
     if (cajaAppliedCoupon) {
       if (cajaAppliedCoupon.discountType === 'percentage') {
-        const disc = (base * (Number(cajaAppliedCoupon.discountValue) || 0)) / 100;
-        base = Math.max(0, base - disc);
+        couponDiscount = (itemsSubtotal * (Number(cajaAppliedCoupon.discountValue) || 0)) / 100;
       } else {
-        base = Math.max(0, base - (Number(cajaAppliedCoupon.discountValue) || 0));
+        couponDiscount = Number(cajaAppliedCoupon.discountValue) || 0;
       }
+      couponDiscount = Math.min(itemsSubtotal, Math.max(0, couponDiscount));
     }
-    return Number.isFinite(base) ? Math.max(0, base) : 0;
-  }, [cajaPayingSession, cajaPayingOrders, cajaAppliedCoupon]);
+
+    const subtotalAfterDiscount = Math.max(0, itemsSubtotal - couponDiscount);
+    const serviceUSD = (isCajaServiceEligible && cajaIncludeService)
+      ? Number((subtotalAfterDiscount * (serviceChargePercent / 100)).toFixed(2))
+      : 0;
+    const totalUSD = Number((subtotalAfterDiscount + deliveryFee + serviceUSD).toFixed(2));
+    return {
+      itemsSubtotal,
+      deliveryFee,
+      couponDiscount,
+      serviceUSD,
+      totalUSD: Number.isFinite(totalUSD) ? Math.max(0, totalUSD) : 0
+    };
+  }, [cajaPayingSession, cajaPayingOrders, cajaAppliedCoupon, isCajaServiceEligible, cajaIncludeService, serviceChargePercent]);
+
+  const cajaPayingTotalUSD = cajaPayingBreakdown.totalUSD;
 
   const activeFinanceAccounts = useMemo(
     () => (financeAccounts || []).filter(a => a.isActive !== false),
@@ -1281,11 +1310,16 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
   const availableCajaPaymentMethods = useMemo(() => {
     const rawList =
       Array.isArray((settings as any)?.paymentMethodsList) && (settings as any).paymentMethodsList.length > 0
-        ? (settings as any).paymentMethodsList
-        : DEFAULT_PAYMENT_METHODS;
+        ? [...(settings as any).paymentMethodsList]
+        : [...DEFAULT_PAYMENT_METHODS];
+    const creditAllowed = settings?.creditEnabled !== false;
+    if (creditAllowed && !rawList.some((m: any) => m.id === 'credito' || normalizeMethodCode(m.id) === 'credito')) {
+      const creditDef = DEFAULT_PAYMENT_METHODS.find(m => m.id === 'credito');
+      if (creditDef) rawList.push({ ...creditDef, enabled: true });
+    }
     return rawList.filter((m: any) => {
+      if (m.id === 'credito' || normalizeMethodCode(m.id) === 'credito') return creditAllowed;
       if (m.enabled === false) return false;
-      if (m.id === 'credito') return settings?.creditEnabled === true;
       return true;
     });
   }, [settings]);
@@ -1364,11 +1398,15 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
     setCajaCouponError(null);
     setCajaUseClientAbono(false);
     setCajaAppliedAbonoInput('');
+    setCajaIncludeService(!isDeliverySession(session) && (settings as any)?.serviceChargeEnabled !== false && (settings as any)?.suggestedTipsEnabled !== false);
+    setCajaIncludeIgtf((settings as any)?.igtfEnabled !== false);
     setCajaCrmMode(session.clientId ? 'existing' : 'none');
     setCajaSelectedClientId(session.clientId || '');
     setCajaNewClientName('');
     setCajaNewClientPhone('');
     setCajaNewClientCedula('');
+    setCajaCreditAddress('');
+    setCajaCreditEmail('');
   };
   
   // Image viewer modal state
@@ -1990,12 +2028,13 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
       return;
     }
 
+    const isCreditSelected = cajaPaymentMethod === 'credito' || normalizeMethodCode(cajaPaymentMethod) === 'credito';
     const totalUSD = cajaPayingTotalUSD;
     const selectedCrmObj = (cajaCrmMode === 'existing' && cajaSelectedClientId)
       ? clientsList.find(c => c.id === cajaSelectedClientId)
       : null;
     const availAbono = Math.max(0, Number(selectedCrmObj?.creditBalance || 0));
-    const appliedAbonoUSD = (cajaUseClientAbono && selectedCrmObj && availAbono > 0 && cajaPaymentMethod !== 'credito')
+    const appliedAbonoUSD = (cajaUseClientAbono && selectedCrmObj && availAbono > 0 && !isCreditSelected)
       ? Math.min(availAbono, totalUSD, Math.max(0, Number(cajaAppliedAbonoInput) || 0))
       : 0;
     const remainingToPayUSD = Math.max(0, Number((totalUSD - appliedAbonoUSD).toFixed(2)));
@@ -2003,7 +2042,26 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
 
     const normCajaMethod = normalizeMethodCode(cajaPaymentMethod);
     const configuredMethod = availableCajaPaymentMethods.find((m: any) => m.id === cajaPaymentMethod);
-    const isDigital = !isFullAbonoCoverage && (configuredMethod
+
+    // Compute 3% IGTF for foreign currency cash payments (Divisa)
+    const isCashDivisaIgtf = !isFullAbonoCoverage && !isCreditSelected && normCajaMethod === 'cash' && cajaIncludeIgtf && (settings as any)?.igtfEnabled !== false;
+    const igtfAmountUSD = isCashDivisaIgtf ? Number((remainingToPayUSD * 0.03).toFixed(2)) : 0;
+    const totalDueWithIgtfUSD = Number((remainingToPayUSD + igtfAmountUSD).toFixed(2));
+
+    if (isCreditSelected) {
+      const hasExisting = cajaCrmMode === 'existing' && Boolean(selectedCrmObj);
+      const hasNew = cajaCrmMode === 'new' && Boolean(cajaNewClientName.trim() && cajaNewClientPhone.trim() && cajaNewClientCedula.trim());
+      if (!hasExisting && !hasNew) {
+        alert('Para otorgar un Crédito (CxC), selecciona un cliente registrado en "Elegir CRM" o completa Nombre, Teléfono y Cédula en "Nuevo Cliente".');
+        return;
+      }
+      if (hasExisting && (!selectedCrmObj.name && !selectedCrmObj.nombre)) {
+        alert('El cliente seleccionado no tiene un nombre válido en el CRM.');
+        return;
+      }
+    }
+
+    const isDigital = !isFullAbonoCoverage && !isCreditSelected && (configuredMethod
       ? configuredMethod.requiresReference
       : (normCajaMethod === 'pago_movil' || normCajaMethod === 'punto' || normCajaMethod === 'zelle' || normCajaMethod === 'bank_transfer'));
     if (isDigital && !cajaPaymentRef.trim()) {
@@ -2021,44 +2079,168 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
       const payerName = cajaCrmMode === 'new' && cajaNewClientName.trim()
         ? cajaNewClientName.trim()
         : cajaCrmMode === 'existing' && cajaSelectedClientId
-          ? (clientsList.find(c => c.id === cajaSelectedClientId)?.name || cajaPayingSession.customerName || 'Cliente')
+          ? (clientsList.find(c => c.id === cajaSelectedClientId)?.name || clientsList.find(c => c.id === cajaSelectedClientId)?.nombre || cajaPayingSession.customerName || 'Cliente')
           : (cajaPayingSession.customerName || cajaPayingSession.accounts?.[0]?.name || 'Cliente');
 
-      const totalBs = remainingToPayUSD * exchangeRate;
-      const isCopPayment = cajaPaymentCurrency === 'COP' || normCajaMethod === 'pesos_cop' || configuredMethod?.currency === 'COP';
-      const amountCOP = isCopPayment ? Math.round(toCOP(remainingToPayUSD)) : undefined;
+      const totalBs = totalDueWithIgtfUSD * exchangeRate;
+      const isCopPayment = !isCreditSelected && (cajaPaymentCurrency === 'COP' || normCajaMethod === 'pesos_cop' || configuredMethod?.currency === 'COP');
+      const amountCOP = isCopPayment ? Math.round(toCOP(totalDueWithIgtfUSD)) : undefined;
 
       const recUsdNum = Number(cajaCashReceivedUSD) || 0;
       const recBsNum = Number(cajaCashReceivedBs) || 0;
       const recCopNum = Math.round(Number(cajaCashReceivedCOP) || 0);
 
-      if (!isFullAbonoCoverage && normCajaMethod === 'cash' && recUsdNum > 0 && recUsdNum < remainingToPayUSD - 0.01) {
-        alert(`El efectivo recibido (${formatPrice(recUsdNum)}) es menor al monto a cobrar (${formatPrice(remainingToPayUSD)}).`);
+      if (!isFullAbonoCoverage && !isCreditSelected && normCajaMethod === 'cash' && recUsdNum > 0 && recUsdNum < totalDueWithIgtfUSD - 0.01) {
+        alert(`El efectivo recibido (${formatPrice(recUsdNum)}) es menor al monto total a cobrar (${formatPrice(totalDueWithIgtfUSD)}).`);
         setIsSubmittingCajaPayment(false);
         return;
       }
-      if (!isFullAbonoCoverage && normCajaMethod === 'efectivo_bs' && recBsNum > 0 && recBsNum < totalBs - 0.5) {
+      if (!isFullAbonoCoverage && !isCreditSelected && normCajaMethod === 'efectivo_bs' && recBsNum > 0 && recBsNum < totalBs - 0.5) {
         alert(`El efectivo Bs. recibido (Bs. ${recBsNum.toFixed(2)}) es menor al monto a cobrar (Bs. ${totalBs.toFixed(2)}).`);
         setIsSubmittingCajaPayment(false);
         return;
       }
-      if (!isFullAbonoCoverage && isCopPayment && recCopNum > 0 && recCopNum < Math.round(toCOP(remainingToPayUSD)) - 50) {
-        alert(`El monto COP recibido (${formatCOP(recCopNum)}) es menor al monto a cobrar (${formatCOP(toCOP(remainingToPayUSD))}).`);
+      if (!isFullAbonoCoverage && !isCreditSelected && isCopPayment && recCopNum > 0 && recCopNum < Math.round(toCOP(totalDueWithIgtfUSD)) - 50) {
+        alert(`El monto COP recibido (${formatCOP(recCopNum)}) es menor al monto a cobrar (${formatCOP(toCOP(totalDueWithIgtfUSD))}).`);
         setIsSubmittingCajaPayment(false);
         return;
       }
 
       const rawExcessUSD =
-        normCajaMethod === 'cash' && recUsdNum > remainingToPayUSD + 0.005
-          ? recUsdNum - remainingToPayUSD
-          : normCajaMethod === 'efectivo_bs' && recBsNum > totalBs + 0.5
+        !isCreditSelected && normCajaMethod === 'cash' && recUsdNum > totalDueWithIgtfUSD + 0.005
+          ? recUsdNum - totalDueWithIgtfUSD
+          : !isCreditSelected && normCajaMethod === 'efectivo_bs' && recBsNum > totalBs + 0.5
             ? (recBsNum - totalBs) / (exchangeRate > 0 ? exchangeRate : 1)
-            : isCopPayment && recCopNum > Math.round(toCOP(remainingToPayUSD)) + 50
-              ? (recCopNum - Math.round(toCOP(remainingToPayUSD))) / (copRate > 0 ? copRate : 4000)
+            : !isCreditSelected && isCopPayment && recCopNum > Math.round(toCOP(totalDueWithIgtfUSD)) + 50
+              ? (recCopNum - Math.round(toCOP(totalDueWithIgtfUSD))) / (copRate > 0 ? copRate : 4000)
               : 0;
 
-      // Resolve or create CRM client BEFORE buildVueltoDetails so abono_cliente always gets a valid clientId
+      // Resolve or create CRM client BEFORE buildVueltoDetails or Credit processing
       let finalClientId = cajaSelectedClientId || cajaPayingSession.clientId || null;
+      if (isCreditSelected) {
+        const creditClientPayload = {
+          clientId: cajaCrmMode === 'existing' ? (cajaSelectedClientId || undefined) : undefined,
+          nombre: cajaCrmMode === 'existing' && selectedCrmObj ? (selectedCrmObj.name || selectedCrmObj.nombre || payerName) : cajaNewClientName.trim(),
+          tlf: (cajaCrmMode === 'existing' && selectedCrmObj ? selectedCrmObj.phone : cajaNewClientPhone.trim()) || '',
+          cedula: (cajaCrmMode === 'existing' && selectedCrmObj ? selectedCrmObj.cedula : cajaNewClientCedula.trim()) || '',
+          direccion: (cajaCrmMode === 'existing' && selectedCrmObj ? selectedCrmObj.address : cajaCreditAddress.trim()) || '',
+          email: (cajaCrmMode === 'existing' && selectedCrmObj ? selectedCrmObj.correo : cajaCreditEmail.trim()) || ''
+        };
+
+        const canApproveCreditDirectly = currentUser?.role === 'admin' || (settings as any)?.allowCashierCreditApproval !== false;
+        if (!canApproveCreditDirectly) {
+          await updateDoc(doc(db, 'sessions', cajaPayingSession.id), {
+            paymentStatus: 'pending_credit_approval',
+            customerName: creditClientPayload.nombre,
+            customerPhone: creditClientPayload.tlf,
+            customerCedula: creditClientPayload.cedula,
+            ...(creditClientPayload.clientId ? { clientId: creditClientPayload.clientId } : {}),
+            totalAmount: totalUSD,
+            pendingPayment: {
+              accountId: 'default',
+              method: 'credito',
+              totalUSD,
+              totalBs: totalUSD * exchangeRate,
+              tipUSD: cajaPayingBreakdown.serviceUSD,
+              timestamp: new Date().toISOString(),
+              creditClient: creditClientPayload
+            }
+          });
+          await logAction('finance', reviewerName, 'Solicitó crédito desde Caja', `${isDelivery ? 'Delivery' : formatTableLabel(cajaPayingSession.tableNumber || cajaPayingSession.tableId)} - Cliente: ${creditClientPayload.nombre} - ${formatPrice(totalUSD)}`);
+          playSuccessSound();
+          showToast('ℹ️ Solicitud de crédito enviada a aprobación de Administrador.');
+          setCajaPayingSession(null);
+          setIsSubmittingCajaPayment(false);
+          return;
+        }
+
+        const updatedClientId = await processClientCreditDebt(creditClientPayload, remainingToPayUSD);
+        if (updatedClientId) {
+          finalClientId = updatedClientId;
+        }
+
+        const accounts = cajaPayingSession.accounts || [{ id: 'default', name: 'Cuenta 1' }];
+        const paidAccounts = accounts.map((a: any) => ({ ...a, status: 'paid' }));
+
+        await updateDoc(doc(db, 'sessions', cajaPayingSession.id), {
+          status: 'completed',
+          paymentStatus: 'validated',
+          paymentMethod: 'credito',
+          paymentReference: 'CREDITO-CRM',
+          customerName: creditClientPayload.nombre,
+          customerPhone: creditClientPayload.tlf,
+          customerCedula: creditClientPayload.cedula,
+          clientId: finalClientId,
+          accounts: paidAccounts,
+          totalAmount: totalUSD,
+          payment: {
+            method: 'credito',
+            reference: 'CREDITO-CRM',
+            currency: 'USD',
+            totalUSD,
+            totalBs: totalUSD * exchangeRate,
+            tipUSD: cajaPayingBreakdown.serviceUSD,
+            timestamp: new Date().toISOString(),
+            approvedBy: reviewerName,
+            creditClient: { ...creditClientPayload, clientId: finalClientId }
+          }
+        });
+
+        if (!isDelivery && cajaPayingSession.tableId) {
+          const matchingTables = tables.filter(t => t.id === cajaPayingSession.tableId || String(t.number) === String(cajaPayingSession.tableNumber));
+          for (const mt of matchingTables) {
+            await updateDoc(doc(db, 'tables', mt.id), { status: 'free' }).catch(() => {});
+          }
+          await updateDoc(doc(db, 'tables', cajaPayingSession.tableId), { status: 'free' }).catch(() => {});
+        }
+
+        for (const acc of accounts) {
+          const oRef = collection(db, 'sessions', cajaPayingSession.id, 'accounts', acc.id || 'default', 'orders');
+          const oSnap = await getDocs(oRef).catch(() => ({ docs: [] } as any));
+          if (oSnap.docs?.length) {
+            await Promise.all(
+              oSnap.docs.map((od: any) =>
+                updateDoc(doc(db, 'sessions', cajaPayingSession.id, 'accounts', acc.id || 'default', 'orders', od.id), { status: 'delivered' }).catch(() => {})
+              )
+            );
+          }
+        }
+
+        await logAction('finance', reviewerName, 'Crédito otorgado desde Caja (CxC)', `Cliente: ${creditClientPayload.nombre} - Monto: ${formatPrice(remainingToPayUSD)}`);
+        playCashSound();
+        showToast(`✅ Crédito aprobado por ${formatPrice(remainingToPayUSD)} cargado a CxC de ${creditClientPayload.nombre}.`);
+        const completedCreditSession = {
+          ...cajaPayingSession,
+          status: 'completed',
+          paymentStatus: 'validated',
+          paymentMethod: 'credito',
+          paymentReference: 'CREDITO-CRM',
+          customerName: creditClientPayload.nombre,
+          customerCedula: creditClientPayload.cedula,
+          clientId: finalClientId,
+          accounts: paidAccounts,
+          totalAmount: totalUSD,
+          payment: {
+            method: 'credito',
+            reference: 'CREDITO-CRM',
+            currency: 'USD',
+            totalUSD,
+            totalBs: totalUSD * exchangeRate,
+            tipUSD: cajaPayingBreakdown.serviceUSD,
+            timestamp: new Date().toISOString(),
+            approvedBy: reviewerName,
+            creditClient: { ...creditClientPayload, clientId: finalClientId }
+          }
+        };
+        setCajaPayingSession(null);
+        if (viewingDeliveryOrder?.id === cajaPayingSession.id) {
+          setViewingDeliveryOrder(null);
+        }
+        openReceiptTicketForSession(completedCreditSession);
+        setIsSubmittingCajaPayment(false);
+        return;
+      }
+
       if (cajaCrmMode === 'new' && cajaNewClientName.trim()) {
         try {
           const clientRef = await addDoc(collection(db, 'clients'), {
@@ -2091,7 +2273,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
         ? buildVueltoDetails({
             paymentMethod: normCajaMethod,
             methodCurrency: isCopPayment ? 'COP' : cajaPaymentCurrency,
-            totalUSD: remainingToPayUSD,
+            totalUSD: totalDueWithIgtfUSD,
             cashReceivedUSD: recUsdNum,
             cashReceivedBs: recBsNum,
             cashReceivedCOP: recCopNum,
@@ -2120,7 +2302,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
 
       const targetLabelForVuelto = isDelivery
         ? `Delivery (${payerName})`
-        : `Mesa ${cajaPayingSession.tableNumber || cajaPayingSession.tableId} (${payerName})`;
+        : `${formatTableLabel(cajaPayingSession.tableNumber || cajaPayingSession.tableId)} (${payerName})`;
 
       // 1. If CRM Saldo a Favor was applied, deduct atomically & record 'saldo_favor' transaction
       if (appliedAbonoUSD > 0 && finalClientId) {
@@ -2163,6 +2345,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
           shiftName: shiftName,
           amount: remainingToPayUSD,
           amountCents: Math.round(remainingToPayUSD * 100),
+          ...(igtfAmountUSD > 0 ? { igtfAmount: igtfAmountUSD, totalWithIgtfUSD: totalDueWithIgtfUSD } : {}),
           ...(normCajaMethod === 'efectivo_bs' ? { amountBs: Number(totalBs.toFixed(2)) } : {}),
           method: cajaPaymentMethod,
           currency: isCopPayment ? 'COP' : cajaPaymentCurrency,
@@ -2182,7 +2365,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
             txId: cajaTxRef.id,
             sessionId: cajaPayingSession.id,
             paymentMethod: cajaPaymentMethod,
-            totalUSD: remainingToPayUSD,
+            totalUSD: totalDueWithIgtfUSD,
             vuelto: cajaVuelto,
             shiftId,
             registeredBy: reviewerName,
@@ -2217,8 +2400,10 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
           ...(recAccObj && !isFullAbonoCoverage ? { receivedFinanceAccountId: recAccObj.id, receivedFinanceAccountName: recAccObj.name } : {}),
           ...(cajaVuelto ? { ...cajaVuelto } : {}),
           ...(appliedAbonoUSD > 0 ? { abonoAppliedUSD: Number(appliedAbonoUSD.toFixed(2)), abonoClientName: payerName } : {}),
+          ...(igtfAmountUSD > 0 ? { igtfUSD: igtfAmountUSD } : {}),
           totalUSD: totalUSD,
           totalBs: totalUSD * exchangeRate,
+          tipUSD: cajaPayingBreakdown.serviceUSD,
           timestamp: new Date().toISOString(),
           approvedBy: reviewerName
         }
@@ -2233,13 +2418,13 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
         await updateDoc(doc(db, 'tables', cajaPayingSession.tableId), { status: 'free' }).catch(() => {});
       }
 
-      // If delivery: mark orders as delivered
-      if (isDelivery) {
-        const ordersRef = collection(db, 'sessions', cajaPayingSession.id, 'accounts', 'default', 'orders');
+      // Mark orders as delivered across ALL accounts (prevents stale KDS 'ready' banners in POS!)
+      for (const acc of accounts) {
+        const ordersRef = collection(db, 'sessions', cajaPayingSession.id, 'accounts', acc.id || 'default', 'orders');
         const orderSnaps = await getDocs(ordersRef).catch(() => ({ docs: [] } as any));
         if (orderSnaps.docs && orderSnaps.docs.length > 0) {
           const promises = orderSnaps.docs.map((orderDoc: any) => {
-            return updateDoc(doc(db, 'sessions', cajaPayingSession.id, 'accounts', 'default', 'orders', orderDoc.id), {
+            return updateDoc(doc(db, 'sessions', cajaPayingSession.id, 'accounts', acc.id || 'default', 'orders', orderDoc.id), {
               status: 'delivered'
             }).catch(() => {});
           });
@@ -2248,12 +2433,12 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
       }
 
       // Log action in audit bitácora
-      const targetLabel = isDelivery ? 'Delivery / Pick Up' : `Mesa ${cajaPayingSession.tableNumber || cajaPayingSession.tableId}`;
+      const targetLabel = isDelivery ? 'Delivery / Pick Up' : formatTableLabel(cajaPayingSession.tableNumber || cajaPayingSession.tableId);
       await logAction(
         'finance',
         reviewerName,
         `Cobro y Cierre en Caja (${targetLabel})`,
-        `Turno: ${shiftName} - Cliente: ${payerName} - Total: ${formatPrice(totalUSD)} ${activeCurrency} (${effectiveMethodForSession.toUpperCase()})`
+        `Turno: ${shiftName} - Cliente: ${payerName} - Total: ${formatPrice(totalDueWithIgtfUSD)} ${activeCurrency} (${effectiveMethodForSession.toUpperCase()})`
       );
 
       const completedPaidSession = {
@@ -2275,15 +2460,17 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
           ...(recAccObj && !isFullAbonoCoverage ? { receivedFinanceAccountId: recAccObj.id, receivedFinanceAccountName: recAccObj.name } : {}),
           ...(cajaVuelto ? { ...cajaVuelto } : {}),
           ...(appliedAbonoUSD > 0 ? { abonoAppliedUSD: Number(appliedAbonoUSD.toFixed(2)), abonoClientName: payerName } : {}),
+          ...(igtfAmountUSD > 0 ? { igtfUSD: igtfAmountUSD } : {}),
           totalUSD: totalUSD,
           totalBs: totalUSD * exchangeRate,
+          tipUSD: cajaPayingBreakdown.serviceUSD,
           timestamp: new Date().toISOString(),
           approvedBy: reviewerName
         }
       };
 
       playCashSound();
-      showToast(`✅ Pago de ${formatPrice(totalUSD)} procesado y ${isDelivery ? 'pedido entregado' : 'mesa liberada'}.`);
+      showToast(`✅ Pago de ${formatPrice(totalDueWithIgtfUSD)} procesado y ${isDelivery ? 'pedido entregado' : 'mesa liberada'}.`);
       setCajaPayingSession(null);
       if (viewingDeliveryOrder?.id === cajaPayingSession.id) {
         setViewingDeliveryOrder(null);
@@ -2353,7 +2540,8 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
         isOpeningShiftModalOpen ||
         isCashMovementModalOpen ||
         (isClosingShiftModalOpen && activeShift) ||
-        viewingShiftDetails
+        viewingShiftDetails ||
+        transferSession
       ) && (
         <>
       <ERPPageHeader
@@ -3033,8 +3221,14 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                       const totalUSD = session.totalAmount || session.payment?.totalUSD || session.pendingPayment?.totalUSD || 0;
                       const totalBs = totalUSD * exchangeRate;
                       const orderNum = session.orderNumber || session.id.slice(-4).toUpperCase();
-                      const paymentMethodStr = session.payment?.method || session.pendingPayment?.method || session.paymentMethod || 'Pago';
+                      const paymentMethodStr = session.payment?.method || session.pendingPayment?.method || session.paymentMethod || 'por_cobrar';
                       const paymentRefStr = session.payment?.reference || session.pendingPayment?.reference || session.paymentReference || '';
+                      const isPorCobrar = !isValidated && !isPending && (
+                        String(paymentMethodStr).toLowerCase() === 'por_cobrar' ||
+                        !session.paymentStatus ||
+                        session.paymentStatus === 'unpaid' ||
+                        session.paymentStatus === 'pending'
+                      );
 
                       return (
                         <div
@@ -3042,14 +3236,16 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                           className={`bg-white rounded-2xl p-5 border shadow-sm transition-all flex flex-col justify-between gap-4 relative overflow-hidden ${
                             isPending 
                               ? 'border-amber-300 ring-2 ring-amber-100' 
-                              : isValidated && !isCompleted
-                                ? 'border-emerald-200'
-                                : 'border-slate-100 opacity-90'
+                              : isPorCobrar
+                                ? 'border-amber-200'
+                                : isValidated && !isCompleted
+                                  ? 'border-emerald-200'
+                                  : 'border-slate-100 opacity-90'
                           }`}
                         >
                           {/* Top indicator stripe */}
                           <div className={`absolute top-0 left-0 right-0 h-1.5 ${
-                            isPending ? 'bg-amber-500' : isCompleted ? 'bg-slate-300' : 'bg-emerald-500'
+                            isPending || isPorCobrar ? 'bg-amber-500' : isCompleted ? 'bg-slate-300' : 'bg-emerald-500'
                           }`} />
 
                           <div className="space-y-3">
@@ -3075,9 +3271,13 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                                   <span className="text-[10px] font-black bg-slate-100 text-slate-700 px-2 py-0.5 rounded-full flex items-center gap-1">
                                     <CheckCircle2 size={11} className="text-slate-500" /> Entregado
                                   </span>
-                                ) : (
+                                ) : isValidated ? (
                                   <span className="text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-300 px-2 py-0.5 rounded-full flex items-center gap-1">
                                     <CheckCircle2 size={11} className="text-emerald-600" /> Pago Validado
+                                  </span>
+                                ) : (
+                                  <span className="text-[10px] font-black bg-amber-100 text-amber-900 border border-amber-300 px-2 py-0.5 rounded-full flex items-center gap-1">
+                                    <Clock size={11} /> Por Cobrar
                                   </span>
                                 )}
                               </div>
@@ -4399,8 +4599,16 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                     <Clock size={16} className="text-amber-500" />
                     <span className="text-xs font-bold text-slate-700">Estado del Pedido:</span>
                   </div>
-                  <span className="text-xs bg-amber-100 text-amber-800 font-extrabold px-3 py-1 rounded-xl uppercase tracking-wider">
-                    {viewingDeliveryOrder.paymentStatus === 'validated' ? 'Pago Validado' : 'Esperando Pago/Validación'}
+                  <span className={`text-xs font-extrabold px-3 py-1 rounded-xl uppercase tracking-wider ${
+                    viewingDeliveryOrder.paymentStatus === 'validated'
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : 'bg-amber-100 text-amber-800'
+                  }`}>
+                    {viewingDeliveryOrder.paymentStatus === 'validated'
+                      ? 'Pago Validado'
+                      : String(viewingDeliveryOrder.paymentMethod || '').toLowerCase() === 'por_cobrar'
+                        ? 'Por Cobrar al Entregar'
+                        : 'Esperando Pago/Validación'}
                   </span>
                 </div>
 
@@ -4468,27 +4676,42 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                       </div>
                     ))}
 
+                    {Number(viewingDeliveryOrder.deliveryFee || 0) > 0 && !deliveryOrders.some(o => o?.isDeliveryFee) && (
+                      <div className="flex justify-between items-center text-xs pt-2 border-t border-slate-200/50 text-amber-800 font-bold">
+                        <span>🛵 Costo de Envío {viewingDeliveryOrder.deliveryZoneName ? `(${viewingDeliveryOrder.deliveryZoneName})` : ''}</span>
+                        <span className="font-mono">+${Number(viewingDeliveryOrder.deliveryFee).toFixed(2)}</span>
+                      </div>
+                    )}
+
                     {deliveryOrders.length === 0 && (
                       <p className="text-xs text-slate-400 italic text-center py-2">Sin productos agregados todavía.</p>
                     )}
 
                     {/* Total info */}
-                    {deliveryOrders.length > 0 && (
+                    {(deliveryOrders.length > 0 || Number(viewingDeliveryOrder.totalAmount || 0) > 0) && (() => {
+                      const itemsSub = deliveryOrders.reduce((sum, o) => sum + ((Number(o.price) || 0) * (Number(o.quantity) || 1)), 0);
+                      const fee = Number(viewingDeliveryOrder.deliveryFee || 0);
+                      const hasFeeRow = deliveryOrders.some(o => o?.isDeliveryFee);
+                      const computedDelTotal = itemsSub > 0
+                        ? itemsSub + (hasFeeRow ? 0 : fee)
+                        : Number(viewingDeliveryOrder.totalAmount || 0);
+                      return (
                       <div className="pt-4 border-t border-slate-200 flex justify-between items-end">
                         <div>
                           <span className="text-[9px] text-slate-400 uppercase font-black block">Total del Pedido</span>
                           <span className="text-xl font-light text-slate-900">
-                            ${deliveryOrders.reduce((sum, o) => sum + (o.price * o.quantity), 0).toFixed(2)}
+                            ${computedDelTotal.toFixed(2)}
                           </span>
                         </div>
                         <div className="text-right">
                           <span className="text-[9px] text-slate-400 uppercase font-black block">En Bolívares</span>
                           <span className="text-sm font-bold text-slate-700">
-                            Bs. {(deliveryOrders.reduce((sum, o) => sum + (o.price * o.quantity), 0) * exchangeRate).toFixed(2)}
+                            Bs. {(computedDelTotal * exchangeRate).toFixed(2)}
                           </span>
                         </div>
                       </div>
-                    )}
+                      );
+                    })()}
                   </div>
                 </div>
 
@@ -4664,6 +4887,12 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                   {/* LEFT COLUMN: Hero card, Coupon, Payment Methods */}
                   <div className="space-y-5">
                     {/* Dark Hero Card */}
+                    {(() => {
+                      const normMethodHero = normalizeMethodCode(cajaPaymentMethod);
+                      const isCashIgtfHero = normMethodHero === 'cash' && cajaIncludeIgtf && (settings as any)?.igtfEnabled !== false;
+                      const igtfHeroUSD = isCashIgtfHero ? Number((cajaPayingTotalUSD * 0.03).toFixed(2)) : 0;
+                      const heroGrandTotalUSD = Number((cajaPayingTotalUSD + igtfHeroUSD).toFixed(2));
+                      return (
                     <div className="bg-[#0B1523] text-white rounded-3xl p-6 shadow-xl relative overflow-hidden">
                       <div className="absolute top-0 right-0 w-48 h-48 bg-indigo-500/10 rounded-full blur-2xl pointer-events-none" />
 
@@ -4676,13 +4905,65 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                         </span>
                       </div>
 
-                      <div className="mb-5 relative z-10">
+                      <div className="mb-4 relative z-10">
                         <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block mb-1">
-                          MONTO TOTAL ({activeCurrency})
+                          {igtfHeroUSD > 0 ? `TOTAL CON IGTF 3% (${activeCurrency})` : `MONTO TOTAL (${activeCurrency})`}
                         </span>
                         <div className="text-4xl sm:text-5xl font-black text-white tracking-tight">
-                          {formatPrice(cajaPayingTotalUSD)}
+                          {formatPrice(heroGrandTotalUSD)}
                         </div>
+                      </div>
+
+                      {/* Breakdown rows: Subtotal, Delivery, 10% Servicio, 3% IGTF */}
+                      <div className="mb-4 space-y-1.5 text-xs bg-white/5 border border-white/10 rounded-2xl p-3 relative z-10">
+                        <div className="flex justify-between text-slate-300">
+                          <span>Consumo / Subtotal</span>
+                          <span className="font-mono font-bold">{formatPrice(cajaPayingBreakdown.itemsSubtotal)}</span>
+                        </div>
+                        {cajaPayingBreakdown.deliveryFee > 0 && (
+                          <div className="flex justify-between text-amber-300">
+                            <span>Envío / Delivery</span>
+                            <span className="font-mono font-bold">+{formatPrice(cajaPayingBreakdown.deliveryFee)}</span>
+                          </div>
+                        )}
+                        {cajaPayingBreakdown.couponDiscount > 0 && (
+                          <div className="flex justify-between text-emerald-300">
+                            <span>Cupón Descuento</span>
+                            <span className="font-mono font-bold">-{formatPrice(cajaPayingBreakdown.couponDiscount)}</span>
+                          </div>
+                        )}
+                        {isCajaServiceEligible && (
+                          <div className="flex items-center justify-between pt-1 border-t border-white/10">
+                            <label className="flex items-center gap-2 cursor-pointer text-slate-200 font-bold">
+                              <input
+                                type="checkbox"
+                                checked={cajaIncludeService}
+                                onChange={(e) => setCajaIncludeService(e.target.checked)}
+                                className="w-3.5 h-3.5 rounded accent-emerald-500 cursor-pointer"
+                              />
+                              <span>Servicio ({serviceChargePercent}%)</span>
+                            </label>
+                            <span className="font-mono font-bold text-slate-100">
+                              {cajaIncludeService ? `+${formatPrice(cajaPayingBreakdown.serviceUSD)}` : formatPrice(0)}
+                            </span>
+                          </div>
+                        )}
+                        {normMethodHero === 'cash' && (settings as any)?.igtfEnabled !== false && (
+                          <div className="flex items-center justify-between pt-1 border-t border-white/10">
+                            <label className="flex items-center gap-2 cursor-pointer text-amber-200 font-bold">
+                              <input
+                                type="checkbox"
+                                checked={cajaIncludeIgtf}
+                                onChange={(e) => setCajaIncludeIgtf(e.target.checked)}
+                                className="w-3.5 h-3.5 rounded accent-amber-400 cursor-pointer"
+                              />
+                              <span>IGTF Divisas (3%)</span>
+                            </label>
+                            <span className="font-mono font-bold text-amber-300">
+                              +{formatPrice(igtfHeroUSD)}
+                            </span>
+                          </div>
+                        )}
                       </div>
 
                       <div className="bg-[#142338] border border-slate-700/60 rounded-2xl p-4 flex items-center justify-between relative z-10">
@@ -4691,7 +4972,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                             EQUIVALENTE BOLÍVARES (VES)
                           </span>
                           <span className="text-2xl font-black text-emerald-400 font-mono">
-                            Bs. {(cajaPayingTotalUSD * exchangeRate).toFixed(2)}
+                            Bs. {(heroGrandTotalUSD * exchangeRate).toFixed(2)}
                           </span>
                         </div>
                         <Receipt size={26} className="text-slate-500 shrink-0" />
@@ -4704,13 +4985,15 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                               EQUIVALENTE PESOS (COP) • 1 {currencySymbol} = {copRate.toLocaleString('es-CO')} COP
                             </span>
                             <span className="text-xl font-black text-amber-300 font-mono">
-                              {formatCOP(toCOP(cajaPayingTotalUSD))}
+                              {formatCOP(toCOP(heroGrandTotalUSD))}
                             </span>
                           </div>
                           <span className="text-xl">🇨🇴</span>
                         </div>
                       )}
                     </div>
+                      );
+                    })()}
 
                     {/* Coupon Box */}
                     <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-xs space-y-2.5">
@@ -5157,9 +5440,16 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                               })()}
 
                               {/* Cash Calculator if divisa / cash (USD/EUR/USDT) */}
-                              {normCajaMethod === 'cash' && !isCopSelected && (
+                              {normCajaMethod === 'cash' && !isCopSelected && (() => {
+                                const igtfDueUSD = cajaIncludeIgtf && (settings as any)?.igtfEnabled !== false
+                                  ? Number((dueAfterCajaAbono * 0.03).toFixed(2))
+                                  : 0;
+                                const totalCashWithIgtfUSD = Number((dueAfterCajaAbono + igtfDueUSD).toFixed(2));
+                                return (
                                 <DivisaCashCalculator
-                                  totalUSD={dueAfterCajaAbono}
+                                  totalUSD={totalCashWithIgtfUSD}
+                                  baseTotalUSD={dueAfterCajaAbono}
+                                  igtfUSD={igtfDueUSD}
                                   currentRateBs={exchangeRate}
                                   cashReceivedUSD={Number(cajaCashReceivedUSD) || 0}
                                   onChangeCashReceivedUSD={(val) => setCajaCashReceivedUSD(val > 0 ? String(val) : '')}
@@ -5192,7 +5482,8 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                                   onRequestSelectAbonoClient={() => setCajaCrmMode('existing')}
                                   businessDefaultBank={settings?.pagoMovilBanco}
                                 />
-                              )}
+                                );
+                              })()}
 
                               {/* Cash Calculator if Efectivo Bs */}
                               {normCajaMethod === 'efectivo_bs' && (() => {
@@ -5324,13 +5615,27 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                             </div>
                           )}
 
+                          {/* Credit CxC Banner when Crédito is selected */}
+                          {cajaPaymentMethod === 'credito' && (
+                            <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 space-y-1.5 text-xs text-amber-950">
+                              <span className="font-black uppercase tracking-wider block">
+                                📋 Crédito / Cuenta por Cobrar (CxC)
+                              </span>
+                              <p className="text-[11px] font-medium text-amber-900">
+                                El monto total (<strong>{formatPrice(cajaPayingTotalUSD)}</strong>) se cargará a la deuda del cliente en el módulo de <strong>Cuentas por Cobrar (CxC)</strong> y CRM. Selecciona un cliente o registra uno nuevo abajo (Nombre, Teléfono y Cédula obligatorios).
+                              </p>
+                            </div>
+                          )}
+
                           {/* 3. CRM Client Control Box */}
                           <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs space-y-3">
                             <div className="flex items-center justify-between">
                               <span className="text-[11px] font-black uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
                                 <User size={13} /> Control de Cliente (CRM)
                               </span>
-                              <span className="text-[10px] font-bold text-slate-400 uppercase">(Opcional)</span>
+                              <span className={`text-[10px] font-bold uppercase ${cajaPaymentMethod === 'credito' ? 'text-rose-600' : 'text-slate-400'}`}>
+                                {cajaPaymentMethod === 'credito' ? '(Obligatorio)' : '(Opcional)'}
+                              </span>
                             </div>
 
                             {/* 3 Pills */}
@@ -5339,7 +5644,9 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                                 { id: 'none', label: 'Sin Registro' },
                                 { id: 'existing', label: 'Elegir CRM' },
                                 { id: 'new', label: 'Nuevo Cliente' }
-                              ].map(mode => (
+                              ]
+                                .filter(m => !(cajaPaymentMethod === 'credito' && m.id === 'none'))
+                                .map(mode => (
                                 <button
                                   key={mode.id}
                                   type="button"
@@ -5497,9 +5804,11 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                                 <span>
                                   {isFullCajaAbono
                                     ? `Confirmar con Saldo a Favor (${formatPrice(cajaPayingTotalUSD)})`
-                                    : appliedCajaAbono > 0
-                                      ? `Confirmar Pago (Cobrar ${formatPrice(dueAfterCajaAbono)})`
-                                      : `Confirmar Pago (${formatPrice(cajaPayingTotalUSD)})`}
+                                    : cajaPaymentMethod === 'credito'
+                                      ? `Confirmar Crédito CxC (${formatPrice(cajaPayingTotalUSD)})`
+                                      : appliedCajaAbono > 0
+                                        ? `Confirmar Pago (Cobrar ${formatPrice(dueAfterCajaAbono)})`
+                                        : `Confirmar Pago (${formatPrice(cajaPayingTotalUSD + (normCajaMethod === 'cash' && cajaIncludeIgtf && (settings as any)?.igtfEnabled !== false ? Number((cajaPayingTotalUSD * 0.03).toFixed(2)) : 0))})`}
                                 </span>
                               </>
                             )}
@@ -5510,6 +5819,152 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                   </div>
                 </div>
               </div>
+        </motion.div>
+      )}
+
+      {/* TRANSFER / MERGE TABLE INLINE VIEW */}
+      {transferSession && !viewingReceiptImage && !viewingTicketData && !isLoadingTicket && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-5 max-w-2xl mx-auto w-full"
+        >
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setTransferSession(null)}
+                disabled={isTransferring}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold transition-colors cursor-pointer"
+              >
+                <ArrowLeft size={14} /> Volver a Caja
+              </button>
+              <div>
+                <h3 className="text-base sm:text-lg font-black text-slate-900">
+                  Mover o Unir Mesa ({formatTableLabel(transferSession.tableNumber || transferSession.tableId)})
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Cliente: {transferSession.customerName || transferSession.accounts?.[0]?.name || 'Comensal'} · Total: {formatPrice(Number(transferSession.totalAmount || 0))}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-6 space-y-5">
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setTransferActionType('move');
+                  setTargetTableId('');
+                }}
+                className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
+                  transferActionType === 'move'
+                    ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
+                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                <span className="font-black text-xs block">🔄 Mover a Mesa Libre</span>
+                <span className={`text-[10px] block mt-0.5 ${transferActionType === 'move' ? 'text-slate-300' : 'text-slate-500'}`}>
+                  Cambia la comanda completa a otra mesa disponible.
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setTransferActionType('merge');
+                  setTargetTableId('');
+                }}
+                className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
+                  transferActionType === 'merge'
+                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                <span className="font-black text-xs block">🤝 Unir con Mesa Ocupada</span>
+                <span className={`text-[10px] block mt-0.5 ${transferActionType === 'merge' ? 'text-indigo-100' : 'text-slate-500'}`}>
+                  Fusiona pedidos y saldos dentro de otra mesa abierta.
+                </span>
+              </button>
+            </div>
+
+            {(() => {
+              const occupiedTableIds = new Set(
+                activeSessions
+                  .filter(s => s.id !== transferSession.id && !isDeliverySession(s))
+                  .map(s => s.tableId)
+              );
+              const candidateTables = tables.filter(t => {
+                if (t.id === transferSession.tableId) return false;
+                const isOccupied = occupiedTableIds.has(t.id);
+                return transferActionType === 'move' ? !isOccupied : isOccupied;
+              });
+
+              return (
+                <div className="space-y-3">
+                  <label className="text-xs font-black uppercase tracking-wider text-slate-500 block">
+                    {transferActionType === 'move' ? 'Seleccionar Mesa Destino (Libre)' : 'Seleccionar Mesa Ocupada para Fusionar'}
+                  </label>
+                  {candidateTables.length === 0 ? (
+                    <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-800">
+                      {transferActionType === 'move'
+                        ? 'No hay otras mesas libres en este momento.'
+                        : 'No hay otras mesas abiertas en sala para fusionar.'}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                      {candidateTables.map(t => {
+                        const targetSess = activeSessions.find(s => s.id !== transferSession.id && s.tableId === t.id);
+                        const isSelected = targetTableId === t.id;
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => setTargetTableId(t.id)}
+                            className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                              isSelected
+                                ? 'bg-indigo-50 border-indigo-600 ring-2 ring-indigo-500/20 text-indigo-950'
+                                : 'bg-slate-50 border-slate-200 hover:bg-slate-100 text-slate-800'
+                            }`}
+                          >
+                            <span className="font-black text-sm block">{formatTableLabel(t.number)}</span>
+                            <span className="text-[10px] font-semibold text-slate-500 block truncate">
+                              {targetSess
+                                ? `${targetSess.customerName || 'Ocupada'} (${formatPrice(Number(targetSess.totalAmount || 0))})`
+                                : `Libre · Cap. ${t.capacity}`}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div className="flex gap-3 pt-3 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => setTransferSession(null)}
+                      disabled={isTransferring}
+                      className="flex-1 py-3 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-xs cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleExecuteTableTransfer}
+                      disabled={!targetTableId || isTransferring}
+                      className="flex-1 py-3 px-4 btn-brand rounded-xl font-black text-xs cursor-pointer disabled:opacity-40"
+                    >
+                      {isTransferring
+                        ? 'Transfiriendo...'
+                        : transferActionType === 'move'
+                          ? 'Confirmar Cambio de Mesa'
+                          : 'Confirmar Fusión de Mesas'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
         </motion.div>
       )}
 
@@ -6695,7 +7150,9 @@ function CajaTableSessionCard({ session, tables, exchangeRate, onViewDelivery, o
   }
 
   const table = tables.find(t => t.id === session.tableId);
-  const tableName = table ? `MESA ${table.number.toString().padStart(2, '0')}` : 'MESA';
+  const tableName = table
+    ? formatTableLabel(table.number, { uppercase: true, padZero: true })
+    : formatTableLabel(session.tableNumber || session.tableId, { uppercase: true });
   
   const accounts = session.accounts || [{ id: 'default', name: 'Cuenta 1', status: 'active' }];
   

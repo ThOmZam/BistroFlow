@@ -38,7 +38,8 @@ import {
   ShieldCheck,
   Printer,
   List,
-  LayoutGrid
+  LayoutGrid,
+  ArrowRightLeft
 } from 'lucide-react';
 import { collection, addDoc, serverTimestamp, doc, updateDoc, onSnapshot, getDocs, collectionGroup, query, where, getDoc, deleteDoc } from 'firebase/firestore';
 import { logAction } from '../lib/logger';
@@ -64,6 +65,7 @@ import {
   findAccountsForMethod,
   normalizeMethodCode
 } from '../lib/financeAccounts';
+import { formatTableLabel, stripMesaPrefix, getMenuCategoryFallbackImage } from '../lib/tableUtils';
 import ThermalReceiptTicket, { ThermalReceiptData } from '../components/ThermalReceiptTicket';
 
 export default function WaiterView({ currentUser }: { currentUser?: any }) {
@@ -134,6 +136,10 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
   const [activeAccountId, setActiveAccountId] = useState('default');
   const [activeOrders, setActiveOrders] = useState<any[]>([]);
   const [readyOrdersList, setReadyOrdersList] = useState<any[]>([]);
+  const [posTransferSession, setPosTransferSession] = useState<any | null>(null);
+  const [posTargetTableId, setPosTargetTableId] = useState<string>('');
+  const [posTransferAction, setPosTransferAction] = useState<'move' | 'merge'>('move');
+  const [isPosTransferring, setIsPosTransferring] = useState(false);
   const [isSubmittingPayment, setIsSubmittingPayment] = useState(false);
   const [activeShift, setActiveShift] = useState<any | null>(null);
   const [menuSearch, setMenuSearch] = useState('');
@@ -335,8 +341,12 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
     const tableLabel = isDel
       ? undefined
       : matchedTable
-        ? `Mesa ${matchedTable.number}`
-        : session.tableName || (session.tableNumber ? `Mesa ${session.tableNumber}` : undefined);
+        ? formatTableLabel(matchedTable.number)
+        : session.tableName
+          ? formatTableLabel(session.tableName)
+          : session.tableNumber
+            ? formatTableLabel(session.tableNumber)
+            : undefined;
 
     const crmClient = session.clientId ? clients.find((c: any) => c.id === session.clientId) : null;
     const isCredit = !isPreBill && (session.payment?.method || session.paymentMethod) === 'credito';
@@ -472,9 +482,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
 
   const openPreBillTicket = (session: any) => {
     if (!session || !selectedTable) return;
-    const isDel = isPosDeliverySession(session);
-    const feeToAdd = isDel && !activeOrders.some(o => o?.isDeliveryFee) ? Number(session.deliveryFee || 0) : 0;
-    const preBillTotal = Number((finalTotal + feeToAdd).toFixed(2));
+    const preBillTotal = Number(finalTotal.toFixed(2));
     const preBillSession = {
       ...session,
       _accountId: activeAccountId
@@ -500,6 +508,14 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
     return () => unsub();
   }, []);
 
+  const activeReadyOrders = useMemo(() => {
+    const activeIds = new Set(activeSessions.map(s => s.id));
+    return readyOrdersList.filter(o => {
+      const m = o.docRefPath?.match(/sessions\/([^/]+)/);
+      return m ? activeIds.has(m[1]) : false;
+    });
+  }, [readyOrdersList, activeSessions]);
+
   // CRM Clients state
   const [clients, setClients] = useState<any[]>([]);
 
@@ -522,7 +538,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
     if (tableFilter === 'occupied') return t.status === 'occupied';
     if (tableFilter === 'ready') {
       const session = activeSessions.find(s => s.tableId === t.id);
-      return session && readyOrdersList.some(o => o.docRefPath?.includes(`/sessions/${session.id}/`));
+      return session && activeReadyOrders.some(o => o.docRefPath?.includes(`/sessions/${session.id}/`));
     }
     return true;
   });
@@ -560,8 +576,21 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
       s.tableId === `mesa-${tblNum}`
     );
 
-    // 2. Mark all matching sessions as completed
+    // 2. Mark all matching sessions as completed & mark kitchen orders as delivered
     for (const s of matchingSessions) {
+      const accs = s.accounts || [{ id: 'default', name: 'Cuenta 1', status: 'active' }];
+      for (const acc of accs) {
+        try {
+          const oSnap = await getDocs(collection(db, 'sessions', s.id, 'accounts', acc.id || 'default', 'orders'));
+          await Promise.all(
+            oSnap.docs
+              .filter(d => d.data().status !== 'delivered' && d.data().status !== 'cancelled')
+              .map(d => updateDoc(doc(db, 'sessions', s.id, 'accounts', acc.id || 'default', 'orders', d.id), { status: 'delivered' }))
+          );
+        } catch (err) {
+          console.warn('Error marking freed table orders delivered:', err);
+        }
+      }
       await updateDoc(doc(db, 'sessions', s.id), { 
         status: 'completed',
         paymentStatus: 'validated'
@@ -577,11 +606,94 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
 
     // Write audit log
     const waiterName = currentUser?.name || localStorage.getItem('demo_user_name') || 'Mesero';
-    await logAction('order', waiterName, 'Liberó y cerró mesa', `Mesa ${tblNum}`);
+    await logAction('order', waiterName, 'Liberó y cerró mesa', formatTableLabel(tblNum));
 
     playSuccessSound();
     setSelectedTable(null);
-    alert(`⚡ Mesa ${tblNum} liberada y cerrada exitosamente.`);
+    alert(`⚡ ${formatTableLabel(tblNum)} liberada y cerrada exitosamente.`);
+  };
+
+  const handlePosExecuteTableTransfer = async () => {
+    if (!posTransferSession || !posTargetTableId) return;
+    const targetTable = tables.find(t => t.id === posTargetTableId || String(t.number) === String(posTargetTableId));
+    if (!targetTable) return;
+
+    const sourceTableId = posTransferSession.tableId;
+    const sourceTable = tables.find(t => t.id === sourceTableId || String(t.number) === String(sourceTableId) || String(t.number) === String(posTransferSession.tableNumber));
+
+    setIsPosTransferring(true);
+    try {
+      if (posTransferAction === 'move') {
+        await updateDoc(doc(db, 'sessions', posTransferSession.id), {
+          tableId: targetTable.id,
+          tableNumber: targetTable.number
+        });
+        await updateDoc(doc(db, 'tables', targetTable.id), { status: 'occupied' }).catch(() => {});
+        const otherOnSource = activeSessions.filter(s => s.id !== posTransferSession.id && (s.tableId === sourceTableId || String(s.tableNumber) === String(sourceTable?.number)));
+        if (otherOnSource.length === 0 && sourceTable) {
+          await updateDoc(doc(db, 'tables', sourceTable.id), { status: 'free' }).catch(() => {});
+        }
+        await logAction('order', currentUser?.name || 'Mesero', 'Movió Mesa (POS)', `Movió comanda de ${formatTableLabel(posTransferSession.tableNumber || posTransferSession.tableId)} a ${formatTableLabel(targetTable.number)}`);
+        playSuccessSound();
+        setSelectedTable({ ...targetTable, status: 'occupied' });
+        setPosTransferSession(null);
+        alert(`⚡ Comanda movida exitosamente a ${formatTableLabel(targetTable.number)}.`);
+      } else {
+        const existingTargetSession = activeSessions.find(s => s.id !== posTransferSession.id && (s.tableId === targetTable.id || String(s.tableNumber) === String(targetTable.number)));
+        if (existingTargetSession) {
+          const sourceAccounts = posTransferSession.accounts || [{ id: 'default', name: 'Cuenta 1', status: 'active' }];
+          const targetAccounts = existingTargetSession.accounts || [{ id: 'default', name: 'Cuenta 1', status: 'active' }];
+          for (const sAcc of sourceAccounts) {
+            const sourceOrdersSnap = await getDocs(collection(db, 'sessions', posTransferSession.id, 'accounts', sAcc.id, 'orders'));
+            const targetAccId = targetAccounts.find((ta: any) => ta.name === sAcc.name)?.id || targetAccounts[0]?.id || 'default';
+            for (const orderDoc of sourceOrdersSnap.docs) {
+              const orderData = orderDoc.data();
+              await addDoc(collection(db, 'sessions', existingTargetSession.id, 'accounts', targetAccId, 'orders'), {
+                ...orderData,
+                transferredFromSessionId: posTransferSession.id
+              });
+              await deleteDoc(doc(db, 'sessions', posTransferSession.id, 'accounts', sAcc.id, 'orders', orderDoc.id)).catch(() => {});
+            }
+          }
+          const mergedAccounts = [...targetAccounts];
+          for (const sAcc of sourceAccounts) {
+            if (!mergedAccounts.some((ta: any) => ta.id === sAcc.id || ta.name === sAcc.name)) {
+              mergedAccounts.push(sAcc);
+            }
+          }
+          await updateDoc(doc(db, 'sessions', existingTargetSession.id), {
+            accounts: mergedAccounts,
+            totalAmount: (existingTargetSession.totalAmount || 0) + (posTransferSession.totalAmount || 0)
+          });
+          await deleteDoc(doc(db, 'sessions', posTransferSession.id));
+          if (sourceTable) {
+            const otherOnSource = activeSessions.filter(s => s.id !== posTransferSession.id && (s.tableId === sourceTableId || String(s.tableNumber) === String(sourceTable?.number)));
+            if (otherOnSource.length <= 1) {
+              await updateDoc(doc(db, 'tables', sourceTable.id), { status: 'free' }).catch(() => {});
+            }
+          }
+          await updateDoc(doc(db, 'tables', targetTable.id), { status: 'occupied' }).catch(() => {});
+          await logAction('order', currentUser?.name || 'Mesero', 'Unió Mesas (POS)', `Unió ${formatTableLabel(posTransferSession.tableNumber || posTransferSession.tableId)} con ${formatTableLabel(targetTable.number)}`);
+          playSuccessSound();
+          setSelectedTable({ ...targetTable, status: 'occupied' });
+          setPosTransferSession(null);
+          alert(`🤝 Mesas unidas exitosamente en ${formatTableLabel(targetTable.number)}.`);
+        } else {
+          await updateDoc(doc(db, 'sessions', posTransferSession.id), { tableId: targetTable.id, tableNumber: targetTable.number });
+          await updateDoc(doc(db, 'tables', targetTable.id), { status: 'occupied' }).catch(() => {});
+          if (sourceTable) await updateDoc(doc(db, 'tables', sourceTable.id), { status: 'free' }).catch(() => {});
+          playSuccessSound();
+          setSelectedTable({ ...targetTable, status: 'occupied' });
+          setPosTransferSession(null);
+        }
+      }
+    } catch (err) {
+      console.error('Error in POS transfer/merge:', err);
+      playErrorSound();
+      alert('Error al transferir o unir la mesa.');
+    } finally {
+      setIsPosTransferring(false);
+    }
   };
 
   React.useEffect(() => {
@@ -1163,11 +1275,17 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
   const [paymentRef, setPaymentRef] = useState('');
 
   const availablePaymentMethods = useMemo(() => {
-    const list: PaymentMethodItem[] = (settings?.paymentMethodsList && Array.isArray(settings.paymentMethodsList) && settings.paymentMethodsList.length > 0)
+    const rawList: PaymentMethodItem[] = (settings?.paymentMethodsList && Array.isArray(settings.paymentMethodsList) && settings.paymentMethodsList.length > 0)
       ? settings.paymentMethodsList
       : DEFAULT_PAYMENT_METHODS;
-    
-    const isCreditActive = settings?.creditEnabled === true;
+    const list: PaymentMethodItem[] = rawList.some(m => m.id === 'credito')
+      ? rawList
+      : [
+          ...rawList,
+          { id: 'credito', name: 'Crédito / Fiado', currency: 'USD', enabled: true, requiresReference: false, type: 'credito' }
+        ];
+
+    const isCreditActive = settings?.creditEnabled !== false;
 
     return list.filter(m => {
       if (!m.enabled) return false;
@@ -1177,7 +1295,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
   }, [settings?.paymentMethodsList, settings?.creditEnabled]);
 
   useEffect(() => {
-    if (paymentMethod === 'credito' && settings?.creditEnabled !== true) {
+    if (paymentMethod === 'credito' && settings?.creditEnabled === false) {
       const fallback = availablePaymentMethods[0]?.id || 'pago_movil';
       setPaymentMethod(fallback);
     }
@@ -1187,6 +1305,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
   const [currentMixtoCurrency, setCurrentMixtoCurrency] = useState('Bs');
   const [currentMixedAmount, setCurrentMixedAmount] = useState('');
   const [includeTip, setIncludeTip] = useState(true);
+  const [includeIgtf, setIncludeIgtf] = useState(true);
 
   // Divisa / Cash Calculator & Treasury Traceability State
   const [cashReceivedUSD, setCashReceivedUSD] = useState<number>(0);
@@ -1627,8 +1746,13 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
       const appliedAbonoUSD = (useClientAbono && selectedCrmObj && availableAbonoCredit > 0 && paymentMethod !== 'credito' && paymentMethod !== 'mixto')
         ? Math.min(availableAbonoCredit, finalTotal, Math.max(0, Number(appliedAbonoInput) || 0))
         : 0;
-      const remainingToPayUSD = Math.max(0, Number((finalTotal - appliedAbonoUSD).toFixed(2)));
-      const isFullAbonoCoverage = appliedAbonoUSD > 0 && remainingToPayUSD <= 0.005;
+      const baseRemainingUSD = Math.max(0, Number((finalTotal - appliedAbonoUSD).toFixed(2)));
+      const isFullAbonoCoverage = appliedAbonoUSD > 0 && baseRemainingUSD <= 0.005;
+      const normMethod = normalizeMethodCode(paymentMethod);
+      const isIgtfForeignCash = !isFullAbonoCoverage && normMethod === 'cash' && settings?.igtfEnabled !== false && includeIgtf && paymentMethod !== 'mixto';
+      const igtfAmountUSD = isIgtfForeignCash ? Number((baseRemainingUSD * 0.03).toFixed(2)) : 0;
+      const remainingToPayUSD = Number((baseRemainingUSD + igtfAmountUSD).toFixed(2));
+      const totalWithIgtfUSD = Number((finalTotal + igtfAmountUSD).toFixed(2));
 
       // Validation for mandatory fields
       if (paymentMethod === 'mixto') {
@@ -1640,7 +1764,6 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
       }
 
       // Enforce reference & receipt image for all electronic payment methods (when remaining balance > 0)
-      const normMethod = normalizeMethodCode(paymentMethod);
       const isCashMethod = ['cash', 'efectivo_bs', 'pesos_cop'].includes(normMethod) || selectedPaymentMethodObj?.requiresReference === false;
       const isCopPayment = paymentCurrency === 'COP' || normMethod === 'pesos_cop' || selectedPaymentMethodObj?.currency === 'COP' || selectedPaymentMethodObj?.type === 'pesos_cop';
       const resolvedAmountCOP = isCopPayment ? Math.round(toCOP(remainingToPayUSD)) : undefined;
@@ -1694,7 +1817,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
 
       const accounts = session.accounts || [{ id: 'default', name: 'Cuenta 1', status: 'active' }];
       
-      let isAdminPinValid = false;
+      let isAdminPinValid = currentUser?.role === 'admin';
       if (paymentMethod === 'credito' && adminPin.trim()) {
         try {
           const q = query(collection(db, 'employees'), where('pin', '==', adminPin.trim()), where('role', '==', 'admin'));
@@ -1712,8 +1835,8 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
 
       // Validation for mandatory fields
       if (paymentMethod === 'credito') {
-        if (!creditName.trim() || !creditPhone.trim() || !creditId.trim() || !creditAddress.trim() || !creditEmail.trim()) {
-          alert('Para otorgar crédito, es obligatorio registrar todos los datos del cliente (Nombre, Teléfono, Cédula, Dirección, Email).');
+        if (!creditName.trim() || !creditPhone.trim() || !creditId.trim()) {
+          alert('Para otorgar crédito, es obligatorio seleccionar un cliente o registrar Nombre, Teléfono y Cédula / RIF.');
           return;
         }
         if (adminPin.trim() && !isAdminPinValid) {
@@ -1941,6 +2064,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
               shiftName: activeShift?.shiftName || null,
               amount: remainingToPayUSD,
               amountCents: Math.round(remainingToPayUSD * 100),
+              ...(igtfAmountUSD > 0 ? { igtfAmount: igtfAmountUSD, totalWithIgtfUSD: totalWithIgtfUSD } : {}),
               ...(normMethod === 'efectivo_bs' ? { amountBs: Number((remainingToPayUSD * exchangeRate).toFixed(2)) } : {}),
               method: paymentMethod,
               currency: isCopPayment ? 'COP' : paymentCurrency,
@@ -1949,7 +2073,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
               ...(vueltoData ? { ...vueltoData } : {}),
               reference: paymentRef || null,
               timestamp: new Date().toISOString(),
-              approvedBy: paymentMethod === 'credito' ? 'Admin PIN' : (closeDineInOnReport && (paymentMethod === 'pago_movil' || paymentMethod === 'zelle' || isCopPayment) ? 'Auto-Approved (Setting)' : 'Waiter'),
+              approvedBy: paymentMethod === 'credito' ? (currentUser?.role === 'admin' ? 'Admin' : 'Admin PIN') : (closeDineInOnReport && (paymentMethod === 'pago_movil' || paymentMethod === 'zelle' || isCopPayment) ? 'Auto-Approved (Setting)' : 'Waiter'),
               clientId: associatedClientId || null,
               clientName: finalClientName || null
             });
@@ -1965,7 +2089,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                 registeredBy: waiterName,
                 tableOrClientLabel: isDelivery
                   ? (finalClientName || 'Delivery')
-                  : `Mesa ${selectedTable.number}${finalClientName ? ` (${finalClientName})` : ''}`,
+                  : `${formatTableLabel(selectedTable.number)}${finalClientName ? ` (${finalClientName})` : ''}`,
                 activeCurrency
               });
             }
@@ -1978,8 +2102,8 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
             nombre: creditName.trim(),
             tlf: creditPhone.trim(),
             cedula: creditId.trim(),
-            direccion: creditAddress.trim(),
-            email: creditEmail.trim()
+            direccion: creditAddress.trim() || 'Local / San Cristóbal',
+            email: creditEmail.trim() || 'sin@correo.com'
           }, remainingToPayUSD);
           if (resId) {
             associatedClientId = resId;
@@ -1987,7 +2111,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
         }
 
         const effectiveSessionMethod = isFullAbonoCoverage ? 'saldo_favor' : paymentMethod;
-        const effectiveSessionRef = isFullAbonoCoverage ? 'SALDO-FAVOR-CRM' : (paymentMethod === 'mixto' ? 'MIXTO' : (paymentRef || 'EFECTIVO'));
+        const effectiveSessionRef = isFullAbonoCoverage ? 'SALDO-FAVOR-CRM' : (paymentMethod === 'mixto' ? 'MIXTO' : (paymentRef || (paymentMethod === 'credito' ? 'CREDITO-CXC' : 'EFECTIVO')));
 
         if (allPaid) {
           await updateDoc(doc(db, 'sessions', session.id), { 
@@ -1998,7 +2122,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
             customerName: finalClientName || session.customerName || accounts.find((a: any) => a.id === activeAccountId)?.name || 'Cliente',
             customerPhone: finalClientPhone || session.customerPhone || '',
             ...(finalClientCedula ? { customerCedula: finalClientCedula } : {}),
-            totalAmount: finalTotal,
+            totalAmount: totalWithIgtfUSD,
             payment: {
               method: effectiveSessionMethod,
               reference: effectiveSessionRef,
@@ -2007,8 +2131,9 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
               ...(recAccObj && !isFullAbonoCoverage ? { receivedFinanceAccountId: recAccObj.id, receivedFinanceAccountName: recAccObj.name } : {}),
               ...(vueltoData ? { ...vueltoData } : {}),
               ...(appliedAbonoUSD > 0 ? { abonoAppliedUSD: Number(appliedAbonoUSD.toFixed(2)), abonoClientName: finalClientName } : {}),
-              totalUSD: finalTotal,
-              totalBs: finalTotal * exchangeRate,
+              ...(igtfAmountUSD > 0 ? { igtfUSD: igtfAmountUSD } : {}),
+              totalUSD: totalWithIgtfUSD,
+              totalBs: totalWithIgtfUSD * exchangeRate,
               tipUSD: tipAmount,
               timestamp: new Date().toISOString(),
               receiptImage: receiptImage || null,
@@ -2023,6 +2148,20 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
               } : null
             }
           });
+
+          // Mark all kitchen orders in all accounts as delivered so ready banners clear immediately
+          for (const acc of updatedAccounts) {
+            try {
+              const oSnap = await getDocs(collection(db, 'sessions', session.id, 'accounts', acc.id || 'default', 'orders'));
+              await Promise.all(
+                oSnap.docs
+                  .filter(d => d.data().status !== 'delivered' && d.data().status !== 'cancelled')
+                  .map(d => updateDoc(doc(db, 'sessions', session.id, 'accounts', acc.id || 'default', 'orders', d.id), { status: 'delivered' }))
+              );
+            } catch (orderErr) {
+              console.warn('Error marking orders delivered on POS payment:', orderErr);
+            }
+          }
 
           // Close any ghost sessions
           const ghostSessions = activeSessions.filter(s => s.tableId === session.tableId && s.id !== session.id);
@@ -2042,7 +2181,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
             customerName: finalClientName || session.customerName || accounts.find((a: any) => a.id === activeAccountId)?.name || 'Cliente',
             customerPhone: finalClientPhone || session.customerPhone || '',
             ...(finalClientCedula ? { customerCedula: finalClientCedula } : {}),
-            totalAmount: finalTotal,
+            totalAmount: totalWithIgtfUSD,
             payment: {
               method: effectiveSessionMethod,
               reference: effectiveSessionRef,
@@ -2051,8 +2190,9 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
               ...(recAccObj && !isFullAbonoCoverage ? { receivedFinanceAccountId: recAccObj.id, receivedFinanceAccountName: recAccObj.name } : {}),
               ...(vueltoData ? { ...vueltoData } : {}),
               ...(appliedAbonoUSD > 0 ? { abonoAppliedUSD: Number(appliedAbonoUSD.toFixed(2)), abonoClientName: finalClientName } : {}),
-              totalUSD: finalTotal,
-              totalBs: finalTotal * exchangeRate,
+              ...(igtfAmountUSD > 0 ? { igtfUSD: igtfAmountUSD } : {}),
+              totalUSD: totalWithIgtfUSD,
+              totalBs: totalWithIgtfUSD * exchangeRate,
               tipUSD: tipAmount,
               timestamp: new Date().toISOString(),
               approvedBy: waiterName
@@ -2076,7 +2216,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
             customerName: finalClientName || accounts.find((a: any) => a.id === activeAccountId)?.name || session.customerName || 'Cliente',
             customerPhone: finalClientPhone || session.customerPhone || '',
             ...(finalClientCedula ? { customerCedula: finalClientCedula } : {}),
-            totalAmount: finalTotal,
+            totalAmount: totalWithIgtfUSD,
             payment: {
               accountId: activeAccountId,
               method: effectiveSessionMethod,
@@ -2086,8 +2226,9 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
               ...(recAccObj && !isFullAbonoCoverage ? { receivedFinanceAccountId: recAccObj.id, receivedFinanceAccountName: recAccObj.name } : {}),
               ...(vueltoData ? { ...vueltoData } : {}),
               ...(appliedAbonoUSD > 0 ? { abonoAppliedUSD: Number(appliedAbonoUSD.toFixed(2)), abonoClientName: finalClientName } : {}),
-              totalUSD: finalTotal,
-              totalBs: finalTotal * exchangeRate,
+              ...(igtfAmountUSD > 0 ? { igtfUSD: igtfAmountUSD } : {}),
+              totalUSD: totalWithIgtfUSD,
+              totalBs: totalWithIgtfUSD * exchangeRate,
               tipUSD: tipAmount,
               timestamp: new Date().toISOString(),
               approvedBy: waiterName
@@ -2327,7 +2468,8 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
   );
   const showServiceCharge = !isDeliveryOrTakeoutSession && settings?.serviceChargeEnabled !== false && settings?.suggestedTipsEnabled !== false;
   const tipAmount = includeTip && showServiceCharge ? activeOrdersSubtotalAfterCoupon * (servicePercent / 100) : 0;
-  const finalTotal = activeOrdersSubtotalAfterCoupon + tipAmount;
+  const deliveryFeeAmount = (isDeliveryOrTakeoutSession && selectedSession?.deliveryType !== 'pickup') ? Number(selectedSession?.deliveryFee || 0) : 0;
+  const finalTotal = activeOrdersSubtotalAfterCoupon + tipAmount + deliveryFeeAmount;
 
   const openWaiterPaymentModal = (session: any) => {
     const linkedClientId =
@@ -2360,13 +2502,13 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
   return (
     <div className="relative h-full flex flex-col gap-4">
       {/* KITCHEN ALERTS BANNER - Always visible at top of Waiter View */}
-      {readyOrdersList.length > 0 && (
+      {activeReadyOrders.length > 0 && (
         <div className="bg-emerald-50 border border-emerald-200/80 rounded-2xl p-3.5 sm:p-4 shrink-0 shadow-sm">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <span className="animate-bounce text-base">🔔</span>
               <span className="text-xs sm:text-sm font-black uppercase text-emerald-900 tracking-wider">
-                ¡HAY {readyOrdersList.length} {readyOrdersList.length === 1 ? 'PLATILLO LISTO' : 'PLATILLOS LISTOS'} PARA SERVIR!
+                ¡HAY {activeReadyOrders.length} {activeReadyOrders.length === 1 ? 'PLATILLO LISTO' : 'PLATILLOS LISTOS'} PARA SERVIR!
               </span>
             </div>
             <button 
@@ -2379,7 +2521,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
           
           {showReadyDetails && (
             <div className="space-y-2 mt-3 max-h-44 overflow-auto pr-1">
-              {readyOrdersList.map(order => {
+              {activeReadyOrders.map(order => {
                 const match = order.docRefPath?.match(/sessions\/([^\/]+)/);
                 const sessionId = match ? match[1] : null;
                 const session = activeSessions.find(s => s.id === sessionId);
@@ -2389,7 +2531,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                     targetLabel = `Llevar: ${session.customerName || 'Cliente'}`;
                   } else {
                     const table = tables.find(t => t.id === session.tableId);
-                    targetLabel = table ? `Mesa ${table.number}` : `Mesa ${session.tableId}`;
+                    targetLabel = table ? formatTableLabel(table.number) : formatTableLabel(session.tableNumber || session.tableId);
                   }
                 }
                 return (
@@ -2461,8 +2603,8 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
               <div className="min-w-0">
                 <span className="text-[8px] sm:text-[10px] font-extrabold uppercase text-slate-400 tracking-tight block truncate">Listos</span>
                 <span className="text-xs sm:text-base font-black text-emerald-600 leading-tight flex items-center gap-0.5">
-                  {readyOrdersList.length}
-                  {readyOrdersList.length > 0 && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping inline-block" />}
+                  {activeReadyOrders.length}
+                  {activeReadyOrders.length > 0 && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping inline-block" />}
                 </span>
               </div>
               <div className="w-6 h-6 sm:w-8 sm:h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold shrink-0 ml-1">
@@ -2533,7 +2675,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                   { id: 'all', label: `Todas (${tables.length})` },
                   { id: 'free', label: `Libres (${tables.filter(t => t.status === 'free').length})`, dot: 'bg-emerald-500' },
                   { id: 'occupied', label: `Ocupadas (${tables.filter(t => t.status !== 'free').length})`, dot: 'bg-rose-500' },
-                  { id: 'ready', label: `Con Platos (${readyOrdersList.length})`, dot: 'bg-emerald-500 animate-pulse' },
+                  { id: 'ready', label: `Con Platos (${activeReadyOrders.length})`, dot: 'bg-emerald-500 animate-pulse' },
                 ].map(f => (
                   <button
                     key={f.id}
@@ -2905,7 +3047,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3.5 sm:gap-4 mb-8">
               {filteredTables.map((table) => {
                 const session = getSessionForTable(table.id);
-                const hasReadyOrders = session && readyOrdersList.some(o => o.docRefPath?.includes(`/sessions/${session.id}/`));
+                const hasReadyOrders = session && activeReadyOrders.some(o => o.docRefPath?.includes(`/sessions/${session.id}/`));
                 const isStarred = isBookmarked(table.id, 'table');
                 
                 // Calculate session duration if active
@@ -2957,7 +3099,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                             toggleBookmark({
                               id: table.id,
                               type: 'table',
-                              name: `Mesa ${table.number.toString().padStart(2, '0')}`,
+                              name: formatTableLabel(table.number, { padZero: true }),
                               details: table.status === 'free' ? 'Disponible' : 'Ocupada'
                             });
                           }}
@@ -2978,7 +3120,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                       <div className="flex items-baseline gap-1">
                         <span className="text-[11px] font-extrabold opacity-70 uppercase tracking-widest">MESA</span>
                         <span className="text-2xl font-black tracking-tight">
-                          {table.number.toString().padStart(2, '0')}
+                          {stripMesaPrefix(table.number).padStart(2, '0')}
                         </span>
                       </div>
 
@@ -3134,7 +3276,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
 
                   <div className="flex items-center gap-1.5 shrink-0">
                     <span className="font-extrabold text-xs sm:text-sm text-slate-950">
-                      {selectedTable.id.startsWith('delivery-') ? 'Llevar: ' : 'Mesa '}{selectedTable.number}
+                      {selectedTable.id.startsWith('delivery-') ? `Llevar: ${selectedTable.number}` : formatTableLabel(selectedTable.number)}
                     </span>
                     {getSessionForTable(selectedTable.id)?.customerName && (
                       <span className="text-xs bg-indigo-50 text-indigo-800 font-extrabold px-2 py-0.5 rounded-lg border border-indigo-200/60 flex items-center gap-1 max-w-[165px]">
@@ -3174,10 +3316,25 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                       })}
                       <button 
                         onClick={() => setIsAddingAccount(true)}
-                        className="text-[11px] bg-indigo-50 text-indigo-600 hover:bg-indigo-100 border border-indigo-100 px-2.5 py-1 rounded-lg font-bold flex items-center gap-0.5 shrink-0"
+                        className="text-[11px] bg-indigo-50 text-indigo-600 hover:bg-indigo-100 border border-indigo-100 px-2.5 py-1 rounded-lg font-bold flex items-center gap-0.5 shrink-0 cursor-pointer"
                         title="Agregar Persona"
                       >
                         <Plus size={12} /> +Persona
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const s = getSessionForTable(selectedTable.id);
+                          if (!s) return;
+                          setPosTransferSession(s);
+                          const firstOther = tables.find(t => t.id !== selectedTable.id);
+                          setPosTargetTableId(firstOther?.id || '');
+                          setPosTransferAction(firstOther && firstOther.status !== 'free' ? 'merge' : 'move');
+                        }}
+                        className="text-[11px] bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200 px-2.5 py-1 rounded-lg font-bold flex items-center gap-1 shrink-0 cursor-pointer"
+                        title="Mover o Unir Mesa"
+                      >
+                        <ArrowRightLeft size={12} /> Mover / Unir
                       </button>
                     </div>
                   )}
@@ -3284,7 +3441,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                             <span className="font-bold text-slate-800 text-xs block mt-0.5 truncate">
                               {session.deliveryType === 'pickup' 
                                 ? 'Retiro en Barra' 
-                                : session.customerAddress || 'Sin dirección específica'}
+                                : (session as any).deliveryZoneName || 'Envío a Domicilio'}
                             </span>
                           </div>
 
@@ -3367,7 +3524,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                     </div>
                     <div className="text-right">
                       <span className="text-xs font-black bg-emerald-100 text-emerald-800 px-3 py-1 rounded-full uppercase tracking-wider">
-                        Mesa {selectedTable.number} Libre
+                        {formatTableLabel(selectedTable.number)} Libre
                       </span>
                     </div>
                   </div>
@@ -3378,7 +3535,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                       ¿A nombre de quién abrimos la mesa?
                     </h2>
                     <p className="text-slate-500 text-xs sm:text-sm font-medium leading-relaxed">
-                      Ingresa el nombre del cliente o titular para registrar la apertura de la <strong>Mesa {selectedTable.number}</strong> y pasar a cargar platos y bebidas.
+                      Ingresa el nombre del cliente o titular para registrar la apertura de <strong>{formatTableLabel(selectedTable.number)}</strong> y pasar a cargar platos y bebidas.
                     </p>
                   </div>
 
@@ -3778,7 +3935,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                             }`}
                           >
                             <div className="aspect-[16/10] sm:aspect-[4/3] bg-slate-50 rounded-xl mb-2 overflow-hidden w-full relative">
-                              <img src={item.image || 'https://via.placeholder.com/150'} alt={item.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
+                              <img src={item.image || getMenuCategoryFallbackImage(item.category, item.name)} alt={item.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
                               
                               {/* Custom tags badges overlay */}
                               {item.alerts && item.alerts.length > 0 && (
@@ -4040,7 +4197,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
 
                                 {/* Seat & Course Badges */}
                                 <div className="flex flex-wrap items-center gap-1 mt-1">
-                                  {order.seatNumber && (
+                                  {!isDeliveryOrTakeoutSession && order.seatNumber && (
                                     <span className="text-[8px] bg-slate-900 text-white font-black px-1.5 py-0.5 rounded">
                                       💺 Asiento {order.seatNumber}
                                     </span>
@@ -4131,9 +4288,9 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                                           }
                                         }}
                                         className="text-[8px] bg-emerald-600 hover:bg-emerald-700 text-white font-black px-1.5 py-0.5 rounded shadow-sm hover:scale-105 transition-all flex items-center gap-1 cursor-pointer"
-                                        title="Cambiar estado a Servido"
+                                        title={isDeliveryOrTakeoutSession ? "Marcar como Entregado / Despachado" : "Cambiar estado a Servido"}
                                       >
-                                        <Check size={9} /> Servido
+                                        <Check size={9} /> {isDeliveryOrTakeoutSession ? 'Entregado' : 'Servido'}
                                       </button>
                                     </div>
                                   )}
@@ -4157,6 +4314,15 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                           <span className="font-mono text-sm font-bold">{formatPrice(activeOrdersTotal)}</span>
                         </div>
                         
+                        {deliveryFeeAmount > 0 && (
+                          <div className="flex items-center justify-between mb-3 pb-3 border-b border-slate-100">
+                            <span className="font-bold text-xs text-amber-700">
+                              Envío / Delivery {selectedSession?.deliveryZoneName ? `(${selectedSession.deliveryZoneName})` : ''}
+                            </span>
+                            <span className="font-mono text-xs font-bold text-amber-800">{formatPrice(deliveryFeeAmount)}</span>
+                          </div>
+                        )}
+
                         {showServiceCharge && (
                           <div className="flex items-center justify-between mb-4 pb-4 border-b border-slate-100">
                             <label className="flex items-center gap-2 cursor-pointer group">
@@ -4356,7 +4522,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
       {/* Creating Delivery Modal */}
       <AnimatePresence>
         {isCreatingDelivery && (
-          <div className="absolute inset-0 z-40 bg-[#F8F9FA] flex flex-col overflow-y-auto">
+          <div className="fixed inset-0 lg:absolute lg:inset-0 z-[60] bg-[#F8F9FA] flex flex-col overflow-y-auto">
             <motion.div 
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -4810,7 +4976,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
       {/* Editing Delivery Info Modal */}
       <AnimatePresence>
         {isEditingDeliveryInfo && (
-          <div className="absolute inset-0 z-40 bg-[#F8F9FA] flex flex-col overflow-y-auto">
+          <div className="fixed inset-0 lg:absolute lg:inset-0 z-[60] bg-[#F8F9FA] flex flex-col overflow-y-auto">
             <motion.div 
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -5097,7 +5263,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
 
       <AnimatePresence>
         {isAddingAccount && selectedTable && (
-          <div className="absolute inset-0 z-40 bg-[#F8F9FA] flex flex-col items-center justify-center p-6">
+          <div className="fixed inset-0 lg:absolute lg:inset-0 z-[60] bg-[#F8F9FA] flex flex-col items-center justify-center p-6">
             <motion.div 
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -5231,42 +5397,71 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                   <div className="md:col-span-5 space-y-5">
                     
                     {/* Total Hero Banner Card */}
-                    <div className="bg-slate-900 text-white p-6 rounded-3xl border border-slate-800 shadow-xl relative overflow-hidden">
-                      <div className="absolute top-0 right-0 w-48 h-48 bg-emerald-500/10 rounded-full blur-2xl pointer-events-none" />
-                      <div className="relative z-10 space-y-4">
-                        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-                          <span className="text-slate-400 text-[10px] font-black uppercase tracking-widest">Resumen Total de Comanda</span>
-                          <span className="text-[10px] font-mono font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 px-2.5 py-0.5 rounded-lg">
-                            1 USD = {currentRateBs.toFixed(2)} Bs
-                          </span>
-                        </div>
-
-                        <div>
-                          <span className="text-slate-400 text-[10px] font-black uppercase tracking-widest block mb-0.5">Monto Total ({activeCurrency})</span>
-                          <div className="text-3xl sm:text-4xl font-black text-white font-mono tracking-tight">{formatPrice(finalTotal)}</div>
-                        </div>
-
-                        <div className="bg-white/10 backdrop-blur-md p-3.5 rounded-2xl border border-white/10 flex items-center justify-between">
-                          <div>
-                            <span className="text-slate-300 text-[9px] font-black uppercase tracking-wider block">Equivalente Bolívares (VES)</span>
-                            <div className="text-xl font-black text-emerald-400 font-mono">{formatBs(toBolivares(finalTotal))}</div>
-                          </div>
-                          <Receipt size={24} className="text-white/20" />
-                        </div>
-
-                        {availablePaymentMethods.some(m => m.id === 'pesos_cop' || m.currency === 'COP' || m.type === 'pesos_cop') && (
-                          <div className="bg-amber-500/15 backdrop-blur-md p-3.5 rounded-2xl border border-amber-400/25 flex items-center justify-between">
-                            <div>
-                              <span className="text-amber-200 text-[9px] font-black uppercase tracking-wider block">
-                                Equivalente Pesos (COP) • 1 {currencySymbol} = {copRate.toLocaleString('es-CO')} COP
+                    {(() => {
+                      const normMethodBanner = normalizeMethodCode(paymentMethod);
+                      const isCashUsdBanner = normMethodBanner === 'cash' && settings?.igtfEnabled !== false && includeIgtf && paymentMethod !== 'mixto';
+                      const selCrmBanner = (nonCreditClientMode === 'existing' && selectedClientIdForCredit) ? clients.find(c => c.id === selectedClientIdForCredit) : null;
+                      const availAbBanner = Math.max(0, Number(selCrmBanner?.creditBalance || 0));
+                      const appAbBanner = (useClientAbono && selCrmBanner && availAbBanner > 0 && paymentMethod !== 'credito' && paymentMethod !== 'mixto')
+                        ? Math.min(availAbBanner, finalTotal, Math.max(0, Number(appliedAbonoInput) || 0))
+                        : 0;
+                      const baseDueBanner = Math.max(0, Number((finalTotal - appAbBanner).toFixed(2)));
+                      const igtfUsdBanner = isCashUsdBanner && baseDueBanner > 0.005 ? Number((baseDueBanner * 0.03).toFixed(2)) : 0;
+                      const heroTotal = Number((finalTotal + igtfUsdBanner).toFixed(2));
+                      return (
+                        <div className="bg-slate-900 text-white p-6 rounded-3xl border border-slate-800 shadow-xl relative overflow-hidden">
+                          <div className="absolute top-0 right-0 w-48 h-48 bg-emerald-500/10 rounded-full blur-2xl pointer-events-none" />
+                          <div className="relative z-10 space-y-4">
+                            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                              <span className="text-slate-400 text-[10px] font-black uppercase tracking-widest">Resumen Total de Comanda</span>
+                              <span className="text-[10px] font-mono font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 px-2.5 py-0.5 rounded-lg">
+                                1 USD = {currentRateBs.toFixed(2)} Bs
                               </span>
-                              <div className="text-lg font-black text-amber-300 font-mono">{formatCOP(toCOP(finalTotal))}</div>
                             </div>
-                            <span className="text-xl">🇨🇴</span>
+
+                            {normMethodBanner === 'cash' && settings?.igtfEnabled !== false && paymentMethod !== 'mixto' && (
+                              <div className="bg-amber-500/15 border border-amber-400/30 rounded-xl p-2.5 flex items-center justify-between text-xs">
+                                <label className="flex items-center gap-2 cursor-pointer font-bold text-amber-200">
+                                  <input
+                                    type="checkbox"
+                                    checked={includeIgtf}
+                                    onChange={(e) => setIncludeIgtf(e.target.checked)}
+                                    className="w-4 h-4 rounded accent-amber-400"
+                                  />
+                                  <span>IGTF 3% (Divisa Efectivo)</span>
+                                </label>
+                                <span className="font-mono font-black text-amber-300">+{formatPrice(igtfUsdBanner)}</span>
+                              </div>
+                            )}
+
+                            <div>
+                              <span className="text-slate-400 text-[10px] font-black uppercase tracking-widest block mb-0.5">Monto Total ({activeCurrency})</span>
+                              <div className="text-3xl sm:text-4xl font-black text-white font-mono tracking-tight">{formatPrice(heroTotal)}</div>
+                            </div>
+
+                            <div className="bg-white/10 backdrop-blur-md p-3.5 rounded-2xl border border-white/10 flex items-center justify-between">
+                              <div>
+                                <span className="text-slate-300 text-[9px] font-black uppercase tracking-wider block">Equivalente Bolívares (VES)</span>
+                                <div className="text-xl font-black text-emerald-400 font-mono">{formatBs(toBolivares(heroTotal))}</div>
+                              </div>
+                              <Receipt size={24} className="text-white/20" />
+                            </div>
+
+                            {availablePaymentMethods.some(m => m.id === 'pesos_cop' || m.currency === 'COP' || m.type === 'pesos_cop') && (
+                              <div className="bg-amber-500/15 backdrop-blur-md p-3.5 rounded-2xl border border-amber-400/25 flex items-center justify-between">
+                                <div>
+                                  <span className="text-amber-200 text-[9px] font-black uppercase tracking-wider block">
+                                    Equivalente Pesos (COP) • 1 {currencySymbol} = {copRate.toLocaleString('es-CO')} COP
+                                  </span>
+                                  <div className="text-lg font-black text-amber-300 font-mono">{formatCOP(toCOP(heroTotal))}</div>
+                                </div>
+                                <span className="text-xl">🇨🇴</span>
+                              </div>
+                            )}
                           </div>
-                        )}
-                      </div>
-                    </div>
+                        </div>
+                      );
+                    })()}
 
                     {/* Option to pay only specific items / consumption */}
                     {!selectedTable.id.startsWith('delivery-') && (
@@ -5622,42 +5817,47 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                           )}
 
                           {/* Divisa & Cash Calculator Card */}
-                          {!isFullAbono && normMethod === 'cash' && (
-                            <DivisaCashCalculator
-                              totalUSD={dueAfterAbono}
-                              currentRateBs={exchangeRate}
-                              cashReceivedUSD={cashReceivedUSD}
-                              onChangeCashReceivedUSD={setCashReceivedUSD}
-                              changeCurrency={changeCurrency}
-                              onChangeCurrency={setChangeCurrency}
-                              changeMethod={changeMethod}
-                              onChangeMethod={setChangeMethod}
-                              vueltoPhone={vueltoPhone}
-                              onChangeVueltoPhone={setVueltoPhone}
-                              vueltoBank={vueltoBank}
-                              onChangeVueltoBank={setVueltoBank}
-                              vueltoIdNumber={vueltoIdNumber}
-                              onChangeVueltoIdNumber={setVueltoIdNumber}
-                              vueltoRef={vueltoRef}
-                              onChangeVueltoRef={setVueltoRef}
-                              isCopEnabled={availablePaymentMethods.some(m => m.id === 'pesos_cop' || m.currency === 'COP' || m.type === 'pesos_cop')}
-                              availableMethods={availablePaymentMethods}
-                              financeAccounts={activeFinanceAccounts}
-                              selectedChangeAccountId={changeFinanceAccountId}
-                              onChangeSelectedAccountId={setChangeFinanceAccountId}
-                              changePaymentMethodId={changePaymentMethodId}
-                              onChangePaymentMethodId={(id, name) => {
-                                setChangePaymentMethodId(id);
-                                setChangePaymentMethodName(name || '');
-                              }}
-                              showAccountPicker={true}
-                              allowAbono={true}
-                              abonoClientId={selectedClientIdForCredit}
-                              abonoClientName={abonoClientLabel}
-                              onRequestSelectAbonoClient={() => setNonCreditClientMode('existing')}
-                              businessDefaultBank={settings?.pagoMovilBanco}
-                            />
-                          )}
+                          {!isFullAbono && normMethod === 'cash' && (() => {
+                            const cashIgtfUSD = (settings?.igtfEnabled !== false && includeIgtf) ? Number((dueAfterAbono * 0.03).toFixed(2)) : 0;
+                            return (
+                              <DivisaCashCalculator
+                                totalUSD={Number((dueAfterAbono + cashIgtfUSD).toFixed(2))}
+                                baseTotalUSD={dueAfterAbono}
+                                igtfUSD={cashIgtfUSD}
+                                currentRateBs={exchangeRate}
+                                cashReceivedUSD={cashReceivedUSD}
+                                onChangeCashReceivedUSD={setCashReceivedUSD}
+                                changeCurrency={changeCurrency}
+                                onChangeCurrency={setChangeCurrency}
+                                changeMethod={changeMethod}
+                                onChangeMethod={setChangeMethod}
+                                vueltoPhone={vueltoPhone}
+                                onChangeVueltoPhone={setVueltoPhone}
+                                vueltoBank={vueltoBank}
+                                onChangeVueltoBank={setVueltoBank}
+                                vueltoIdNumber={vueltoIdNumber}
+                                onChangeVueltoIdNumber={setVueltoIdNumber}
+                                vueltoRef={vueltoRef}
+                                onChangeVueltoRef={setVueltoRef}
+                                isCopEnabled={availablePaymentMethods.some(m => m.id === 'pesos_cop' || m.currency === 'COP' || m.type === 'pesos_cop')}
+                                availableMethods={availablePaymentMethods}
+                                financeAccounts={activeFinanceAccounts}
+                                selectedChangeAccountId={changeFinanceAccountId}
+                                onChangeSelectedAccountId={setChangeFinanceAccountId}
+                                changePaymentMethodId={changePaymentMethodId}
+                                onChangePaymentMethodId={(id, name) => {
+                                  setChangePaymentMethodId(id);
+                                  setChangePaymentMethodName(name || '');
+                                }}
+                                showAccountPicker={true}
+                                allowAbono={true}
+                                abonoClientId={selectedClientIdForCredit}
+                                abonoClientName={abonoClientLabel}
+                                onRequestSelectAbonoClient={() => setNonCreditClientMode('existing')}
+                                businessDefaultBank={settings?.pagoMovilBanco}
+                              />
+                            );
+                          })()}
 
                           {/* Efectivo Bs Cash Calculator Card */}
                           {!isFullAbono && normMethod === 'efectivo_bs' && (
@@ -6119,6 +6319,127 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                               )}
                             </div>
                           )}
+                          {/* Credit / CxC Client Form when Crédito is selected */}
+                          {paymentMethod === 'credito' && (
+                            <div className="bg-white border-2 border-amber-300 rounded-2xl p-5 shadow-2xs space-y-4">
+                              <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-950 space-y-1">
+                                <span className="font-black uppercase tracking-wider block">
+                                  📋 Venta a Crédito / Cuenta por Cobrar (CxC)
+                                </span>
+                                <p className="text-[11px] font-medium text-amber-900">
+                                  Se cargará <strong>{formatPrice(finalTotal)}</strong> a la deuda del cliente en <strong>Por Cobrar (CxC)</strong> y CRM.
+                                </p>
+                              </div>
+
+                              <div className="space-y-3">
+                                <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500">
+                                  Seleccionar Cliente Existente (CRM)
+                                </label>
+                                <select
+                                  value={selectedClientIdForCredit}
+                                  onChange={e => {
+                                    const cid = e.target.value;
+                                    setSelectedClientIdForCredit(cid);
+                                    if (!cid) {
+                                      setCreditName('');
+                                      setCreditPhone('');
+                                      setCreditId('');
+                                      setCreditAddress('');
+                                      setCreditEmail('');
+                                    } else {
+                                      const found = clients.find(c => c.id === cid);
+                                      if (found) {
+                                        setCreditName(found.name || found.nombre || '');
+                                        setCreditPhone(found.phone || '');
+                                        setCreditId(found.cedula || '');
+                                        setCreditAddress(found.address || '');
+                                        setCreditEmail(found.correo || '');
+                                      }
+                                    }
+                                  }}
+                                  className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 outline-none focus:border-slate-900 font-bold text-xs cursor-pointer text-slate-800"
+                                >
+                                  <option value="">-- Nuevo cliente o seleccionar del CRM --</option>
+                                  {clients.map(c => (
+                                    <option key={c.id} value={c.id}>
+                                      👤 {c.name || c.nombre} {c.cedula ? `(CI: ${c.cedula})` : ''} {c.debt > 0 ? `· Deuda: ${formatPrice(c.debt)}` : ''}
+                                    </option>
+                                  ))}
+                                </select>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                                  <div>
+                                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">Nombre Completo *</label>
+                                    <input
+                                      type="text"
+                                      value={creditName}
+                                      onChange={e => setCreditName(e.target.value)}
+                                      placeholder="Ej. María González"
+                                      className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 outline-none focus:border-slate-900 font-bold"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">Teléfono *</label>
+                                    <input
+                                      type="tel"
+                                      value={creditPhone}
+                                      onChange={e => setCreditPhone(e.target.value)}
+                                      placeholder="Ej. +584141234567"
+                                      className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 outline-none focus:border-slate-900 font-bold"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">Cédula / RIF *</label>
+                                    <input
+                                      type="text"
+                                      value={creditId}
+                                      onChange={e => setCreditId(e.target.value)}
+                                      placeholder="Ej. V-12345678"
+                                      className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 outline-none focus:border-slate-900 font-bold"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">Dirección</label>
+                                    <input
+                                      type="text"
+                                      value={creditAddress}
+                                      onChange={e => setCreditAddress(e.target.value)}
+                                      placeholder="Dirección (opcional)"
+                                      className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 outline-none focus:border-slate-900 font-medium"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">Correo Electrónico</label>
+                                    <input
+                                      type="email"
+                                      value={creditEmail}
+                                      onChange={e => setCreditEmail(e.target.value)}
+                                      placeholder="cliente@correo.com (opcional)"
+                                      className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 outline-none focus:border-slate-900 font-medium"
+                                    />
+                                  </div>
+                                  {currentUser?.role !== 'admin' && (
+                                    <div>
+                                      <label className="block text-[10px] font-bold uppercase tracking-wider text-amber-800 mb-1">
+                                        PIN Admin (Aprobación Inmediata, opcional)
+                                      </label>
+                                      <input
+                                        type="password"
+                                        value={adminPin}
+                                        onChange={e => {
+                                          setAdminPin(e.target.value);
+                                          setAdminPinError('');
+                                        }}
+                                        placeholder="Dejar vacío para solicitar"
+                                        className="w-full bg-amber-50/70 border border-amber-300 rounded-xl p-2.5 outline-none focus:border-slate-900 font-mono font-bold"
+                                      />
+                                      {adminPinError && <span className="text-[10px] text-rose-600 font-bold block mt-1">{adminPinError}</span>}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          )}
                         </>
                       );
                     })()}
@@ -6152,7 +6473,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                   ) : (
                     <>
                       <CheckCircle2 size={20} className="text-emerald-400" />
-                      {paymentMethod === 'credito' && !adminPin.trim()
+                      {paymentMethod === 'credito' && currentUser?.role !== 'admin' && !adminPin.trim()
                         ? `Solicitar Crédito (${formatPrice(finalTotal)})`
                         : `Confirmar Pago (${formatPrice(finalTotal)})`}
                     </>
@@ -6219,7 +6540,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                     {/* Media Card */}
                     <div className="bg-white rounded-3xl border border-slate-200/80 overflow-hidden shadow-sm relative group">
                       <div className="h-56 sm:h-64 w-full bg-slate-100 relative overflow-hidden">
-                        <img src={selectedItem.image || 'https://via.placeholder.com/300'} alt={selectedItem.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" />
+                        <img src={selectedItem.image || getMenuCategoryFallbackImage(selectedItem.category, selectedItem.name)} alt={selectedItem.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" />
                         <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
                         <div className="absolute bottom-4 left-4 right-4 text-white">
                           <span className="text-[10px] font-black uppercase tracking-widest bg-white/20 backdrop-blur-md px-2.5 py-1 rounded-full text-white border border-white/20">
@@ -7201,6 +7522,88 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                 onClose={() => setViewingTicketData(null)}
               />
             ) : null}
+          </div>
+        </div>
+      )}
+      {/* POS Transfer / Merge Table Modal */}
+      {posTransferSession && (
+        <div className="fixed inset-0 lg:absolute lg:inset-0 z-[70] bg-slate-950/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl w-full max-w-md p-6 space-y-5">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-black text-slate-900">Mover o Unir Mesa</h3>
+                <p className="text-xs text-slate-500">
+                  Origen: <strong>{formatTableLabel(posTransferSession.tableNumber || posTransferSession.tableId)}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPosTransferSession(null)}
+                className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setPosTransferAction('move')}
+                className={`py-2.5 px-3 rounded-xl text-xs font-black border cursor-pointer transition-all ${
+                  posTransferAction === 'move' ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-50 text-slate-600 border-slate-200'
+                }`}
+              >
+                Mover a Mesa Libre
+              </button>
+              <button
+                type="button"
+                onClick={() => setPosTransferAction('merge')}
+                className={`py-2.5 px-3 rounded-xl text-xs font-black border cursor-pointer transition-all ${
+                  posTransferAction === 'merge' ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-50 text-slate-600 border-slate-200'
+                }`}
+              >
+                Unir con Ocupada
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500 mb-1.5">
+                Mesa de Destino
+              </label>
+              <select
+                value={posTargetTableId}
+                onChange={(e) => setPosTargetTableId(e.target.value)}
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs font-bold text-slate-800 outline-none focus:border-slate-900 cursor-pointer"
+              >
+                <option value="">-- Seleccionar Mesa --</option>
+                {tables
+                  .filter(t => t.id !== posTransferSession.tableId && String(t.number) !== String(posTransferSession.tableNumber))
+                  .filter(t => posTransferAction === 'move' ? t.status === 'free' : t.status !== 'free')
+                  .map(t => (
+                    <option key={t.id} value={t.id}>
+                      {formatTableLabel(t.number)} ({t.status === 'free' ? 'Libre' : 'Ocupada'})
+                    </option>
+                  ))}
+              </select>
+            </div>
+
+            <div className="flex gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setPosTransferSession(null)}
+                className="flex-1 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={!posTargetTableId || isPosTransferring}
+                onClick={handlePosExecuteTableTransfer}
+                className="flex-1 py-3 rounded-xl bg-slate-950 hover:bg-black disabled:opacity-40 text-white text-xs font-black cursor-pointer"
+              >
+                {isPosTransferring ? 'Procesando...' : posTransferAction === 'move' ? 'Mover Comanda' : 'Unir Mesas'}
+              </button>
+            </div>
           </div>
         </div>
       )}

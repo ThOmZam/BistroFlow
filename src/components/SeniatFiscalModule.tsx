@@ -101,6 +101,8 @@ export interface FinanceEntryFiscalInput {
   isAutomatic?: boolean;
   sessionId?: string;
   igtfAmount?: number;
+  currency?: string;
+  supplierBillId?: string;
   clientName?: string | null;
   clientRif?: string;
   supplierRif?: string;
@@ -118,6 +120,18 @@ export interface FinanceEntryFiscalInput {
   islrRetenidoBs?: number;
 }
 
+export interface SeniatFiscalKpiSummary {
+  periodLabel: string;
+  ivaDebitoBs: number;
+  ivaDebitoUSD: number;
+  ivaCreditoBs: number;
+  ivaCreditoUSD: number;
+  igtfBs: number;
+  igtfUSD: number;
+  retencionesBs: number;
+  retencionesUSD: number;
+}
+
 interface SeniatFiscalModuleProps {
   allEntries: FinanceEntryFiscalInput[];
   manualEntries: FinanceEntryFiscalInput[];
@@ -129,6 +143,7 @@ interface SeniatFiscalModuleProps {
   formatBs: (amountBs: number) => string;
   toBolivares: (amount: number) => number;
   onSelectEntryDetail: (entry: any) => void;
+  onFiscalSummaryChange?: (summary: SeniatFiscalKpiSummary) => void;
 }
 
 type FiscalSubTab = 'ventas' | 'compras' | 'forma30' | 'retenciones' | 'contabilidad' | 'calendario';
@@ -147,11 +162,13 @@ interface FiscalSettingsDoc {
 export default function SeniatFiscalModule({
   allEntries,
   manualEntries,
+  supplierBills = [],
   settings,
   exchangeRate,
   activeCurrency,
   formatPrice,
-  onSelectEntryDetail
+  onSelectEntryDetail,
+  onFiscalSummaryChange
 }: SeniatFiscalModuleProps) {
   const safeRate = exchangeRate > 0 ? exchangeRate : 1;
   const currentMonth = getCaracasIsoDate().slice(0, 7);
@@ -163,46 +180,51 @@ export default function SeniatFiscalModule({
   const hasAutoAlignedPeriodRef = useRef(false);
 
   const totalFiscalSalesCount = useMemo(
-    () => allEntries.filter(e => e.type === 'income' && e.isFiscal).length,
+    () => allEntries.filter(e => e.type === 'income' && e.isFiscal && Number(e.amount || 0) > 0.005).length,
     [allEntries]
   );
 
   const totalFiscalPurchasesCount = useMemo(
-    () => allEntries.filter(e => e.type === 'expense' && e.isFiscal).length,
-    [allEntries]
+    () =>
+      allEntries.filter(e => e.type === 'expense' && e.isFiscal).length +
+      supplierBills.filter(b => b?.isFiscal && b?.status !== 'paid').length,
+    [allEntries, supplierBills]
   );
 
   const latestFiscalPeriod = useMemo(() => {
-    const periods = allEntries
-      .filter(e => e.isFiscal)
-      .map(e => toIsoDate(e.timestamp).slice(0, 7))
+    const periods = [
+      ...allEntries.filter(e => e.isFiscal && Number(e.amount || 0) > 0.005).map(e => toIsoDate(e.timestamp).slice(0, 7)),
+      ...supplierBills.filter(b => b?.isFiscal).map(b => toIsoDate(b.timestamp || b.dueDate).slice(0, 7))
+    ]
       .filter(Boolean)
       .sort();
     return periods.length > 0 ? periods[periods.length - 1] : null;
-  }, [allEntries]);
+  }, [allEntries, supplierBills]);
 
   const latestPurchasePeriod = useMemo(() => {
-    const periods = allEntries
-      .filter(e => e.type === 'expense' && e.isFiscal)
-      .map(e => toIsoDate(e.timestamp).slice(0, 7))
+    const periods = [
+      ...allEntries.filter(e => e.type === 'expense' && e.isFiscal).map(e => toIsoDate(e.timestamp).slice(0, 7)),
+      ...supplierBills.filter(b => b?.isFiscal).map(b => toIsoDate(b.timestamp || b.dueDate).slice(0, 7))
+    ]
       .filter(Boolean)
       .sort();
     return periods.length > 0 ? periods[periods.length - 1] : null;
-  }, [allEntries]);
+  }, [allEntries, supplierBills]);
 
   useEffect(() => {
     if (hasAutoAlignedPeriodRef.current) return;
-    const fiscalEntries = allEntries.filter(e => e.isFiscal);
-    if (fiscalEntries.length === 0) return;
+    const fiscalEntries = allEntries.filter(e => e.isFiscal && Number(e.amount || 0) > 0.005);
+    const fiscalBills = supplierBills.filter(b => b?.isFiscal);
+    if (fiscalEntries.length === 0 && fiscalBills.length === 0) return;
 
-    const hasCurrentMonth = fiscalEntries.some(
-      e => toIsoDate(e.timestamp).slice(0, 7) === currentMonth
-    );
+    const hasCurrentMonth =
+      fiscalEntries.some(e => toIsoDate(e.timestamp).slice(0, 7) === currentMonth) ||
+      fiscalBills.some(b => toIsoDate(b.timestamp || b.dueDate).slice(0, 7) === currentMonth);
     hasAutoAlignedPeriodRef.current = true;
     if (!hasCurrentMonth && latestFiscalPeriod) {
       setSelectedPeriod(latestFiscalPeriod);
     }
-  }, [allEntries, currentMonth, latestFiscalPeriod]);
+  }, [allEntries, supplierBills, currentMonth, latestFiscalPeriod]);
 
   // Inline feedback (no window.alert)
   const [statusBanner, setStatusBanner] = useState<{
@@ -379,25 +401,31 @@ export default function SeniatFiscalModule({
     const rows: SeniatSalesRow[] = [];
 
     allEntries
-      .filter(e => e.type === 'income' && e.isFiscal)
+      .filter(e => e.type === 'income' && e.isFiscal && e.category !== 'Abono / Saldo a Favor Cliente')
       .forEach((entry, idx) => {
         const entryId = entry.id || `entry-${idx}`;
         const override = salesAdjustmentsByTarget.get(entryId);
+        const totalUsd = Number(entry.amount || 0);
+        if (totalUsd <= 0.005 && !override) return;
+
         const dateIso = override?.date || toIsoDate(entry.timestamp);
         if (!matchesPeriod(dateIso)) return;
 
         const rate = override ? override.aliquotPercent : entry.taxRate ?? 16;
-        const totalUsd = Number(entry.amount || 0);
         const totalBsDefault = totalUsd * safeRate;
         const exemptBs = override ? Number(override.exemptBs || 0) : rate === 0 ? totalBsDefault : 0;
         const baseBsDefault =
           rate > 0 ? (totalBsDefault - exemptBs) * (100 / (100 + rate)) : 0;
         const baseImponibleBs = override ? Number(override.baseImponibleBs || 0) : baseBsDefault;
         const ivaBs = override ? Number(override.ivaBs || 0) : baseImponibleBs * (rate / 100);
+        const methodLower = (entry.paymentMethod || '').toLowerCase();
+        const isForeignCashFallback =
+          (methodLower === 'cash' || methodLower === 'divisa') &&
+          entry.currency !== 'VES';
         const igtfDefault =
-          entry.igtfAmount && entry.igtfAmount > 0
-            ? entry.igtfAmount * safeRate
-            : entry.paymentMethod === 'cash' || entry.paymentMethod === 'divisa'
+          entry.igtfAmount !== undefined && entry.igtfAmount !== null
+            ? Math.max(0, Number(entry.igtfAmount) * safeRate)
+            : isForeignCashFallback
               ? (baseImponibleBs + ivaBs + exemptBs) * 0.03
               : 0;
         const igtfBs = override ? Number(override.igtfBs || 0) : igtfDefault;
@@ -488,10 +516,21 @@ export default function SeniatFiscalModule({
 
   const allPurchaseRows: SeniatPurchaseRow[] = useMemo(() => {
     const rows: SeniatPurchaseRow[] = [];
+    const recordedBillIds = new Set<string>();
+    const recordedInvoiceKeys = new Set<string>();
 
     allEntries
       .filter(e => e.type === 'expense' && e.isFiscal)
       .forEach((entry, idx) => {
+        if (entry.supplierBillId) {
+          recordedBillIds.add(entry.supplierBillId);
+        }
+        if (entry.fiscalInvoice) {
+          recordedInvoiceKeys.add(
+            `${entry.fiscalInvoice.trim().toLowerCase()}|${Number(entry.amount || 0).toFixed(2)}`
+          );
+        }
+
         const entryId = entry.id || `exp-${idx}`;
         const override = purchaseOverridesByTarget.get(entryId);
         const dateIso = override?.date || toIsoDate(entry.timestamp);
@@ -574,9 +613,72 @@ export default function SeniatFiscalModule({
         });
       });
 
+    // Sincronizar CxP con Factura Fiscal (supplier_bills) aunque aún estén pendientes de pago
+    (supplierBills || [])
+      .filter(b => b && b.isFiscal && Number(b.amount || 0) > 0)
+      .forEach((bill, idx) => {
+        if (bill.id && recordedBillIds.has(bill.id)) return;
+        const invKey = `${String(bill.fiscalInvoice || '').trim().toLowerCase()}|${Number(bill.amount || 0).toFixed(2)}`;
+        if (bill.status === 'paid' && bill.fiscalInvoice && recordedInvoiceKeys.has(invKey)) return;
+
+        const billKey = `bill-${bill.id || idx}`;
+        const override = purchaseOverridesByTarget.get(billKey);
+        const dateIso = override?.date || toIsoDate(bill.timestamp || bill.dueDate);
+        if (!matchesPeriod(dateIso)) return;
+
+        const aliquot = override ? override.aliquotPercent : Number(bill.taxRate ?? 16);
+        const totalBs = override
+          ? Number(override.totalBs || 0)
+          : Number(bill.amount || 0) * safeRate;
+        const exemptBs = override ? Number(override.exemptBs || 0) : aliquot === 0 ? totalBs : 0;
+        const baseImponibleBs = override
+          ? Number(override.baseImponibleBs || 0)
+          : aliquot > 0
+            ? Math.max(0, totalBs - exemptBs) * (100 / (100 + aliquot))
+            : 0;
+        const ivaCreditoBs = override
+          ? Number(override.ivaBs || 0)
+          : baseImponibleBs * (aliquot / 100);
+        const ivaRetentionPercent = (override?.ivaRetentionPercent ?? 0) as 0 | 75 | 100;
+        const ivaRetenidoBs = override ? Number(override.ivaRetenidoBs || 0) : 0;
+        const islrPercent = override?.islrPercent ?? 0;
+        const islrRetenidoBs = override ? Number(override.islrRetenidoBs || 0) : 0;
+        const docType = (override?.docType || '01') as '01' | '02' | '03';
+        const periodCompact = dateIso.slice(0, 7);
+
+        rows.push({
+          rowNum: 0,
+          id: billKey,
+          entryId: billKey,
+          dateIso,
+          dateDisplay: formatDateDdMmYyyy(dateIso),
+          supplierRif: formatRifDisplay(override?.rif || bill.supplierRif || 'J-00000000-0'),
+          supplierName: override?.razonSocial || `${bill.supplierName || 'Proveedor'}${bill.status === 'pending' ? ' (CxP)' : ''}`,
+          docType,
+          affectedDoc: override?.affectedInvoice || '',
+          invoiceNumber: override?.invoiceNumber || bill.fiscalInvoice || `CXP-${String(idx + 1).padStart(4, '0')}`,
+          controlNumber: override?.controlNumber || bill.fiscalControl || `00-${String(idx + 1).padStart(7, '0')}`,
+          totalPurchaseBs: exemptBs + baseImponibleBs + ivaCreditoBs,
+          exemptBs,
+          baseImponibleBs,
+          aliquotPercent: aliquot,
+          ivaCreditoBs,
+          ivaRetentionPercent,
+          ivaRetenidoBs,
+          retentionVoucherNumber:
+            override?.retentionVoucherNumber ||
+            (ivaRetenidoBs > 0 ? generateRetentionVoucherNumber(periodCompact, idx + 1) : ''),
+          islrConceptCode: override?.islrConceptCode || '053',
+          islrPercent,
+          islrRetenidoBs,
+          totalUsd: (exemptBs + baseImponibleBs + ivaCreditoBs) / safeRate,
+          category: bill.category || 'Insumos'
+        });
+      });
+
     rows.sort((a, b) => a.dateIso.localeCompare(b.dateIso));
     return rows.map((r, i) => ({ ...r, rowNum: i + 1 }));
-  }, [allEntries, purchaseOverridesByTarget, safeRate, selectedPeriod, showAllPeriods]);
+  }, [allEntries, supplierBills, purchaseOverridesByTarget, safeRate, selectedPeriod, showAllPeriods]);
 
   // =====================================================================
   // SUBTAB 1 STATE: LIBRO DE VENTAS SENIAT
@@ -1206,6 +1308,22 @@ export default function SeniatFiscalModule({
       retencionesAcumuladasPorDescontar
     };
   }, [allDetailedSalesRows, allPurchaseRows, excessCreditInput]);
+
+  useEffect(() => {
+    if (!onFiscalSummaryChange) return;
+    const retencionesBs = allPurchaseRows.reduce((s, p) => s + (p.islrRetenidoBs || 0), 0);
+    onFiscalSummaryChange({
+      periodLabel: companyInfo.periodLabel,
+      ivaDebitoBs: forma30.casilla42,
+      ivaDebitoUSD: forma30.casilla42 / safeRate,
+      ivaCreditoBs: forma30.casilla51,
+      ivaCreditoUSD: forma30.casilla51 / safeRate,
+      igtfBs: forma30.casilla70,
+      igtfUSD: forma30.casilla70 / safeRate,
+      retencionesBs,
+      retencionesUSD: retencionesBs / safeRate
+    });
+  }, [onFiscalSummaryChange, companyInfo.periodLabel, forma30.casilla42, forma30.casilla51, forma30.casilla70, allPurchaseRows, safeRate]);
 
   const handleCopyForma30 = async () => {
     const text = [

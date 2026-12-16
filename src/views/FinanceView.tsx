@@ -102,6 +102,7 @@ interface FinanceEntry {
   isAutomatic?: boolean;
   sessionId?: string;
   accountId?: string;
+  supplierBillId?: string;
   igtfAmount?: number;
   fiscalControl?: string;
   clientName?: string;
@@ -176,6 +177,17 @@ export default function FinanceView() {
   // Detail view state
   const [selectedDetailEntry, setSelectedDetailEntry] = useState<FinanceEntry | null>(null);
   const [currentDetailOrders, setCurrentDetailOrders] = useState<any[]>([]);
+  const [seniatSummary, setSeniatSummary] = useState<{
+    periodLabel: string;
+    ivaDebitoBs: number;
+    ivaDebitoUSD: number;
+    ivaCreditoBs: number;
+    ivaCreditoUSD: number;
+    igtfBs: number;
+    igtfUSD: number;
+    retencionesBs: number;
+    retencionesUSD: number;
+  } | null>(null);
 
   // Exportación Contable state
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
@@ -668,6 +680,9 @@ Referencia:  ${reference}
         fiscalInvoice: t.fiscalInvoice || `F-${t.id?.substring(0, 6).toUpperCase() || 'POS'}`,
         taxRate: 16, // 16% VAT is standard
         taxAmount: Number(t.amount || 0) * (16 / 116), // VAT included in total amount
+        ...(t.igtfAmount !== undefined || sessionPayment.igtfAmount !== undefined
+          ? { igtfAmount: Number(t.igtfAmount ?? sessionPayment.igtfAmount ?? 0) }
+          : {}),
         paymentMethod: t.method || 'cash',
         paymentReference: t.reference || sessionPayment.reference || session?.pendingPayment?.reference || null,
         receiptImage: t.receiptImage || sessionPayment.receiptImage || session?.pendingPayment?.receiptImage || null,
@@ -1236,6 +1251,8 @@ Referencia:  ${reference}
         description: `Pago a Proveedor: ${bill.supplierName} - ${bill.description}`,
         timestamp: new Date().toISOString(),
         isFiscal: bill.isFiscal,
+        supplierBillId: bill.id,
+        supplierName: bill.supplierName,
         fiscalInvoice: bill.fiscalInvoice || '',
         taxRate: taxRateValue,
         taxAmount: calculatedTaxAmount,
@@ -1530,7 +1547,7 @@ Referencia:  ${reference}
                     </div>
                   ) : (
                     <SafeChartContainer className="h-[280px] w-full min-w-0">
-                      <AreaChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                      <AreaChart data={chartData} margin={{ top: 10, right: 14, left: 6, bottom: 0 }}>
                         <defs>
                           <linearGradient id="colorIngresos" x1="0" y1="0" x2="0" y2="1">
                             <stop offset="5%" stopColor="#10b981" stopOpacity={0.2}/>
@@ -1543,7 +1560,7 @@ Referencia:  ${reference}
                         </defs>
                         <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
                         <XAxis dataKey="date" tickLine={false} axisLine={false} tick={{ fontSize: 10, fill: '#94a3b8' }} />
-                        <YAxis tickLine={false} axisLine={false} tick={{ fontSize: 10, fill: '#94a3b8' }} />
+                        <YAxis width={64} tickLine={false} axisLine={false} tick={{ fontSize: 10, fill: '#94a3b8' }} />
                         <Tooltip 
                           contentStyle={{ backgroundColor: '#0f172a', borderRadius: '16px', border: 'none', color: '#fff' }}
                           labelStyle={{ fontWeight: 'bold', fontSize: '11px', color: '#94a3b8' }}
@@ -2298,49 +2315,71 @@ Referencia:  ${reference}
                 </div>
               </div>
 
-              {/* Fiscal Stats Board */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {/* VAT Debit */}
-                <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex flex-col justify-between">
-                  <div>
-                    <span className="text-[10px] uppercase tracking-wider text-slate-400 font-bold block">Débito Fiscal Recaudado (IVA 16%)</span>
-                    <div className="text-2xl font-extrabold font-mono tabular-nums text-rose-600 mt-1.5">{formatPrice(stats.totalIvaDebito)}</div>
-                    <div className="text-xs text-slate-400 font-mono tabular-nums font-bold mt-1">
-                      {formatBs(toBolivares(stats.totalIvaDebito))}
-                    </div>
-                  </div>
-                  <p className="text-[11px] text-slate-400 mt-3 leading-normal">Total IVA cobrado de facturas y ventas por caja registradas en el período.</p>
-                </div>
+              {/* Fiscal Stats Board (100% synced with Libro de Ventas, Libro de Compras & Forma 30) */}
+              {(() => {
+                const kpiDebitoUSD = seniatSummary ? seniatSummary.ivaDebitoUSD : stats.totalIvaDebito;
+                const kpiDebitoBs = seniatSummary ? seniatSummary.ivaDebitoBs : toBolivares(stats.totalIvaDebito);
+                const kpiCreditoUSD = seniatSummary ? seniatSummary.ivaCreditoUSD : stats.totalIvaCredito;
+                const kpiCreditoBs = seniatSummary ? seniatSummary.ivaCreditoBs : toBolivares(stats.totalIvaCredito);
+                const kpiIgtfUSD = seniatSummary ? seniatSummary.igtfUSD : stats.totalIgtfCollected;
+                const kpiRetUSD = seniatSummary ? seniatSummary.retencionesUSD : stats.totalWithholdings;
+                const kpiTotalRetIgtfUSD = kpiRetUSD + kpiIgtfUSD;
+                const kpiTotalRetIgtfBs = seniatSummary
+                  ? seniatSummary.retencionesBs + seniatSummary.igtfBs
+                  : toBolivares(kpiTotalRetIgtfUSD);
+                const periodTag = seniatSummary?.periodLabel || 'Período activo';
 
-                {/* VAT Credit */}
-                <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex flex-col justify-between">
-                  <div>
-                    <span className="text-[10px] uppercase tracking-wider text-slate-400 font-bold block">Crédito Fiscal Deducible (IVA Pagado)</span>
-                    <div className="text-2xl font-extrabold font-mono tabular-nums text-emerald-600 mt-1.5">{formatPrice(stats.totalIvaCredito)}</div>
-                    <div className="text-xs text-slate-400 font-mono tabular-nums font-bold mt-1">
-                      {formatBs(toBolivares(stats.totalIvaCredito))}
+                return (
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    {/* VAT Debit */}
+                    <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex flex-col justify-between">
+                      <div>
+                        <span className="text-[10px] uppercase tracking-wider text-slate-400 font-bold block">
+                          Débito Fiscal Recaudado (IVA) · {periodTag}
+                        </span>
+                        <div className="text-2xl font-extrabold font-mono tabular-nums text-rose-600 mt-1.5">{formatPrice(kpiDebitoUSD)}</div>
+                        <div className="text-xs text-slate-400 font-mono tabular-nums font-bold mt-1">
+                          {formatBs(kpiDebitoBs)}
+                        </div>
+                      </div>
+                      <p className="text-[11px] text-slate-400 mt-3 leading-normal">IVA cobrado en ventas fiscales del período seleccionado (Casilla 42 Forma 30).</p>
                     </div>
-                  </div>
-                  <p className="text-[11px] text-slate-400 mt-3 leading-normal">IVA deducible proveniente de egresos operacionales justificados con Factura Fiscal.</p>
-                </div>
 
-                {/* Estimated IGTF + Withholdings */}
-                <div className="bg-indigo-50/70 p-5 rounded-2xl border border-indigo-200/70 shadow-2xs flex flex-col justify-between">
-                  <div>
-                    <span className="text-[10px] uppercase tracking-wider text-indigo-700 font-bold block">Retenciones Acumuladas & IGTF 3%</span>
-                    <div className="text-2xl font-extrabold font-mono tabular-nums text-indigo-900 mt-1.5">
-                      {formatPrice(stats.totalWithholdings + stats.totalIgtfCollected)}
+                    {/* VAT Credit */}
+                    <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex flex-col justify-between">
+                      <div>
+                        <span className="text-[10px] uppercase tracking-wider text-slate-400 font-bold block">
+                          Crédito Fiscal Deducible (IVA) · {periodTag}
+                        </span>
+                        <div className="text-2xl font-extrabold font-mono tabular-nums text-emerald-600 mt-1.5">{formatPrice(kpiCreditoUSD)}</div>
+                        <div className="text-xs text-slate-400 font-mono tabular-nums font-bold mt-1">
+                          {formatBs(kpiCreditoBs)}
+                        </div>
+                      </div>
+                      <p className="text-[11px] text-slate-400 mt-3 leading-normal">IVA deducible de compras y CxP fiscales del período (Casilla 51 Forma 30).</p>
                     </div>
-                    <div className="text-xs text-indigo-600 font-mono tabular-nums mt-1">
-                      {formatBs(toBolivares(stats.totalWithholdings + stats.totalIgtfCollected))}
+
+                    {/* Estimated IGTF + Withholdings */}
+                    <div className="bg-indigo-50/70 p-5 rounded-2xl border border-indigo-200/70 shadow-2xs flex flex-col justify-between">
+                      <div>
+                        <span className="text-[10px] uppercase tracking-wider text-indigo-700 font-bold block">
+                          Retenciones &amp; IGTF 3% · {periodTag}
+                        </span>
+                        <div className="text-2xl font-extrabold font-mono tabular-nums text-indigo-900 mt-1.5">
+                          {formatPrice(kpiTotalRetIgtfUSD)}
+                        </div>
+                        <div className="text-xs text-indigo-600 font-mono tabular-nums mt-1">
+                          {formatBs(kpiTotalRetIgtfBs)}
+                        </div>
+                      </div>
+                      <div className="mt-3 pt-3 border-t border-indigo-200/70 text-[11px] font-mono tabular-nums flex justify-between text-indigo-700">
+                        <span>ISLR: {formatPrice(kpiRetUSD)}</span>
+                        <span>IGTF 3%: {formatPrice(kpiIgtfUSD)}</span>
+                      </div>
                     </div>
                   </div>
-                  <div className="mt-3 pt-3 border-t border-indigo-200/70 text-[11px] font-mono tabular-nums flex justify-between text-indigo-700">
-                    <span>ISLR: {formatPrice(stats.totalWithholdings)}</span>
-                    <span>IGTF: {formatPrice(stats.totalIgtfCollected)}</span>
-                  </div>
-                </div>
-              </div>
+                );
+              })()}
 
               {/* Módulo Completo SENIAT & Valery Profesional (6 Subpestañas) */}
               <SeniatFiscalModule
@@ -2354,6 +2393,7 @@ Referencia:  ${reference}
                 formatBs={formatBs}
                 toBolivares={toBolivares}
                 onSelectEntryDetail={(entry) => setSelectedDetailEntry(entry)}
+                onFiscalSummaryChange={setSeniatSummary}
               />
             </div>
           )}

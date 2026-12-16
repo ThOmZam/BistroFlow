@@ -63,7 +63,7 @@ export const DEFAULT_PAYMENT_METHODS: PaymentMethodItem[] = [
     name: 'Crédito',
     type: 'credito',
     currency: 'USD',
-    enabled: false,
+    enabled: true,
     requiresReference: false,
     details: {
       notes: 'Crédito a clientes / cuentas por cobrar con autorización de PIN'
@@ -249,7 +249,8 @@ export function useRestaurantData() {
     coursePacingEnabled: true,
     seatOrderingEnabled: true,
     feedbackEnabled: true,
-    creditEnabled: false,
+    creditEnabled: true,
+    igtfEnabled: true,
     paymentMethodsList: DEFAULT_PAYMENT_METHODS
   });
 
@@ -378,17 +379,23 @@ export function useRestaurantData() {
           coursePacingEnabled: data.coursePacingEnabled !== undefined ? data.coursePacingEnabled : true,
           seatOrderingEnabled: data.seatOrderingEnabled !== undefined ? data.seatOrderingEnabled : true,
           feedbackEnabled: data.feedbackEnabled !== undefined ? data.feedbackEnabled : true,
-          creditEnabled: data.creditEnabled !== undefined ? data.creditEnabled : false,
+          creditEnabled: data.creditEnabled !== undefined ? data.creditEnabled : true,
+          igtfEnabled: data.igtfEnabled !== undefined ? data.igtfEnabled : true,
           paymentMethodsList: (() => {
             const saved = data.paymentMethodsList;
             if (!saved || !Array.isArray(saved) || saved.length === 0) {
               return DEFAULT_PAYMENT_METHODS;
             }
+            const next = [...saved];
             const copDefault = DEFAULT_PAYMENT_METHODS.find(m => m.id === 'pesos_cop');
-            if (copDefault && !saved.some((m: PaymentMethodItem) => m.id === 'pesos_cop')) {
-              return [...saved, copDefault];
+            if (copDefault && !next.some((m: PaymentMethodItem) => m.id === 'pesos_cop')) {
+              next.push(copDefault);
             }
-            return saved;
+            const creditDefault = DEFAULT_PAYMENT_METHODS.find(m => m.id === 'credito');
+            if (creditDefault && !next.some((m: PaymentMethodItem) => m.id === 'credito')) {
+              next.push(creditDefault);
+            }
+            return next;
           })()
         } as any);
 

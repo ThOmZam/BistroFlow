@@ -218,6 +218,36 @@ export interface IngredientProduction {
   timestamp: string;
 }
 
+export type InventoryKardexMovementType =
+  | 'sale'
+  | 'purchase'
+  | 'waste'
+  | 'waste_reversal'
+  | 'production_consume'
+  | 'production_output'
+  | 'production_reversal'
+  | 'adjustment';
+
+export interface InventoryKardexMovement {
+  id: string;
+  ingredientId: string;
+  ingredientName: string;
+  unit: string;
+  type: InventoryKardexMovementType;
+  quantityDelta: number;
+  previousStock: number;
+  newStock: number;
+  unitCost: number;
+  totalCost: number;
+  referenceLabel: string;
+  note?: string;
+  menuItemId?: string;
+  menuItemName?: string;
+  sessionId?: string;
+  source?: string;
+  timestamp: string;
+}
+
 export interface Client {
   id: string;
   name: string;

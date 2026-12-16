@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { collection, onSnapshot, doc, updateDoc, addDoc, writeBatch, deleteDoc, deleteField, getDocs, query, where, runTransaction } from 'firebase/firestore';
+import { collection, onSnapshot, doc, updateDoc, addDoc, writeBatch, deleteDoc, deleteField, getDocs, query, where, runTransaction, orderBy, limit } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useRestaurantData } from '../hooks/useRestaurantData';
 import { useCurrency } from '../context/CurrencyContext';
@@ -8,7 +8,7 @@ import NumericInput from '../components/NumericInput';
 import ERPPageHeader from '../components/ERPPageHeader';
 import ERPSubMenuTabs from '../components/ERPSubMenuTabs';
 import UnifiedMenuManager from '../components/UnifiedMenuManager';
-import { Ingredient, IngredientProduction, MenuItem } from '../types';
+import { Ingredient, IngredientProduction, InventoryKardexMovement, InventoryKardexMovementType, MenuItem } from '../types';
 import {
   computePreparedRecipeCost,
   getEffectiveRecipeForVariant,
@@ -59,7 +59,8 @@ import {
   SlidersHorizontal,
   Minus,
   RotateCcw,
-  CheckCircle2
+  CheckCircle2,
+  History
 } from 'lucide-react';
 
 interface IngredientWithCost extends Ingredient {
@@ -80,7 +81,7 @@ export default function InventoryView() {
   } = useCurrency();
   const exchangeRate = currentRateBs || 874.73;
   const [ingredients, setIngredients] = useState<IngredientWithCost[]>([]);
-  const [activeTab, setActiveTab] = useState<'menu' | 'stock' | 'recipes' | 'production' | 'purchases' | 'waste'>('menu');
+  const [activeTab, setActiveTab] = useState<'menu' | 'stock' | 'recipes' | 'production' | 'purchases' | 'waste' | 'kardex'>('menu');
   const [isSeeding, setIsSeeding] = useState(false);
 
   // --- UNIFIED MENU MANAGER COORDINATION STATES ---
@@ -172,6 +173,12 @@ export default function InventoryView() {
   const [recipeSearchTerm, setRecipeSearchTerm] = useState('');
   const [recipeCategoryFilter, setRecipeCategoryFilter] = useState<string>('all');
 
+  // Kardex (Movimientos individuales por insumo)
+  const [kardexMovements, setKardexMovements] = useState<InventoryKardexMovement[]>([]);
+  const [kardexIngredientFilter, setKardexIngredientFilter] = useState<string>('all');
+  const [kardexTypeFilter, setKardexTypeFilter] = useState<string>('all');
+  const [kardexSearchTerm, setKardexSearchTerm] = useState<string>('');
+
   useEffect(() => {
     return onSnapshot(collection(db, 'inventory_wastes'), (snap) => {
       const list = snap.docs.map(d => ({ ...d.data(), id: d.id }));
@@ -213,6 +220,19 @@ export default function InventoryView() {
         return timeB - timeA;
       });
       setProductions(list);
+    });
+  }, []);
+
+  useEffect(() => {
+    const q = query(collection(db, 'inventory_kardex'), orderBy('timestamp', 'desc'), limit(400));
+    return onSnapshot(q, (snap) => {
+      const list = snap.docs.map(d => ({ ...d.data(), id: d.id } as InventoryKardexMovement));
+      list.sort((a, b) => {
+        const timeA = a.timestamp ? new Date(a.timestamp).getTime() || 0 : 0;
+        const timeB = b.timestamp ? new Date(b.timestamp).getTime() || 0 : 0;
+        return timeB - timeA;
+      });
+      setKardexMovements(list);
     });
   }, []);
 
@@ -453,10 +473,28 @@ export default function InventoryView() {
         };
 
         const batch = writeBatch(db);
+        const nowIso = new Date().toISOString();
         if (isCreatingIng) {
           const invRef = doc(collection(db, 'inventory'));
           batch.set(invRef, preparedData);
+          if (stockNum > 0) {
+            batch.set(doc(collection(db, 'inventory_kardex')), {
+              ingredientId: invRef.id,
+              ingredientName: preparedData.name,
+              unit: preparedData.unit,
+              type: 'adjustment',
+              quantityDelta: stockNum,
+              previousStock: 0,
+              newStock: stockNum,
+              unitCost,
+              totalCost: Math.round(stockNum * unitCost * 10000) / 10000,
+              referenceLabel: 'Stock inicial (Insumo preparado)',
+              timestamp: nowIso
+            });
+          }
         } else if (editingIng) {
+          const prevStock = roundQty(Number(editingIng.stock || 0));
+          const delta = roundQty(stockNum - prevStock);
           batch.update(doc(db, 'inventory', editingIng.id), {
             ...preparedData,
             purchaseUnit: deleteField(),
@@ -464,6 +502,21 @@ export default function InventoryView() {
             yieldSamplePurchaseQty: deleteField(),
             yieldSampleRecipeQty: deleteField()
           });
+          if (Math.abs(delta) > 0.0001) {
+            batch.set(doc(collection(db, 'inventory_kardex')), {
+              ingredientId: editingIng.id,
+              ingredientName: preparedData.name,
+              unit: preparedData.unit,
+              type: 'adjustment',
+              quantityDelta: delta,
+              previousStock: prevStock,
+              newStock: stockNum,
+              unitCost,
+              totalCost: Math.round(Math.abs(delta) * unitCost * 10000) / 10000,
+              referenceLabel: 'Ajuste manual de stock (Insumo preparado)',
+              timestamp: nowIso
+            });
+          }
           const depUpdates = collectDependentPreparedCostUpdates({
             ...editingIng,
             ...preparedData,
@@ -527,8 +580,27 @@ export default function InventoryView() {
         };
 
         const batch = writeBatch(db);
+        const nowIso = new Date().toISOString();
         const invRef = doc(collection(db, 'inventory'));
         batch.set(invRef, createData);
+
+        if (preview.resolvedStock > 0) {
+          batch.set(doc(collection(db, 'inventory_kardex')), {
+            ingredientId: invRef.id,
+            ingredientName: baseData.name,
+            unit: baseData.unit,
+            type: ingForm.registerAsExpense ? 'purchase' : 'adjustment',
+            quantityDelta: preview.resolvedStock,
+            previousStock: 0,
+            newStock: preview.resolvedStock,
+            unitCost: baseData.cost,
+            totalCost: Math.round(preview.resolvedStock * baseData.cost * 10000) / 10000,
+            referenceLabel: ingForm.registerAsExpense
+              ? `Compra inicial de insumo: ${formatQty(preview.resolvedStock)} ${baseData.unit}`
+              : 'Stock inicial de inventario',
+            timestamp: nowIso
+          });
+        }
 
         if (ingForm.registerAsExpense && preview.resolvedStock > 0 && preview.totalInitialValue > 0) {
           const finRef = doc(collection(db, 'finance_entries'));
@@ -541,7 +613,7 @@ export default function InventoryView() {
             category: 'Insumos',
             amount: preview.totalInitialValue,
             description: `Compra Inicial de Insumo: ${qtyDesc} de ${ingForm.name.trim()} (Registrado desde Nuevo Insumo)`,
-            timestamp: new Date().toISOString(),
+            timestamp: nowIso,
             isFiscal: false,
             paymentMethod: ingForm.expensePaymentMethod || 'cash'
           });
@@ -569,7 +641,24 @@ export default function InventoryView() {
               })
         };
         const batch = writeBatch(db);
+        const prevStock = roundQty(Number(editingIng.stock || 0));
+        const delta = roundQty(preview.resolvedStock - prevStock);
         batch.update(doc(db, 'inventory', editingIng.id), updateData);
+        if (Math.abs(delta) > 0.0001) {
+          batch.set(doc(collection(db, 'inventory_kardex')), {
+            ingredientId: editingIng.id,
+            ingredientName: baseData.name,
+            unit: baseData.unit,
+            type: 'adjustment',
+            quantityDelta: delta,
+            previousStock: prevStock,
+            newStock: preview.resolvedStock,
+            unitCost: baseData.cost,
+            totalCost: Math.round(Math.abs(delta) * baseData.cost * 10000) / 10000,
+            referenceLabel: 'Ajuste manual de stock',
+            timestamp: new Date().toISOString()
+          });
+        }
         const depUpdates = collectDependentPreparedCostUpdates({
           ...editingIng,
           ...baseData,
@@ -684,6 +773,8 @@ export default function InventoryView() {
         ? `${formatQty(qty)} ${selectedIng.purchaseUnit} (= ${formatQty(addedRecipeQty)} ${selectedIng.unit})`
         : `${formatQty(addedRecipeQty)} ${selectedIng.unit}`;
 
+      const nowIso = new Date().toISOString();
+      const prevStock = roundQty(selectedIng.stock || 0);
       const batch = writeBatch(db);
       batch.update(doc(db, 'inventory', selectedIng.id), {
         stock: newStock,
@@ -704,9 +795,23 @@ export default function InventoryView() {
         category: 'Insumos',
         amount: Math.round(totalPaid * 100) / 100,
         description: `Compra de Insumo: ${qtyDesc} de ${selectedIng.name} (Registrado desde Inventario)`,
-        timestamp: new Date().toISOString(),
+        timestamp: nowIso,
         isFiscal: false,
         paymentMethod: purchasePaymentMethod || 'cash'
+      });
+
+      batch.set(doc(collection(db, 'inventory_kardex')), {
+        ingredientId: selectedIng.id,
+        ingredientName: selectedIng.name,
+        unit: selectedIng.unit,
+        type: 'purchase',
+        quantityDelta: addedRecipeQty,
+        previousStock: prevStock,
+        newStock,
+        unitCost: newUnitCost,
+        totalCost: Math.round(totalPaid * 10000) / 10000,
+        referenceLabel: `Compra: ${qtyDesc}`,
+        timestamp: nowIso
       });
 
       await batch.commit();
@@ -752,13 +857,18 @@ export default function InventoryView() {
       }
 
       const totalLoss = qty * (selectedIng.cost || 0);
-      const newStock = Math.max(0, selectedIng.stock - qty);
+      const prevStock = roundQty(selectedIng.stock || 0);
+      const newStock = Math.max(0, roundQty(prevStock - qty));
+      const actualDelta = roundQty(newStock - prevStock);
+      const nowIso = new Date().toISOString();
 
-      await updateDoc(doc(db, 'inventory', selectedIng.id), {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'inventory', selectedIng.id), {
         stock: newStock
       });
 
-      const wasteDocRef = await addDoc(collection(db, 'inventory_wastes'), {
+      const wasteDocRef = doc(collection(db, 'inventory_wastes'));
+      batch.set(wasteDocRef, {
         ingredientId: selectedIng.id,
         ingredientName: selectedIng.name,
         unit: selectedIng.unit,
@@ -767,19 +877,36 @@ export default function InventoryView() {
         totalLoss: totalLoss,
         reason: wasteReason,
         note: wasteNote.trim(),
-        timestamp: new Date().toISOString()
+        timestamp: nowIso
       });
 
-      await addDoc(collection(db, 'finance_entries'), {
+      batch.set(doc(collection(db, 'finance_entries')), {
         type: 'expense',
         category: 'Mermas y Desperdicios',
         amount: totalLoss,
         description: `Merma de Insumo: ${qty} ${selectedIng.unit} de ${selectedIng.name} por ${wasteReason}. Nota: ${wasteNote.trim() || 'Sin notas.'}`,
-        timestamp: new Date().toISOString(),
+        timestamp: nowIso,
         isFiscal: false,
         paymentMethod: 'cash',
         wasteRefId: wasteDocRef.id
       });
+
+      batch.set(doc(collection(db, 'inventory_kardex')), {
+        ingredientId: selectedIng.id,
+        ingredientName: selectedIng.name,
+        unit: selectedIng.unit,
+        type: 'waste',
+        quantityDelta: actualDelta !== 0 ? actualDelta : -roundQty(qty),
+        previousStock: prevStock,
+        newStock,
+        unitCost: Number(selectedIng.cost || 0),
+        totalCost: Math.round(totalLoss * 10000) / 10000,
+        referenceLabel: `Merma: ${wasteReason}`,
+        note: wasteNote.trim() || undefined,
+        timestamp: nowIso
+      });
+
+      await batch.commit();
 
       playSuccessSound();
       alert(`Merma registrada con éxito. Stock de ${selectedIng.name} reducido a ${newStock} ${selectedIng.unit}. Pérdida de ${formatPrice(totalLoss)} ${activeCurrency} registrada.`);
@@ -836,9 +963,25 @@ export default function InventoryView() {
         const ingSnap = ingRef ? await transaction.get(ingRef) : null;
 
         if (ingRef && ingSnap?.exists()) {
-          const currentStock = Number(ingSnap.data()?.stock || 0);
+          const ingData = ingSnap.data() as IngredientWithCost;
+          const currentStock = roundQty(Number(ingData?.stock || 0));
+          const restoredQty = roundQty(Number(waste.quantity || 0));
+          const nextStock = roundQty(currentStock + restoredQty);
           transaction.update(ingRef, {
-            stock: currentStock + Number(waste.quantity || 0)
+            stock: nextStock
+          });
+          transaction.set(doc(collection(db, 'inventory_kardex')), {
+            ingredientId: waste.ingredientId,
+            ingredientName: ingData?.name || waste.ingredientName,
+            unit: ingData?.unit || waste.unit || 'und',
+            type: 'waste_reversal',
+            quantityDelta: restoredQty,
+            previousStock: currentStock,
+            newStock: nextStock,
+            unitCost: Number(waste.cost ?? ingData?.cost ?? 0),
+            totalCost: Number(waste.totalLoss ?? 0),
+            referenceLabel: `Anulación de merma (${waste.reason || 'Reverso'})`,
+            timestamp: new Date().toISOString()
           });
         }
 
@@ -961,17 +1104,51 @@ export default function InventoryView() {
         const unitCost = roundCost(roundedTotalCost / producedQty);
         const nextPreparedStock = roundQty((Number(prepFresh.stock) || 0) + producedQty);
 
+        const nowIso = new Date().toISOString();
+        const prevPrepStock = roundQty(Number(prepFresh.stock) || 0);
+
         for (const entry of baseSnaps) {
           const requiredQty = roundQty(Number(entry.ri.quantity) * freshBatches);
-          const currentStock = Number(entry.data.stock) || 0;
+          const currentStock = roundQty(Number(entry.data.stock) || 0);
+          const nextBaseStock = Math.max(0, roundQty(currentStock - requiredQty));
+          const baseUnitCost = Number(entry.data.cost) || 0;
           transaction.update(entry.ref, {
-            stock: Math.max(0, roundQty(currentStock - requiredQty))
+            stock: nextBaseStock
+          });
+          transaction.set(doc(collection(db, 'inventory_kardex')), {
+            ingredientId: entry.ri.ingredientId,
+            ingredientName: entry.data.name,
+            unit: entry.data.unit,
+            type: 'production_consume',
+            quantityDelta: roundQty(nextBaseStock - currentStock),
+            previousStock: currentStock,
+            newStock: nextBaseStock,
+            unitCost: baseUnitCost,
+            totalCost: Math.round(requiredQty * baseUnitCost * 10000) / 10000,
+            referenceLabel: `Consumo producción: ${prepFresh.name} (+${formatQty(producedQty)} ${prepFresh.unit})`,
+            ...(prodNote.trim() ? { note: prodNote.trim() } : {}),
+            timestamp: nowIso
           });
         }
 
         transaction.update(prepRef, {
           stock: nextPreparedStock,
           cost: unitCost
+        });
+
+        transaction.set(doc(collection(db, 'inventory_kardex')), {
+          ingredientId: selectedPrep.id,
+          ingredientName: prepFresh.name,
+          unit: prepFresh.unit,
+          type: 'production_output',
+          quantityDelta: producedQty,
+          previousStock: prevPrepStock,
+          newStock: nextPreparedStock,
+          unitCost,
+          totalCost: roundedTotalCost,
+          referenceLabel: `Lote producido (${formatQty(freshBatches)} ${freshBatches === 1 ? 'lote' : 'lotes'})`,
+          ...(prodNote.trim() ? { note: prodNote.trim() } : {}),
+          timestamp: nowIso
         });
 
         const prodRef = doc(collection(db, 'inventory_productions'));
@@ -985,7 +1162,7 @@ export default function InventoryView() {
           unitCost,
           consumedIngredients: consumedList,
           note: prodNote.trim(),
-          timestamp: new Date().toISOString()
+          timestamp: nowIso
         });
       });
 
@@ -1039,27 +1216,62 @@ export default function InventoryView() {
           throw new Error(`ALREADY_CONSUMED:${formatQty(currentPrepStock)} ${prod.unit}:${formatQty(prod.producedQty)} ${prod.unit}`);
         }
 
-        const baseReads: Array<{ ref: any; stock: number; addQty: number }> = [];
+        const baseReads: Array<{ ref: any; id: string; name: string; unit: string; cost: number; stock: number; addQty: number }> = [];
         for (const c of prod.consumedIngredients || []) {
           const bRef = doc(db, 'inventory', c.ingredientId);
           const bSnap = await transaction.get(bRef);
           if (bSnap.exists()) {
+            const bData = bSnap.data() as IngredientWithCost;
             baseReads.push({
               ref: bRef,
-              stock: Number(bSnap.data()?.stock || 0),
-              addQty: Number(c.quantity) || 0
+              id: c.ingredientId,
+              name: bData?.name || c.ingredientName,
+              unit: bData?.unit || c.unit,
+              cost: Number(c.unitCost ?? bData?.cost ?? 0),
+              stock: roundQty(Number(bData?.stock || 0)),
+              addQty: roundQty(Number(c.quantity) || 0)
             });
           }
         }
 
+        const nowIso = new Date().toISOString();
+
         for (const br of baseReads) {
+          const nextBaseStock = roundQty(br.stock + br.addQty);
           transaction.update(br.ref, {
-            stock: roundQty(br.stock + br.addQty)
+            stock: nextBaseStock
+          });
+          transaction.set(doc(collection(db, 'inventory_kardex')), {
+            ingredientId: br.id,
+            ingredientName: br.name,
+            unit: br.unit,
+            type: 'production_reversal',
+            quantityDelta: br.addQty,
+            previousStock: br.stock,
+            newStock: nextBaseStock,
+            unitCost: br.cost,
+            totalCost: Math.round(br.addQty * br.cost * 10000) / 10000,
+            referenceLabel: `Anulación de lote: ${prod.preparedIngredientName}`,
+            timestamp: nowIso
           });
         }
 
+        const nextPrepStock = Math.max(0, roundQty(currentPrepStock - prod.producedQty));
         transaction.update(prepRef, {
-          stock: Math.max(0, roundQty(currentPrepStock - prod.producedQty))
+          stock: nextPrepStock
+        });
+        transaction.set(doc(collection(db, 'inventory_kardex')), {
+          ingredientId: prod.preparedIngredientId,
+          ingredientName: prod.preparedIngredientName,
+          unit: prod.unit,
+          type: 'production_reversal',
+          quantityDelta: roundQty(nextPrepStock - currentPrepStock),
+          previousStock: roundQty(currentPrepStock),
+          newStock: nextPrepStock,
+          unitCost: Number(prod.unitCost || 0),
+          totalCost: Number(prod.totalCost || 0),
+          referenceLabel: `Reverso de producción (-${formatQty(prod.producedQty)} ${prod.unit})`,
+          timestamp: nowIso
         });
 
         transaction.delete(prodRef);
@@ -1301,7 +1513,8 @@ export default function InventoryView() {
           { id: 'production', label: 'Producción (Lotes)', icon: <FlaskConical size={14} />, badge: preparedIngredients.length > 0 ? preparedIngredients.length : undefined },
           { id: 'recipes', label: 'Costos & Recetas', icon: <TrendingUp size={14} />, badge: menu.length > 0 ? menu.length : undefined },
           { id: 'purchases', label: 'Registrar Compra', icon: <ShoppingBag size={14} /> },
-          { id: 'waste', label: 'Mermas y Bajas', icon: <Trash2 size={14} />, badge: wastes.length > 0 ? wastes.length : undefined }
+          { id: 'waste', label: 'Mermas y Bajas', icon: <Trash2 size={14} />, badge: wastes.length > 0 ? wastes.length : undefined },
+          { id: 'kardex', label: 'Kardex (Movimientos)', icon: <History size={14} />, badge: kardexMovements.length > 0 ? kardexMovements.length : undefined }
         ]}
       />
 
@@ -1543,6 +1756,18 @@ export default function InventoryView() {
                                   <span>Preparar</span>
                                 </button>
                               )}
+                              <button
+                                onClick={() => {
+                                  setKardexIngredientFilter(ing.id);
+                                  setKardexTypeFilter('all');
+                                  setKardexSearchTerm('');
+                                  setActiveTab('kardex');
+                                }}
+                                className="p-2 hover:bg-indigo-50 rounded-lg text-slate-400 hover:text-indigo-600 transition-colors cursor-pointer"
+                                title="Ver Kardex de movimientos de este insumo"
+                              >
+                                <History size={16} />
+                              </button>
                               <button 
                                 onClick={() => handleEditIng(ing)}
                                 className="p-2 hover:bg-slate-100 rounded-lg text-slate-500 hover:text-black transition-colors cursor-pointer"
@@ -2445,6 +2670,208 @@ export default function InventoryView() {
                 </div>
               </div>
             )}
+          </div>
+        );
+      })()}
+
+      {/* --- TAB 7: KARDEX (TRAZABILIDAD INDIVIDUAL POR INSUMO) --- */}
+      {activeTab === 'kardex' && (() => {
+        const typeMetaMap: Record<InventoryKardexMovementType, { label: string; badgeClass: string }> = {
+          sale: { label: 'Venta / Receta', badgeClass: 'bg-sky-50 text-sky-700 border-sky-200/80' },
+          purchase: { label: 'Compra', badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200/80' },
+          production_output: { label: 'Prod. Lote (+)', badgeClass: 'bg-violet-50 text-violet-700 border-violet-200/80' },
+          production_consume: { label: 'Consumo Lote (-)', badgeClass: 'bg-amber-50 text-amber-800 border-amber-200/80' },
+          production_reversal: { label: 'Reverso Prod.', badgeClass: 'bg-slate-100 text-slate-700 border-slate-200' },
+          waste: { label: 'Merma (-)', badgeClass: 'bg-rose-50 text-rose-700 border-rose-200/80' },
+          waste_reversal: { label: 'Anul. Merma (+)', badgeClass: 'bg-teal-50 text-teal-700 border-teal-200/80' },
+          adjustment: { label: 'Ajuste Manual', badgeClass: 'bg-slate-100 text-slate-700 border-slate-200' }
+        };
+
+        const normalizedKardexTerm = normalizeSearchText(kardexSearchTerm.trim());
+        const filteredKardex = kardexMovements.filter(m => {
+          if (kardexIngredientFilter !== 'all' && m.ingredientId !== kardexIngredientFilter) return false;
+          if (kardexTypeFilter === 'sale' && m.type !== 'sale') return false;
+          if (kardexTypeFilter === 'purchase' && m.type !== 'purchase') return false;
+          if (kardexTypeFilter === 'production' && !['production_output', 'production_consume', 'production_reversal'].includes(m.type)) return false;
+          if (kardexTypeFilter === 'waste' && !['waste', 'waste_reversal'].includes(m.type)) return false;
+          if (kardexTypeFilter === 'adjustment' && m.type !== 'adjustment') return false;
+          if (normalizedKardexTerm) {
+            const hay = normalizeSearchText(`${m.ingredientName} ${m.referenceLabel} ${m.menuItemName || ''} ${m.note || ''}`);
+            if (!hay.includes(normalizedKardexTerm)) return false;
+          }
+          return true;
+        });
+
+        const totalSalesCount = filteredKardex.filter(m => m.type === 'sale').length;
+        const totalInQty = roundQty(filteredKardex.filter(m => m.quantityDelta > 0).reduce((s, m) => s + m.quantityDelta, 0));
+        const totalOutQty = roundQty(filteredKardex.filter(m => m.quantityDelta < 0).reduce((s, m) => s + Math.abs(m.quantityDelta), 0));
+        const selectedIngObj = kardexIngredientFilter !== 'all' ? ingredients.find(i => i.id === kardexIngredientFilter) : null;
+
+        return (
+          <div className="space-y-4">
+            {/* Filters */}
+            <div className="bg-white rounded-3xl border border-slate-100 shadow-sm p-4 sm:p-5 space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+                <div className="md:col-span-4 relative">
+                  <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
+                  <input
+                    type="text"
+                    value={kardexSearchTerm}
+                    onChange={(e) => setKardexSearchTerm(e.target.value)}
+                    placeholder="Buscar por plato, insumo o referencia..."
+                    className="w-full pl-10 pr-9 py-2.5 bg-slate-50 border border-slate-200/80 rounded-2xl text-xs font-medium placeholder:text-slate-400 outline-none focus:border-black focus:bg-white transition-all"
+                  />
+                  {kardexSearchTerm && (
+                    <button
+                      type="button"
+                      onClick={() => setKardexSearchTerm('')}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-1"
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
+                </div>
+
+                <div className="md:col-span-4">
+                  <select
+                    value={kardexIngredientFilter}
+                    onChange={(e) => setKardexIngredientFilter(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-3.5 py-2.5 text-xs font-bold outline-none focus:border-black"
+                  >
+                    <option value="all">Todos los insumos ({ingredients.length})</option>
+                    {sortedIngredientsAlphabetical.map(ing => (
+                      <option key={ing.id} value={ing.id}>
+                        {ing.name} ({formatQty(ing.stock)} {ing.unit})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="md:col-span-4">
+                  <select
+                    value={kardexTypeFilter}
+                    onChange={(e) => setKardexTypeFilter(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-3.5 py-2.5 text-xs font-bold outline-none focus:border-black"
+                  >
+                    <option value="all">Todos los tipos de movimiento</option>
+                    <option value="sale">Ventas / Consumo por Receta</option>
+                    <option value="purchase">Compras de Inventario</option>
+                    <option value="production">Producción de Lotes</option>
+                    <option value="waste">Mermas y Reversos</option>
+                    <option value="adjustment">Ajustes Manuales</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-slate-100">
+                <div className="bg-slate-50 rounded-2xl px-3.5 py-2.5 border border-slate-100">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Movimientos</div>
+                  <div className="font-mono font-black text-base text-slate-900 mt-0.5">{filteredKardex.length}</div>
+                </div>
+                <div className="bg-sky-50/70 rounded-2xl px-3.5 py-2.5 border border-sky-100">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-sky-700">Descuentos por Venta</div>
+                  <div className="font-mono font-black text-base text-sky-900 mt-0.5">{totalSalesCount}</div>
+                </div>
+                <div className="bg-emerald-50/70 rounded-2xl px-3.5 py-2.5 border border-emerald-100">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">Entradas</div>
+                  <div className="font-mono font-black text-base text-emerald-900 mt-0.5">
+                    +{formatQty(totalInQty)}{selectedIngObj ? ` ${selectedIngObj.unit}` : ''}
+                  </div>
+                </div>
+                <div className="bg-rose-50/70 rounded-2xl px-3.5 py-2.5 border border-rose-100">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-rose-700">Salidas</div>
+                  <div className="font-mono font-black text-base text-rose-900 mt-0.5">
+                    -{formatQty(totalOutQty)}{selectedIngObj ? ` ${selectedIngObj.unit}` : ''}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Kardex Table */}
+            <div className="bg-white rounded-[32px] border border-slate-100 shadow-sm overflow-hidden">
+              {filteredKardex.length === 0 ? (
+                <div className="py-16 px-4 text-center space-y-2.5">
+                  <div className="w-12 h-12 bg-slate-100 text-slate-400 rounded-2xl flex items-center justify-center mx-auto">
+                    <History size={22} />
+                  </div>
+                  <h5 className="font-bold text-slate-800 text-sm">No hay movimientos de Kardex registrados</h5>
+                  <p className="text-slate-400 text-xs max-w-md mx-auto">
+                    Cada venta descontada por receta, compra, merma, producción o ajuste de stock quedará registrada aquí insumo por insumo con su saldo anterior y resultante.
+                  </p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse min-w-[780px]">
+                    <thead>
+                      <tr className="bg-slate-50/60 border-b border-slate-100">
+                        <th className="p-4 pl-6 text-[10px] uppercase tracking-widest font-bold text-slate-400">Fecha / Hora</th>
+                        <th className="p-4 text-[10px] uppercase tracking-widest font-bold text-slate-400">Insumo</th>
+                        <th className="p-4 text-[10px] uppercase tracking-widest font-bold text-slate-400">Tipo</th>
+                        <th className="p-4 text-[10px] uppercase tracking-widest font-bold text-slate-400">Movimiento</th>
+                        <th className="p-4 text-[10px] uppercase tracking-widest font-bold text-slate-400">Saldo (Ant. → Nuevo)</th>
+                        <th className="p-4 text-[10px] uppercase tracking-widest font-bold text-slate-400">Costo / Valor</th>
+                        <th className="p-4 pr-6 text-[10px] uppercase tracking-widest font-bold text-slate-400">Detalle / Plato</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredKardex.map(mov => {
+                        const meta = typeMetaMap[mov.type] || { label: mov.type, badgeClass: 'bg-slate-100 text-slate-700 border-slate-200' };
+                        const isPositive = mov.quantityDelta >= 0;
+                        return (
+                          <tr key={mov.id} className="border-b border-slate-50 hover:bg-slate-50/40 text-xs transition-colors">
+                            <td className="p-4 pl-6 text-[11px] text-slate-500 font-mono whitespace-nowrap">
+                              {mov.timestamp
+                                ? new Date(mov.timestamp).toLocaleString('es-VE', {
+                                    timeZone: 'America/Caracas',
+                                    day: '2-digit',
+                                    month: '2-digit',
+                                    year: '2-digit',
+                                    hour: '2-digit',
+                                    minute: '2-digit'
+                                  })
+                                : '—'}
+                            </td>
+                            <td className="p-4">
+                              <button
+                                type="button"
+                                onClick={() => setKardexIngredientFilter(mov.ingredientId)}
+                                className="font-bold text-slate-900 hover:underline text-left cursor-pointer"
+                                title="Filtrar solo este insumo"
+                              >
+                                {mov.ingredientName}
+                              </button>
+                            </td>
+                            <td className="p-4 whitespace-nowrap">
+                              <span className={`inline-flex items-center px-2.5 py-1 rounded-lg text-[10px] font-bold border ${meta.badgeClass}`}>
+                                {meta.label}
+                              </span>
+                            </td>
+                            <td className="p-4 font-mono font-black whitespace-nowrap">
+                              <span className={isPositive ? 'text-emerald-600' : 'text-rose-600'}>
+                                {isPositive ? '+' : ''}{formatQty(mov.quantityDelta)} {mov.unit}
+                              </span>
+                            </td>
+                            <td className="p-4 font-mono text-[11px] text-slate-600 whitespace-nowrap">
+                              <span>{formatQty(mov.previousStock)}</span>
+                              <span className="mx-1.5 text-slate-400">→</span>
+                              <span className="font-bold text-slate-900">{formatQty(mov.newStock)} {mov.unit}</span>
+                            </td>
+                            <td className="p-4 font-mono whitespace-nowrap">
+                              <div className="font-bold text-slate-800">{formatPrice(mov.totalCost || 0)}</div>
+                              <div className="text-[10px] text-slate-400">{formatUnitCost(mov.unitCost || 0, mov.unit)}/{mov.unit}</div>
+                            </td>
+                            <td className="p-4 pr-6">
+                              <div className="font-semibold text-slate-800">{mov.referenceLabel}</div>
+                              {mov.note && <div className="text-[10px] text-slate-400 mt-0.5">{mov.note}</div>}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
           </div>
         );
       })()}

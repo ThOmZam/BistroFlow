@@ -67,31 +67,44 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [lastSynced, setLastSynced] = useState<string | null>(null);
 
+  const hasPersistedRateRef = React.useRef<boolean>(false);
+
   // 1. Listen to Firestore settings/general for live sync across all devices
   useEffect(() => {
     const unsub = onSnapshot(doc(db, 'settings', 'general'), (docSnap) => {
       if (docSnap.exists()) {
         const data = docSnap.data();
+        const curr = (data.activeCurrency && ['USD', 'EUR', 'USDT'].includes(data.activeCurrency))
+          ? (data.activeCurrency as CurrencyCode)
+          : activeCurrency;
+
         if (data.activeCurrency && ['USD', 'EUR', 'USDT'].includes(data.activeCurrency)) {
-          setActiveCurrencyState(data.activeCurrency as CurrencyCode);
-          localStorage.setItem('resto_active_currency', data.activeCurrency);
+          setActiveCurrencyState(curr);
+          localStorage.setItem('resto_active_currency', curr);
+        }
+
+        const parsedGeneralRate = Number(data.exchangeRate);
+        if (data.currencyRates || (Number.isFinite(parsedGeneralRate) && parsedGeneralRate > 0)) {
+          hasPersistedRateRef.current = true;
         }
 
         if (data.currencyRates) {
-          setRates(prev => ({
-            USD: { ...prev.USD, ...(data.currencyRates.USD || {}) },
-            EUR: { ...prev.EUR, ...(data.currencyRates.EUR || {}) },
-            USDT: { ...prev.USDT, ...(data.currencyRates.USDT || {}) },
-          }));
-        } else if (data.exchangeRate) {
-          // If only general exchangeRate is present, update active rate
           setRates(prev => {
-            const curr = data.activeCurrency || 'USD';
-            return {
-              ...prev,
-              [curr]: { ...prev[curr as CurrencyCode], rate: Number(data.exchangeRate) }
+            const next: AppCurrencyRates = {
+              USD: { ...prev.USD, ...(data.currencyRates.USD || {}) },
+              EUR: { ...prev.EUR, ...(data.currencyRates.EUR || {}) },
+              USDT: { ...prev.USDT, ...(data.currencyRates.USDT || {}) },
             };
+            if (Number.isFinite(parsedGeneralRate) && parsedGeneralRate > 0) {
+              next[curr] = { ...next[curr], rate: parsedGeneralRate };
+            }
+            return next;
           });
+        } else if (Number.isFinite(parsedGeneralRate) && parsedGeneralRate > 0) {
+          setRates(prev => ({
+            ...prev,
+            [curr]: { ...prev[curr], rate: parsedGeneralRate }
+          }));
         }
 
         if (data.copRate !== undefined && Number(data.copRate) > 0) {
@@ -197,11 +210,16 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
     }
 
     if (resolvedRates) {
-      setRates(resolvedRates);
       setLastSynced(new Date().toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
 
-      // Only save to Firestore if explicitly requested by Admin in Ajustes!
+      // Only overwrite in-memory operational rate on background fetch if no Firestore rate is persisted yet,
+      // or when Admin explicitly saves live rates to Firestore.
+      if (saveToFirestore || !hasPersistedRateRef.current) {
+        setRates(resolvedRates);
+      }
+
       if (saveToFirestore) {
+        hasPersistedRateRef.current = true;
         try {
           const activeRate = resolvedRates[activeCurrency]?.rate || resolvedRates.USD.rate;
           await setDoc(doc(db, 'settings', 'general'), {

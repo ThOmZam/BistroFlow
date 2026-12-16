@@ -19,7 +19,8 @@ export const inventoryService = {
     excludedIngredientIds: string[] = [],
     extras: ExtraOption[] = [],
     variantId?: string,
-    customOptions?: Array<{ ingredientId?: string; quantity?: number; name?: string }>
+    customOptions?: Array<{ ingredientId?: string; quantity?: number; name?: string }>,
+    meta?: { referenceLabel?: string; sessionId?: string; source?: string }
   ) {
     try {
       // Fetch all inventory items first to allow matching extras by ingredient name if ingredientId is unassigned
@@ -159,7 +160,7 @@ export const inventoryService = {
         if (deductionsMap.size === 0) return;
 
         // READ ALL Ingredient Docs in Transaction BEFORE ANY WRITES
-        const ingredientDocsMap = new Map<string, { ref: any; currentStock: number }>();
+        const ingredientDocsMap = new Map<string, { ref: any; currentStock: number; name: string; unit: string; cost: number }>();
         for (const [ingredientId] of deductionsMap.entries()) {
           const ingRef = doc(db, 'inventory', ingredientId);
           const ingDoc = await transaction.get(ingRef);
@@ -167,17 +168,50 @@ export const inventoryService = {
             const data = ingDoc.data() as Ingredient;
             ingredientDocsMap.set(ingredientId, {
               ref: ingRef,
-              currentStock: data.stock || 0
+              currentStock: Number(data.stock || 0),
+              name: data.name || 'Insumo',
+              unit: data.unit || 'und',
+              cost: Number(data.cost || 0)
             });
           }
         }
 
-        // WRITE ALL Updates
+        // WRITE ALL Updates + Kardex Traceability Records atomically
+        const nowIso = new Date().toISOString();
+        const dishLabel = matchedVariant?.name
+          ? `${quantity}x ${menuItem.name} (${matchedVariant.name})`
+          : `${quantity}x ${menuItem.name}`;
+        const defaultRefLabel = meta?.referenceLabel || `Venta / Consumo: ${dishLabel}`;
+
         for (const [ingredientId, deductQty] of deductionsMap.entries()) {
           const ingData = ingredientDocsMap.get(ingredientId);
           if (ingData) {
-            const newStock = Math.max(0, ingData.currentStock - deductQty);
+            const roundedDeduct = Math.round(deductQty * 10000) / 10000;
+            const prevStock = Math.round(ingData.currentStock * 10000) / 10000;
+            const newStock = Math.max(0, Math.round((prevStock - roundedDeduct) * 10000) / 10000);
+            const actualDelta = Math.round((newStock - prevStock) * 10000) / 10000;
+            const totalCost = Math.round(Math.abs(actualDelta) * ingData.cost * 10000) / 10000;
+
             transaction.update(ingData.ref, { stock: newStock });
+
+            const kardexRef = doc(collection(db, 'inventory_kardex'));
+            transaction.set(kardexRef, {
+              ingredientId,
+              ingredientName: ingData.name,
+              unit: ingData.unit,
+              type: 'sale',
+              quantityDelta: actualDelta !== 0 ? actualDelta : -roundedDeduct,
+              previousStock: prevStock,
+              newStock,
+              unitCost: ingData.cost,
+              totalCost,
+              referenceLabel: defaultRefLabel,
+              menuItemId,
+              menuItemName: menuItem.name,
+              ...(meta?.sessionId ? { sessionId: meta.sessionId } : {}),
+              ...(meta?.source ? { source: meta.source } : {}),
+              timestamp: nowIso
+            });
           }
         }
       });

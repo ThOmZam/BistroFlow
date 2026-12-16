@@ -264,5 +264,19 @@ export function exportCashFlowPdf(rows: CashFlowTableRow[], meta: CashFlowExport
     doc.text(text, startX + colWidths[col] - 2.5, y + 6.5, { align: 'right' });
   });
 
-  doc.save(`FLUJO_DE_CAJA_${meta.currencyMode}_${getCaracasIsoDate()}.pdf`);
+  const filename = `FLUJO_DE_CAJA_${meta.currencyMode}_${getCaracasIsoDate()}.pdf`;
+  try {
+    const pdfBlob = doc.output('blob');
+    const url = URL.createObjectURL(pdfBlob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', filename);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  } catch {
+    doc.save(filename);
+  }
+  return filename;
 }

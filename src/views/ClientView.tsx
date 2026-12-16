@@ -55,6 +55,7 @@ import { findAccountsForMethod, normalizeMethodCode } from '../lib/financeAccoun
 import PromotionsBanner from '../components/PromotionsBanner';
 import FlashDealsBanner from '../components/FlashDealsBanner';
 import { getMenuItemStockAlert, getVariantStockAlert, getEffectiveRecipeForVariant, getMenuItemPriceSummary, getCustomOptionStockAlert } from '../lib/stockUtils';
+import { formatTableLabel, getMenuCategoryFallbackImage } from '../lib/tableUtils';
 import { useCurrency } from '../context/CurrencyContext';
 import { loginStaff, verifyStaffEmail } from '../lib/authService';
 import { updateSEOMetadata } from '../lib/seo';
@@ -1022,7 +1023,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
             extras: entry.selectedExtras || [],
             customOptions: entry.selectedCustomOptions || [],
             batchId,
-            tableName: 'MESA ' + qrTable.number,
+            tableName: formatTableLabel(qrTable.number, { uppercase: true }),
             customerName: trimmedDinerName
           });
         }
@@ -1479,7 +1480,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
       >
         <div className="aspect-[16/10] bg-slate-100 dark:bg-slate-800 relative overflow-hidden">
           <img 
-            src={item.image || 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=500'} 
+            src={item.image || getMenuCategoryFallbackImage(item.category, item.name)} 
             alt={item.name} 
             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" 
           />
@@ -1609,7 +1610,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
       >
         <div className="aspect-[16/11] bg-slate-50 dark:bg-slate-800 overflow-hidden relative">
           <img 
-            src={item.image || 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=500'} 
+            src={item.image || getMenuCategoryFallbackImage(item.category, item.name)} 
             alt={item.name} 
             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" 
           />
@@ -1799,7 +1800,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                 <span className={`text-[10px] font-bold uppercase tracking-wider block ${
                   sidebarTheme === 'brand' ? 'text-white/80' : isDarkClient ? 'text-slate-400' : 'text-slate-500'
                 }`}>
-                  {qrTable ? `Mesa ${qrTable.number} • Auto-servicio` : (settings?.slogan || 'Menú Digital & Pedidos')}
+                  {qrTable ? `${formatTableLabel(qrTable.number)} • Auto-servicio` : (settings?.slogan || 'Menú Digital & Pedidos')}
                 </span>
               </div>
             </div>
@@ -1998,9 +1999,9 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                     setQrPreBillData({
                       id: currentTableSession?.id || `MESA-${qrTable.number}`,
                       timestamp: currentTableSession?.startTime || Date.now(),
-                      customerName: currentTableSession?.customerName || qrOrderFeedback.customerName || `Mesa ${qrTable.number}`,
+                      customerName: currentTableSession?.customerName || qrOrderFeedback.customerName || formatTableLabel(qrTable.number),
                       deliveryType: 'dinein',
-                      tableName: `Mesa ${qrTable.number}`,
+                      tableName: formatTableLabel(qrTable.number),
                       items: activeTableOrders.map(o => ({
                         name: o.itemName || o.rawItemName || 'Producto',
                         qty: Number(o.quantity) || 1,
@@ -2044,7 +2045,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
             <div className="mb-6 bg-indigo-50 border border-indigo-200 rounded-[24px] p-5 flex items-start gap-4 text-indigo-950 shadow-sm animate-fade-in">
               <span className="text-2xl mt-0.5">⚡</span>
               <div>
-                <h4 className="font-bold text-sm">¡Bienvenido a la Mesa {qrTable.number}!</h4>
+                <h4 className="font-bold text-sm">¡Bienvenido a la {formatTableLabel(qrTable.number)}!</h4>
                 <p className="text-xs text-indigo-800 mt-1">
                   Estás usando nuestro sistema de auto-servicio QR. Explora el menú, agrega tus platillos favoritos y envíalos por rondas a cocina sin perder tu cuenta abierta.
                 </p>
@@ -2059,7 +2060,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4 pb-4 border-b border-slate-50">
               <div>
                 <h3 className="font-bold text-base text-slate-900 flex items-center gap-2">
-                  <span>🍽️</span> Tu Consumo en Mesa {qrTable.number}
+                  <span>🍽️</span> Tu Consumo en {formatTableLabel(qrTable.number)}
                 </h3>
                 <p className="text-[11px] text-slate-400 mt-0.5">Sigue en tiempo real los platillos ordenados en esta mesa (cuenta abierta).</p>
               </div>
@@ -2084,9 +2085,9 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                     setQrPreBillData({
                       id: currentTableSession?.id || `MESA-${qrTable.number}`,
                       timestamp: currentTableSession?.startTime || Date.now(),
-                      customerName: currentTableSession?.customerName || customerName.trim() || `Mesa ${qrTable.number}`,
+                      customerName: currentTableSession?.customerName || customerName.trim() || formatTableLabel(qrTable.number),
                       deliveryType: 'dinein',
-                      tableName: `Mesa ${qrTable.number}`,
+                      tableName: formatTableLabel(qrTable.number),
                       items: activeTableOrders.map(o => ({
                         name: o.itemName || o.rawItemName || 'Producto',
                         qty: Number(o.quantity) || 1,
@@ -2759,7 +2760,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                   className="w-full text-white p-4 sm:p-5 rounded-2xl font-bold text-sm flex justify-center items-center gap-2 hover:scale-[1.01] transition-transform disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shadow-lg"
                 >
                   {qrTable 
-                    ? (settings?.qrOrderingEnabled === false ? 'Pedidos QR Desactivados' : `Enviar Ronda a Cocina (Mesa ${qrTable.number})`) 
+                    ? (settings?.qrOrderingEnabled === false ? 'Pedidos QR Desactivados' : `Enviar Ronda a Cocina (${formatTableLabel(qrTable.number)})`) 
                     : isBelowDeliveryMinimum
                       ? `Mínimo Delivery: ${formatPrice(minDeliveryOrderAmount)} (Faltan ${formatPrice(deliveryMinimumDeficit)})`
                       : 'Proceder al Pago'} <ArrowRight size={18} />
@@ -2790,7 +2791,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
               </button>
               <div>
                 <h3 className="text-lg sm:text-xl font-black tracking-tight text-slate-900">
-                  {qrTable ? `Mesa ${qrTable.number} - Enviar Ronda a Cocina` : 'Formulario de Pago'}
+                  {qrTable ? `${formatTableLabel(qrTable.number)} - Enviar Ronda a Cocina` : 'Formulario de Pago'}
                 </h3>
                 <p className="text-xs text-slate-400">
                   {qrTable ? 'Tu mesa seguirá abierta para seguir pidiendo cuando desees.' : 'Completa tus datos de envío y pago.'}
@@ -2840,7 +2841,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                       />
                     </div>
                     <p className="text-[11px] text-slate-500 leading-relaxed">
-                      💡 Esta ronda va directo a cocina y se suma a la cuenta abierta de la Mesa {qrTable.number}. Al terminar podrás pagar todo junto con el mesero o en caja.
+                      💡 Esta ronda va directo a cocina y se suma a la cuenta abierta de {formatTableLabel(qrTable.number)}. Al terminar podrás pagar todo junto con el mesero o en caja.
                     </p>
                   </div>
 
@@ -3702,7 +3703,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
           <div className="bg-white rounded-3xl border border-slate-200/80 overflow-hidden text-slate-900">
             <div className="relative h-56 sm:h-72 w-full bg-slate-100">
               <img 
-                src={selectedItem.image || 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=500'} 
+                src={selectedItem.image || getMenuCategoryFallbackImage(selectedItem.category, selectedItem.name)} 
                 alt={selectedItem.name} 
                 className="w-full h-full object-cover"
               />

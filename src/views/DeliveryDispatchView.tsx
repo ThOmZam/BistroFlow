@@ -52,8 +52,10 @@ export default function DeliveryDispatchView({ currentUser, onViewChange }: Deli
 
   const [sessions, setSessions] = useState<any[]>([]);
   const [drivers, setDrivers] = useState<any[]>([]);
+  const [otherStaff, setOtherStaff] = useState<any[]>([]);
   const [activeTab, setActiveTab] = useState<'pending' | 'in_transit' | 'delivered' | 'settlement'>('pending');
   const [selectedDriverMap, setSelectedDriverMap] = useState<{ [sessionId: string]: string }>({});
+  const [customDriverMap, setCustomDriverMap] = useState<{ [sessionId: string]: { name: string; phone: string } }>({});
   const [isDispatchingId, setIsDispatchingId] = useState<string | null>(null);
   const [isSettlingDriverId, setIsSettlingDriverId] = useState<string | null>(null);
 
@@ -99,12 +101,15 @@ export default function DeliveryDispatchView({ currentUser, onViewChange }: Deli
     return () => unsub();
   }, []);
 
-  // Subscribe to employees with role 'delivery'
+  // Subscribe to employees with role 'delivery' and fallback active staff
   useEffect(() => {
     const unsub = onSnapshot(collection(db, 'employees'), (snap) => {
       const allEmployees: any[] = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      const deliveryDrivers = allEmployees.filter((e: any) => e.role === 'delivery' && e.status !== 'inactive');
+      const activeEmployees = allEmployees.filter((e: any) => e.status !== 'inactive');
+      const deliveryDrivers = activeEmployees.filter((e: any) => e.role === 'delivery');
+      const fallbackStaff = activeEmployees.filter((e: any) => e.role !== 'delivery');
       setDrivers(deliveryDrivers);
+      setOtherStaff(fallbackStaff);
     });
     return () => unsub();
   }, []);
@@ -211,24 +216,42 @@ Buen viaje y conduce con precaución. Al entregar, confírmalo en tu panel móvi
 
   // Dispatch Action
   const handleAssignAndDispatch = async (session: any) => {
-    const selectedDriverId = selectedDriverMap[session.id] || session.assignedDriverId;
+    const selectedDriverId = selectedDriverMap[session.id] || session.assignedDriverId || (drivers.length === 0 ? '__custom__' : '');
     if (!selectedDriverId) {
       alert('Por favor selecciona un repartidor antes de despachar.');
       return;
     }
 
-    const driver = drivers.find(d => d.id === selectedDriverId);
-    const driverName = driver ? driver.name : 'Repartidor';
-    const driverPhone = driver?.phone ? driver.phone.replace(/[^0-9]/g, '') : '';
+    let resolvedDriverId = selectedDriverId;
+    let driverName = 'Repartidor';
+    let rawPhone = '';
+
+    if (selectedDriverId === '__custom__') {
+      const custom = customDriverMap[session.id];
+      const customName = custom?.name?.trim() || '';
+      if (!customName) {
+        alert('Ingresa el nombre del repartidor o motorizado externo para despachar.');
+        return;
+      }
+      resolvedDriverId = `ext_${customName.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`;
+      driverName = customName;
+      rawPhone = custom?.phone?.trim() || '';
+    } else {
+      const driver = [...drivers, ...otherStaff].find(d => d.id === selectedDriverId);
+      driverName = driver ? driver.name : 'Repartidor';
+      rawPhone = driver?.phone || '';
+    }
+
+    const driverPhone = rawPhone ? rawPhone.replace(/[^0-9]/g, '') : '';
 
     setIsDispatchingId(session.id);
     playClickSound();
 
     try {
       await updateDoc(doc(db, 'sessions', session.id), {
-        assignedDriverId: selectedDriverId,
+        assignedDriverId: resolvedDriverId,
         assignedDriverName: driverName,
-        assignedDriverPhone: driver?.phone || '',
+        assignedDriverPhone: rawPhone,
         deliveryStatus: 'in_transit',
         deliveryDispatchedAt: new Date().toISOString()
       });
@@ -497,12 +520,23 @@ Buen viaje y conduce con precaución. Al entregar, confírmalo en tu panel móvi
                       </div>
 
                       {/* Driver Assignment Dropdown */}
-                      <div>
-                        <label className="text-[10px] font-black uppercase text-slate-400 block mb-1.5">
-                          Asignar Repartidor:
-                        </label>
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="text-[10px] font-black uppercase text-slate-400 block">
+                            Asignar Repartidor:
+                          </label>
+                          {drivers.length === 0 && onViewChange && (
+                            <button
+                              type="button"
+                              onClick={() => onViewChange('staff')}
+                              className="text-[10px] font-bold text-indigo-600 hover:underline cursor-pointer"
+                            >
+                              + Registrar en Personal
+                            </button>
+                          )}
+                        </div>
                         <select
-                          value={selectedDriver}
+                          value={selectedDriver || (drivers.length === 0 ? '__custom__' : '')}
                           onChange={(e) => {
                             setSelectedDriverMap({
                               ...selectedDriverMap,
@@ -512,12 +546,61 @@ Buen viaje y conduce con precaución. Al entregar, confírmalo en tu panel móvi
                           className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold outline-none focus:border-black cursor-pointer"
                         >
                           <option value="">-- Seleccionar Repartidor --</option>
-                          {drivers.map(d => (
-                            <option key={d.id} value={d.id}>
-                              🛵 {d.name} {d.phone ? `(${d.phone})` : ''}
-                            </option>
-                          ))}
+                          {drivers.length > 0 && (
+                            <optgroup label="Repartidores Oficiales">
+                              {drivers.map(d => (
+                                <option key={d.id} value={d.id}>
+                                  🛵 {d.name} {d.phone ? `(${d.phone})` : ''}
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                          {otherStaff.length > 0 && (
+                            <optgroup label="Personal de Sala / Apoyo">
+                              {otherStaff.map(s => (
+                                <option key={s.id} value={s.id}>
+                                  👤 {s.name} ({s.role || 'Staff'})
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                          <option value="__custom__">🏍️ Repartidor Externo / Mototaxi (Manual)</option>
                         </select>
+
+                        {(selectedDriver === '__custom__' || (!selectedDriver && drivers.length === 0)) && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                            <input
+                              type="text"
+                              placeholder="Nombre del motorizado *"
+                              value={customDriverMap[session.id]?.name || ''}
+                              onChange={(e) =>
+                                setCustomDriverMap(prev => ({
+                                  ...prev,
+                                  [session.id]: {
+                                    name: e.target.value,
+                                    phone: prev[session.id]?.phone || ''
+                                  }
+                                }))
+                              }
+                              className="w-full bg-amber-50/60 border border-amber-200 rounded-xl px-3 py-2 text-xs font-bold outline-none focus:border-amber-500"
+                            />
+                            <input
+                              type="tel"
+                              placeholder="WhatsApp (ej. 04141234567)"
+                              value={customDriverMap[session.id]?.phone || ''}
+                              onChange={(e) =>
+                                setCustomDriverMap(prev => ({
+                                  ...prev,
+                                  [session.id]: {
+                                    name: prev[session.id]?.name || '',
+                                    phone: e.target.value
+                                  }
+                                }))
+                              }
+                              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold outline-none focus:border-black"
+                            />
+                          </div>
+                        )}
                       </div>
                     </div>
 

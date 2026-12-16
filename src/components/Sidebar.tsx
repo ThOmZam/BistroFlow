@@ -269,14 +269,11 @@ export default function Sidebar({
     }
   ];
 
-  // Filter sections and items based on active user role & kitchen mode
+  // Filter sections and items based on active user role
   const visibleSections = menuSections
     .map(section => ({
       ...section,
-      items: section.items.filter(item => {
-        if (item.id === 'kitchen' && isDirectPrint) return false;
-        return item.roles.includes(role);
-      })
+      items: section.items.filter(item => item.roles.includes(role))
     }))
     .filter(section => section.items.length > 0);
 

@@ -12,6 +12,7 @@ import {
   getEffectiveRecipeForVariant,
   getCustomOptionStockAlert
 } from '../lib/stockUtils';
+import { getMenuCategoryFallbackImage } from '../lib/tableUtils';
 import NumericInput from './NumericInput';
 import {
   UtensilsCrossed,
@@ -739,7 +740,7 @@ export default function UnifiedMenuManager({
         price: Math.max(0, Number(dishForm.price) || 0),
         category: dishForm.category.trim() || 'General',
         description: dishForm.description.trim(),
-        image: dishForm.image.trim() || DEFAULT_DISH_IMAGE,
+        image: dishForm.image.trim() || getMenuCategoryFallbackImage(dishForm.category, dishForm.name),
         preparationTime:
           dishForm.preparationTime !== '' ? Math.max(1, Number(dishForm.preparationTime)) : 12,
         scheduleType: dishForm.scheduleType || 'always',

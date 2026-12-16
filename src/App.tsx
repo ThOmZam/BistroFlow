@@ -47,6 +47,7 @@ export default function App() {
   const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
   const [activeNotifTab, setActiveNotifTab] = useState<'alerts' | 'bookmarks' | null>(null);
   const [hasActiveClockIn, setHasActiveClockIn] = useState<boolean>(true);
+  const [bypassQrPortal, setBypassQrPortal] = useState(false);
 
   const handleSelectView = (view: string) => {
     setIsSearchOpen(false);
@@ -67,22 +68,16 @@ export default function App() {
     return () => window.removeEventListener('table_modal_state', handleTableModal);
   }, []);
 
-  // Redirect away from kitchen/KDS view if direct print mode without KDS is active
+  // Keep kitchen KDS accessible from Panel General / Sidebar even when direct_print is active
+  // (KDSView displays the direct-print banner while allowing kitchen monitoring).
   useEffect(() => {
     const handleCheckDirectPrint = () => {
-      const isDirectPrint = localStorage.getItem('kitchenMode') === 'direct_print' || (settings as any)?.kitchenMode === 'direct_print';
-      if ((activeView === 'kitchen' || activeView === 'kds') && isDirectPrint) {
-        setActiveView('dashboard');
+      if (activeView === 'kds') {
+        setActiveView('kitchen');
       }
     };
     handleCheckDirectPrint();
-    window.addEventListener('settings_updated', handleCheckDirectPrint);
-    window.addEventListener('storage', handleCheckDirectPrint);
-    return () => {
-      window.removeEventListener('settings_updated', handleCheckDirectPrint);
-      window.removeEventListener('storage', handleCheckDirectPrint);
-    };
-  }, [activeView, settings]);
+  }, [activeView]);
 
   // Operational clock-in status listener below
 
@@ -272,9 +267,34 @@ export default function App() {
     );
   }
 
-  // Default to guest client delivery dashboard on initial entry
-  if (!currentUser || currentUser.role === 'client') {
-    return <ClientView onLogout={handleLogout} />;
+  const urlTableParam = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('table') : null;
+
+  // Open Client Portal directly when scanning a table QR (?table=...) even if staff/admin is logged in,
+  // or when unauthenticated / logged in as client.
+  if (!currentUser || currentUser.role === 'client' || (Boolean(urlTableParam) && !bypassQrPortal)) {
+    return (
+      <div className="relative min-h-screen">
+        {currentUser && currentUser.role !== 'client' && urlTableParam && (
+          <div className="fixed bottom-4 left-4 z-[90]">
+            <button
+              type="button"
+              onClick={() => {
+                try {
+                  const cleanUrl = new URL(window.location.href);
+                  cleanUrl.searchParams.delete('table');
+                  window.history.replaceState({}, '', cleanUrl.pathname + cleanUrl.search);
+                } catch {}
+                setBypassQrPortal(true);
+              }}
+              className="px-3.5 py-2 rounded-xl bg-slate-900/90 hover:bg-slate-950 text-white text-xs font-extrabold shadow-lg border border-white/15 backdrop-blur-sm cursor-pointer"
+            >
+              ← Volver al Panel Admin
+            </button>
+          </div>
+        )}
+        <ClientView onLogout={handleLogout} />
+      </div>
+    );
   }
 
   const isOperationalView = ['waiter', 'kitchen', 'caja', 'dashboard', 'chat', 'delivery_dispatch', 'delivery_driver'].includes(activeView);
@@ -325,7 +345,7 @@ export default function App() {
         <main className={`flex-1 flex flex-col min-w-0 w-full relative ${
           isInsideTable && !isSearchOpen && !isShortcutsOpen && !activeNotifTab
             ? 'p-0 overflow-hidden' 
-            : activeView === 'kds' && !isSearchOpen && !isShortcutsOpen && !activeNotifTab
+            : activeView === 'kitchen' && !isSearchOpen && !isShortcutsOpen && !activeNotifTab
               ? 'overflow-auto p-2 sm:p-4 md:p-5 pb-6'
               : 'overflow-auto p-4 sm:p-6 md:p-7 pb-8'
         }`}>

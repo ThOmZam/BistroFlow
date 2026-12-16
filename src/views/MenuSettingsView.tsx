@@ -14,7 +14,8 @@ import FirebaseDatabaseSettings from '../components/FirebaseDatabaseSettings';
 import ERPPageHeader from '../components/ERPPageHeader';
 import ERPSubMenuTabs from '../components/ERPSubMenuTabs';
 import UnifiedMenuManager from '../components/UnifiedMenuManager';
-import { getQRCodeUrl, getFallbackQRCodeUrl } from '../lib/qrUtils';
+import QRCodeImage from '../components/QRCodeImage';
+import { formatTableLabel, stripMesaPrefix } from '../lib/tableUtils';
 import { escapeHtml } from '../lib/urlUtils';
 
 export default function MenuSettingsView({ currentUser }: { currentUser?: any }) {
@@ -105,7 +106,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
   const [zelleEmailInput, setZelleEmailInput] = useState(settings?.zelleEmail || 'pagos@bistroflow.com');
   const [zelleNameInput, setZelleNameInput] = useState(settings?.zelleName || 'BistroFlow SL');
   const [whatsappPhoneInput, setWhatsappPhoneInput] = useState(settings?.whatsappPhone || '+584121234567');
-  const [creditEnabledInput, setCreditEnabledInput] = useState<boolean>(settings?.creditEnabled !== undefined ? settings.creditEnabled : false);
+  const [creditEnabledInput, setCreditEnabledInput] = useState<boolean>(settings?.creditEnabled !== undefined ? settings.creditEnabled : true);
   const [paymentMethodsListInput, setPaymentMethodsListInput] = useState<PaymentMethodItem[]>(() => {
     const base = settings?.paymentMethodsList && Array.isArray(settings.paymentMethodsList) && settings.paymentMethodsList.length > 0
       ? settings.paymentMethodsList
@@ -511,7 +512,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
     setAutoPrintKitchenTicketInput((settings as any)?.autoPrintKitchenTicket !== undefined ? (settings as any).autoPrintKitchenTicket : true);
     setAllowCashierPosInput((settings as any)?.allowCashierPos !== undefined ? (settings as any).allowCashierPos : true);
     setAllowCashierCreditApprovalInput((settings as any)?.allowCashierCreditApproval !== undefined ? (settings as any).allowCashierCreditApproval : true);
-    setCreditEnabledInput(settings?.creditEnabled !== undefined ? settings.creditEnabled : false);
+    setCreditEnabledInput(settings?.creditEnabled !== undefined ? settings.creditEnabled : true);
     if ((settings as any)?.copRate && Number((settings as any).copRate) > 0) {
       setCopRateInput(String((settings as any).copRate));
     } else if (copRate > 0) {
@@ -568,18 +569,24 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
   // TABLE LOGIC
   const handleEditTable = (t: Table) => {
     setEditingTable(t); setIsCreatingTable(false);
-    setTableData({ number: String(t.number), capacity: t.capacity, status: t.status });
+    setTableData({ number: stripMesaPrefix(t.number) || String(t.number), capacity: t.capacity, status: t.status });
   };
   const handleSaveTable = async () => {
     if (isSavingTable) return;
+    const cleanNumber = stripMesaPrefix(tableData.number) || tableData.number.trim();
+    if (!cleanNumber) {
+      alert('Ingresa el número o nombre de la mesa.');
+      return;
+    }
     setIsSavingTable(true);
     try {
+      const payload = { ...tableData, number: cleanNumber, capacity: Number(tableData.capacity) };
       if (isCreatingTable) {
-        await addDoc(collection(db, 'tables'), { ...tableData, capacity: Number(tableData.capacity) });
-        await logAction('system', currentUser?.name || 'Administrador', 'Agregó mesa', `Mesa ${tableData.number} - Capacidad: ${tableData.capacity}`);
+        await addDoc(collection(db, 'tables'), payload);
+        await logAction('system', currentUser?.name || 'Administrador', 'Agregó mesa', `${formatTableLabel(cleanNumber)} - Capacidad: ${tableData.capacity}`);
       } else if (editingTable) {
-        await updateDoc(doc(db, 'tables', editingTable.id), { ...tableData, capacity: Number(tableData.capacity) });
-        await logAction('system', currentUser?.name || 'Administrador', 'Editó mesa', `Mesa anterior: ${editingTable.number} -> Nueva: ${tableData.number} (Capacidad: ${tableData.capacity})`);
+        await updateDoc(doc(db, 'tables', editingTable.id), payload);
+        await logAction('system', currentUser?.name || 'Administrador', 'Editó mesa', `Mesa anterior: ${editingTable.number} -> Nueva: ${cleanNumber} (Capacidad: ${tableData.capacity})`);
       }
       setEditingTable(null); setIsCreatingTable(false);
     } catch (err) { alert('Error guardando mesa'); } finally { setIsSavingTable(false); }
@@ -1065,14 +1072,14 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
             {tables.map(t => {
               const qrUrl = `${window.location.origin}/?table=${t.id}`;
-              const qrImageUrl = getQRCodeUrl(qrUrl, 200);
+              const tableTitle = formatTableLabel(t.number);
               return (
                 <div key={t.id} className="bg-white rounded-2xl p-5 shadow-2xs border border-slate-200/80 text-center flex flex-col items-center justify-between">
                   <div className="flex flex-col items-center w-full">
                     <div className="w-12 h-12 bg-slate-50 rounded-full flex items-center justify-center text-slate-400 mb-3 font-bold text-lg">
                       🍽️
                     </div>
-                    <h3 className="font-black text-xl mb-1">Mesa {t.number}</h3>
+                    <h3 className="font-black text-xl mb-1">{tableTitle}</h3>
                     <span className="text-xs font-semibold text-slate-400 mb-4">Capacidad: {t.capacity} comensales</span>
                   </div>
                   
@@ -1082,13 +1089,11 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
                     className="w-full bg-slate-50 hover:bg-slate-100 p-4 rounded-2xl border border-slate-100/60 cursor-pointer transition-all duration-200 group flex flex-col items-center gap-2 mb-4"
                     title="Click para expandir, copiar o imprimir QR"
                   >
-                    <div className="bg-white p-2.5 rounded-xl border border-slate-200/40 shadow-sm mix-blend-multiply group-hover:scale-[1.03] transition-transform">
-                      <img 
-                        src={qrImageUrl} 
-                        onError={(e) => {
-                          (e.target as HTMLImageElement).src = getFallbackQRCodeUrl(qrUrl, 200);
-                        }}
-                        alt={`QR Mesa ${t.number}`} 
+                    <div className="bg-white p-2.5 rounded-xl border border-slate-200/40 shadow-sm group-hover:scale-[1.03] transition-transform">
+                      <QRCodeImage
+                        url={qrUrl}
+                        size={200}
+                        alt={`QR ${tableTitle}`}
                         className="w-24 h-24 object-contain"
                       />
                     </div>
@@ -3692,7 +3697,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
             >
               <ArrowLeft size={14} /> Volver a Mesas
             </button>
-            <h3 className="text-base font-black text-slate-900">QR Mesa {selectedQRTable.number}</h3>
+            <h3 className="text-base font-black text-slate-900">QR {formatTableLabel(selectedQRTable.number)}</h3>
           </div>
 
           <div className="bg-white rounded-2xl p-6 sm:p-8 border border-slate-200/80">
@@ -3732,18 +3737,16 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
               <span className="font-extrabold text-base tracking-tight text-slate-900 mb-1">{settings?.restaurantName || 'BistroFlow'}</span>
               <span className="text-[9px] font-bold uppercase tracking-widest text-slate-400 mb-4">Menú Digital & Auto-servicio</span>
 
-              <div className="bg-white p-4 rounded-3xl shadow-sm border border-slate-200/30 mb-4 mix-blend-multiply">
-                <img 
-                  src={getQRCodeUrl(window.location.origin + '/?table=' + selectedQRTable.id, 250)} 
-                  onError={(e) => {
-                    (e.target as HTMLImageElement).src = getFallbackQRCodeUrl(window.location.origin + '/?table=' + selectedQRTable.id, 250);
-                  }}
-                  alt={`QR Code Mesa ${selectedQRTable.number}`} 
-                  className="w-48 h-48"
+              <div className="bg-white p-4 rounded-3xl shadow-sm border border-slate-200/30 mb-4">
+                <QRCodeImage
+                  url={`${window.location.origin}/?table=${selectedQRTable.id}`}
+                  size={250}
+                  alt={`QR Code ${formatTableLabel(selectedQRTable.number)}`}
+                  className="w-48 h-48 object-contain"
                 />
               </div>
 
-              <h4 className="font-black text-2xl tracking-tight uppercase">Mesa {selectedQRTable.number}</h4>
+              <h4 className="font-black text-2xl tracking-tight uppercase">{formatTableLabel(selectedQRTable.number)}</h4>
               <p className="text-xs font-semibold text-slate-400 mt-1 mb-4">Capacidad: {selectedQRTable.capacity} comensales</p>
 
               <div className="bg-white/80 border border-slate-200/40 p-3.5 rounded-2xl text-left w-full text-[11px] leading-relaxed text-slate-600 font-medium">
