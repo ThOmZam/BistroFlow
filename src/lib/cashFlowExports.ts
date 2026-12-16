@@ -123,11 +123,26 @@ export function exportCashFlowCsv(rows: CashFlowTableRow[], meta: CashFlowExport
   );
 }
 
-export function exportCashFlowPdf(rows: CashFlowTableRow[], meta: CashFlowExportMeta) {
-  const mult = meta.currencyMode === 'VES' ? meta.exchangeRate : 1;
+export interface CashFlowPdfResult {
+  filename: string;
+  blobUrl: string;
+  totIn: number;
+  totOut: number;
+  finalBalance: number;
+}
+
+export function exportCashFlowPdf(rows: CashFlowTableRow[], meta: CashFlowExportMeta): CashFlowPdfResult {
+  const safeRate = Number(meta.exchangeRate) > 0 ? Number(meta.exchangeRate) : 1;
+  const mult = meta.currencyMode === 'VES' ? safeRate : 1;
   const currPrefix = meta.currencyMode === 'VES' ? 'Bs. ' : '$';
+  const restaurantNameSafe = String(meta.restaurantName || 'Restaurante');
+  const rifSafe = String(meta.rif || 'N/A');
+  const accountLabelSafe = String(meta.accountLabel || 'Todas las Cuentas');
+  const dateRangeSafe = String(meta.dateRangeLabel || 'Período Actual');
+  const startingBalanceSafe = Number(meta.startingBalanceUsd) || 0;
+
   const formatVal = (usd: number) => {
-    const val = usd * mult;
+    const val = (Number(usd) || 0) * mult;
     return meta.currencyMode === 'VES'
       ? `Bs. ${formatBsPlain(val)}`
       : `$${val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -155,16 +170,16 @@ export function exportCashFlowPdf(rows: CashFlowTableRow[], meta: CashFlowExport
     doc.setTextColor(255, 255, 255);
     doc.setFont('Helvetica', 'bold');
     doc.setFontSize(12);
-    doc.text(`FLUJO DE CAJA PROYECTADO (CASH FLOW) — ${meta.restaurantName}`, margin, 9.5);
+    doc.text(`FLUJO DE CAJA PROYECTADO (CASH FLOW) - ${restaurantNameSafe}`, margin, 9.5);
     doc.setFont('Helvetica', 'normal');
     doc.setFontSize(8.5);
     doc.text(
-      `RIF: ${meta.rif}   |   Moneda: ${meta.currencyMode} (Tasa BCV: Bs. ${formatBsPlain(meta.exchangeRate)})   |   Cuenta: ${meta.accountLabel}`,
+      `RIF: ${rifSafe}   |   Moneda: ${meta.currencyMode} (Tasa BCV: Bs. ${formatBsPlain(safeRate)})   |   Cuenta: ${accountLabelSafe}`,
       margin,
       16
     );
     doc.text(
-      `Rango: ${meta.dateRangeLabel}   |   Saldo Base: ${formatVal(meta.startingBalanceUsd)}   |   Pág. ${pageNum}`,
+      `Rango: ${dateRangeSafe}   |   Saldo Base: ${formatVal(startingBalanceSafe)}   |   Pag. ${pageNum}`,
       margin,
       21.5
     );
@@ -208,8 +223,11 @@ export function exportCashFlowPdf(rows: CashFlowTableRow[], meta: CashFlowExport
       doc.setTextColor(30, 41, 59);
     }
 
-    totIn += r.inflowUsd;
-    totOut += r.outflowUsd;
+    const inflow = Number(r.inflowUsd) || 0;
+    const outflow = Number(r.outflowUsd) || 0;
+    const projBal = Number(r.projectedBalanceUsd) || 0;
+    totIn += inflow;
+    totOut += outflow;
 
     if (idx % 2 === 1) {
       doc.setFillColor(248, 250, 252);
@@ -217,13 +235,13 @@ export function exportCashFlowPdf(rows: CashFlowTableRow[], meta: CashFlowExport
     }
 
     const cells = [
-      r.dateDisplay,
-      r.concept.slice(0, 48),
-      r.type,
-      r.accountName.slice(0, 24),
-      r.inflowUsd > 0 ? `+${formatVal(r.inflowUsd)}` : '—',
-      r.outflowUsd > 0 ? `-${formatVal(r.outflowUsd)}` : '—',
-      formatVal(r.projectedBalanceUsd)
+      String(r.dateDisplay || ''),
+      String(r.concept || '').slice(0, 48),
+      String(r.type || ''),
+      String(r.accountName || '').slice(0, 24),
+      inflow > 0 ? `+${formatVal(inflow)}` : '-',
+      outflow > 0 ? `-${formatVal(outflow)}` : '-',
+      formatVal(projBal)
     ];
 
     let x = margin + 1.5;
@@ -245,14 +263,14 @@ export function exportCashFlowPdf(rows: CashFlowTableRow[], meta: CashFlowExport
     y = 40;
   }
 
-  const finalBal = rows.length > 0 ? rows[rows.length - 1].projectedBalanceUsd : meta.startingBalanceUsd;
+  const finalBal = rows.length > 0 ? (Number(rows[rows.length - 1].projectedBalanceUsd) || 0) : startingBalanceSafe;
 
   doc.setFillColor(15, 23, 42);
   doc.rect(margin, y + 1, pageWidth - margin * 2, 8.5, 'F');
   doc.setTextColor(255, 255, 255);
   doc.setFont('Helvetica', 'bold');
   doc.setFontSize(7.8);
-  doc.text(`TOTALES (${rows.length} movimientos) — Moneda ${currPrefix.trim()}`, margin + 3, y + 6.5);
+  doc.text(`TOTALES (${rows.length} movimientos) - Moneda ${currPrefix.trim()}`, margin + 3, y + 6.5);
 
   const summaryCols = [
     { col: 4, text: `+${formatVal(totIn)}` },
@@ -265,18 +283,17 @@ export function exportCashFlowPdf(rows: CashFlowTableRow[], meta: CashFlowExport
   });
 
   const filename = `FLUJO_DE_CAJA_${meta.currencyMode}_${getCaracasIsoDate()}.pdf`;
+  const pdfBlob = doc.output('blob');
+  const blobUrl = URL.createObjectURL(pdfBlob);
   try {
-    const pdfBlob = doc.output('blob');
-    const url = URL.createObjectURL(pdfBlob);
+    doc.save(filename);
+  } catch {
     const link = document.createElement('a');
-    link.href = url;
+    link.href = blobUrl;
     link.setAttribute('download', filename);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    setTimeout(() => URL.revokeObjectURL(url), 1500);
-  } catch {
-    doc.save(filename);
   }
-  return filename;
+  return { filename, blobUrl, totIn, totOut, finalBalance: finalBal };
 }

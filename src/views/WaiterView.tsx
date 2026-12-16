@@ -65,7 +65,7 @@ import {
   findAccountsForMethod,
   normalizeMethodCode
 } from '../lib/financeAccounts';
-import { formatTableLabel, stripMesaPrefix, getMenuCategoryFallbackImage } from '../lib/tableUtils';
+import { formatTableLabel, stripMesaPrefix, resolveMenuItemImage } from '../lib/tableUtils';
 import ThermalReceiptTicket, { ThermalReceiptData } from '../components/ThermalReceiptTicket';
 
 export default function WaiterView({ currentUser }: { currentUser?: any }) {
@@ -140,6 +140,19 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
   const [posTargetTableId, setPosTargetTableId] = useState<string>('');
   const [posTransferAction, setPosTransferAction] = useState<'move' | 'merge'>('move');
   const [isPosTransferring, setIsPosTransferring] = useState(false);
+  const [waiterCancelModal, setWaiterCancelModal] = useState<{
+    session: any;
+    table: Table;
+    reason: string;
+    isSubmitting: boolean;
+  } | null>(null);
+  const [waiterToast, setWaiterToast] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(null);
+  const showWaiterToast = (message: string, type: 'success' | 'error' | 'info' = 'success') => {
+    setWaiterToast({ type, message });
+    setTimeout(() => {
+      setWaiterToast(prev => (prev?.message === message ? null : prev));
+    }, 4500);
+  };
   const [isSubmittingPayment, setIsSubmittingPayment] = useState(false);
   const [activeShift, setActiveShift] = useState<any | null>(null);
   const [menuSearch, setMenuSearch] = useState('');
@@ -196,6 +209,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
 
     const txGroups = new Map<string, any[]>();
     posTransactions.forEach((tx: any) => {
+      if (tx.voided) return;
       // Exclude CRM debt repayments from invoiced restaurant accounts
       if (String(tx.sessionId || '').startsWith('crm-debt-')) return;
       const amt = Number(tx.amount ?? (tx.amountCents ? tx.amountCents / 100 : 0));
@@ -218,6 +232,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
       const firstTx = txs[0];
       const baseSession = firstTx.sessionId ? sessionsById.get(firstTx.sessionId) : null;
       if (baseSession?.id) coveredSessionIds.add(baseSession.id);
+      if (baseSession && (baseSession.status === 'cancelled' || baseSession.paymentStatus === 'voided')) return;
 
       const totalUSD = txs.reduce((sum, t) => sum + Number(t.amount ?? (t.amountCents ? t.amountCents / 100 : 0)), 0);
       if (totalUSD <= 0.009) return;
@@ -269,7 +284,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
       ...posCompletedSessions
     ];
     fallbackCandidates.forEach((s: any) => {
-      if (!s?.id || coveredSessionIds.has(s.id) || s.status === 'cancelled') return;
+      if (!s?.id || coveredSessionIds.has(s.id) || s.status === 'cancelled' || s.paymentStatus === 'voided') return;
       const amt = Number(s.payment?.totalUSD ?? s.totalAmount ?? s.pendingPayment?.totalUSD ?? 0);
       if (amt <= 0.009) return;
       coveredSessionIds.add(s.id);
@@ -690,9 +705,82 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
     } catch (err) {
       console.error('Error in POS transfer/merge:', err);
       playErrorSound();
-      alert('Error al transferir o unir la mesa.');
+      showWaiterToast('Error al transferir o unir la mesa.', 'error');
     } finally {
       setIsPosTransferring(false);
+    }
+  };
+
+  const executeWaiterCancelSession = async () => {
+    if (!waiterCancelModal || waiterCancelModal.isSubmitting) return;
+    const { session, table, reason } = waiterCancelModal;
+    const isDelivery = table.id.startsWith('delivery-') || session?.type === 'delivery' || session?.type === 'pickup';
+    const waiterName = currentUser?.name || localStorage.getItem('demo_user_name') || 'Mesero';
+
+    setWaiterCancelModal(prev => (prev ? { ...prev, isSubmitting: true } : null));
+    try {
+      const accs = session.accounts || [{ id: 'default', name: 'Cuenta 1', status: 'active' }];
+      const accIds = accs.map((a: any) => a.id || 'default');
+      const targetLabel = isDelivery
+        ? `Pedido #${session.orderNumber || session.id.slice(0, 6)} (${session.customerName || 'Cliente'})`
+        : formatTableLabel(table.number);
+
+      await inventoryService.restoreSessionOrdersAndInventory(
+        session.id,
+        accIds,
+        `Anulación POS: ${targetLabel}${reason.trim() ? ` · ${reason.trim()}` : ''}`
+      );
+
+      await updateDoc(doc(db, 'sessions', session.id), {
+        status: 'cancelled',
+        paymentStatus: 'voided',
+        cancelledAt: new Date().toISOString(),
+        cancelledBy: waiterName,
+        cancelReason: reason.trim() || 'Anulación desde POS'
+      });
+
+      if (!isDelivery) {
+        const ghostSessions = activeSessions.filter(
+          s => s.tableId === session.tableId && s.id !== session.id
+        );
+        for (const ghost of ghostSessions) {
+          await updateDoc(doc(db, 'sessions', ghost.id), {
+            status: 'cancelled',
+            paymentStatus: 'voided'
+          }).catch(console.error);
+        }
+
+        const matchingTables = tables.filter(
+          t => t.id === table.id || String(t.number) === String(table.number)
+        );
+        for (const mt of matchingTables) {
+          await updateDoc(doc(db, 'tables', mt.id), { status: 'free' }).catch(console.error);
+        }
+        await updateDoc(doc(db, 'tables', table.id), { status: 'free' }).catch(() => {});
+      }
+
+      await logAction(
+        'order',
+        waiterName,
+        isDelivery ? 'Anuló pedido delivery/pickup' : 'Anuló comanda y liberó mesa',
+        `${targetLabel}${reason.trim() ? ` — Motivo: ${reason.trim()}` : ''}`
+      );
+
+      playSuccessSound();
+      setWaiterCancelModal(null);
+      setSelectedTable(null);
+      setActiveTab('menu');
+      showWaiterToast(
+        isDelivery
+          ? 'Pedido anulado y stock restaurado.'
+          : `${formatTableLabel(table.number)} liberada y stock restaurado.`,
+        'success'
+      );
+    } catch (err) {
+      console.error('Error cancelling POS order/table:', err);
+      playErrorSound();
+      setWaiterCancelModal(prev => (prev ? { ...prev, isSubmitting: false } : null));
+      showWaiterToast('No se pudo completar la anulación. Intenta nuevamente.', 'error');
     }
   };
 
@@ -1032,7 +1120,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
         'order',
         waiterName,
         'Abrió la mesa',
-        `Mesa ${table.number} para ${effectiveCustomerName}${linkedClient ? ' (Cliente CRM)' : ''}`
+        `${formatTableLabel(table.number)} para ${effectiveCustomerName}${linkedClient ? ' (Cliente CRM)' : ''}`
       );
 
       // Select the table instantly so the UI switches to Menu automatically
@@ -1129,7 +1217,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
       const batchId = Date.now().toString();
       const itemNames = cart.map(c => c.qty + 'x ' + c.item.name).join(', ');
       const waiterName = currentUser?.name || localStorage.getItem('demo_user_name') || 'Mesero';
-      await logAction('order', waiterName, 'Envió un pedido a cocina', `Mesa ${selectedTable.number}: ${itemNames}`);
+      await logAction('order', waiterName, 'Envió un pedido a cocina', `${formatTableLabel(selectedTable.number)}: ${itemNames}`);
 
       const isDirectPrint = (settings as any)?.kitchenMode === 'direct_print' || localStorage.getItem('kitchenMode') === 'direct_print';
       const initialStatus = isDirectPrint ? 'ready' : 'pending';
@@ -1444,7 +1532,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
       }
 
       const waiterName = currentUser?.name || localStorage.getItem('demo_user_name') || 'Mesero';
-      await logAction('order', waiterName, 'Separó consumo por persona', `Mesa ${selectedTable.number}: Se movieron ${partialTotalSelectedItems} ítems a la cuenta de ${personName}`);
+      await logAction('order', waiterName, 'Separó consumo por persona', `${formatTableLabel(selectedTable.number)}: Se movieron ${partialTotalSelectedItems} ítems a la cuenta de ${personName}`);
 
       playSuccessSound();
       setIsPartialModalOpen(false);
@@ -1568,7 +1656,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
           vuelto: partialVuelto,
           shiftId: activeShift?.id || null,
           registeredBy: waiterName,
-          tableOrClientLabel: `Mesa ${selectedTable.number} · ${payerName}`,
+          tableOrClientLabel: `${formatTableLabel(selectedTable.number)} · ${payerName}`,
           activeCurrency
         });
       }
@@ -1578,7 +1666,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
         'finance',
         waiterName,
         `Procesó pago parcial por consumo (${formatPrice(partialTotal)} ${activeCurrency})`,
-        `Mesa ${selectedTable.number} - Cliente: ${payerName} - Método: ${paymentMethod.toUpperCase()}`
+        `${formatTableLabel(selectedTable.number)} - Cliente: ${payerName} - Método: ${paymentMethod.toUpperCase()}`
       );
 
       // 4. Check remaining orders across session accounts
@@ -1989,7 +2077,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
         const logMsg = isFullAbonoCoverage
           ? `Procesó pago 100% con Saldo a Favor CRM (${formatPrice(finalTotal)} ${activeCurrency})`
           : `Procesó pago instantáneo (${formatPrice(finalTotal)} ${activeCurrency})`;
-        await logAction('finance', waiterName, logMsg, `Mesa ${selectedTable.number} - Método: ${isFullAbonoCoverage ? 'SALDO_FAVOR' : paymentMethod.toUpperCase()}`);
+        await logAction('finance', waiterName, logMsg, `${formatTableLabel(selectedTable.number)} - Método: ${isFullAbonoCoverage ? 'SALDO_FAVOR' : paymentMethod.toUpperCase()}`);
 
         const updatedAccounts = accounts.map((acc: any) => {
           if (acc.id === activeAccountId) {
@@ -2032,7 +2120,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
             registeredBy: waiterName,
             tableOrClientLabel: isDelivery
               ? (finalClientName || 'Delivery')
-              : `Mesa ${selectedTable.number}${finalClientName ? ` (${finalClientName})` : ''}`
+              : `${formatTableLabel(selectedTable.number)}${finalClientName ? ` (${finalClientName})` : ''}`
           });
         }
 
@@ -2250,9 +2338,9 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
         }
         const waiterName = currentUser?.name || localStorage.getItem('demo_user_name') || 'Mesero';
         if (paymentMethod === 'credito') {
-          await logAction('finance', waiterName, 'Solicitó crédito para cliente', `Mesa ${selectedTable.number} - Cliente: ${creditName.trim()} - Total: ${formatPrice(finalTotal)} ${activeCurrency}`);
+          await logAction('finance', waiterName, 'Solicitó crédito para cliente', `${formatTableLabel(selectedTable.number)} - Cliente: ${creditName.trim()} - Total: ${formatPrice(finalTotal)} ${activeCurrency}`);
         } else {
-          await logAction('finance', waiterName, 'Registró pago pendiente de validación', `Mesa ${selectedTable.number} - Método: ${paymentMethod.toUpperCase()} - Total: ${formatPrice(finalTotal)} ${activeCurrency}`);
+          await logAction('finance', waiterName, 'Registró pago pendiente de validación', `${formatTableLabel(selectedTable.number)} - Método: ${paymentMethod.toUpperCase()} - Total: ${formatPrice(finalTotal)} ${activeCurrency}`);
         }
 
         if (paymentMethod === 'credito') {
@@ -2427,7 +2515,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
       
       // Add audit log
       const waiterName = currentUser?.name || localStorage.getItem('demo_user_name') || 'Mesero';
-      await logAction('order', waiterName, 'Abrió una cuenta', `Mesa ${selectedTable.number} - Cuenta: ${newAccountName.trim()}`);
+      await logAction('order', waiterName, 'Abrió una cuenta', `${formatTableLabel(selectedTable.number)} - Cuenta: ${newAccountName.trim()}`);
 
       setActiveAccountId(newAccountId);
       setIsAddingAccount(false);
@@ -2893,11 +2981,11 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                             const tableLabel = isDel
                               ? (session.deliveryType === 'pickup' || session.type === 'pickup' ? 'Para Llevar' : 'Delivery')
                               : matchedTable
-                                ? `Mesa ${matchedTable.number}`
+                                ? formatTableLabel(matchedTable.number)
                                 : session.tableName
-                                  ? session.tableName
+                                  ? formatTableLabel(session.tableName)
                                   : session.tableNumber
-                                    ? `Mesa ${session.tableNumber}`
+                                    ? formatTableLabel(session.tableNumber)
                                     : 'Mesa';
                             const totalUSD = Number(session.payment?.totalUSD ?? session.totalAmount ?? 0);
                             const totalBs = totalUSD * exchangeRate;
@@ -2974,11 +3062,11 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                       const tableLabel = isDel
                         ? (session.deliveryType === 'pickup' || session.type === 'pickup' ? '🛍️ Para Llevar' : '🚚 Delivery')
                         : matchedTable
-                          ? `🪑 Mesa ${matchedTable.number}`
+                          ? `🪑 ${formatTableLabel(matchedTable.number)}`
                           : session.tableName
-                            ? `🪑 ${session.tableName}`
+                            ? `🪑 ${formatTableLabel(session.tableName)}`
                             : session.tableNumber
-                              ? `🪑 Mesa ${session.tableNumber}`
+                              ? `🪑 ${formatTableLabel(session.tableNumber)}`
                               : '🪑 Mesa';
                       const totalUSD = Number(session.payment?.totalUSD ?? session.totalAmount ?? 0);
                       const totalBs = totalUSD * exchangeRate;
@@ -3760,7 +3848,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                         <div className="flex flex-wrap gap-2">
                           {[
                             'Cliente en Salón',
-                            `Mesa ${selectedTable.number}`,
+                            formatTableLabel(selectedTable.number),
                             'Invitados Especiales',
                             'Familia',
                             'Barra'
@@ -3936,7 +4024,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                             }`}
                           >
                             <div className="aspect-[16/10] sm:aspect-[4/3] bg-slate-50 rounded-xl mb-2 overflow-hidden w-full relative">
-                              <img src={item.image || getMenuCategoryFallbackImage(item.category, item.name)} alt={item.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
+                              <img src={resolveMenuItemImage(item)} alt={item.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
                               
                               {/* Custom tags badges overlay */}
                               {item.alerts && item.alerts.length > 0 && (
@@ -4377,6 +4465,23 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                                         <Receipt size={18} className="text-amber-400" />
                                         <span>Declarar Pago y Cobrar ({formatPrice(finalTotal)})</span>
                                       </button>
+                                      {deliverySession && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setWaiterCancelModal({
+                                              session: deliverySession,
+                                              table: selectedTable,
+                                              reason: '',
+                                              isSubmitting: false
+                                            })
+                                          }
+                                          className="w-full bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 p-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 transition-all cursor-pointer"
+                                        >
+                                          <Trash2 size={14} />
+                                          <span>Anular Pedido y Devolver Stock</span>
+                                        </button>
+                                      )}
                                     </div>
                                   );
                                 }
@@ -4474,6 +4579,27 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                               <Receipt size={18} />
                               Cerrar Mesa y Pagar
                             </button>
+                            {(() => {
+                              const currentTblSession = getSessionForTable(selectedTable.id);
+                              if (!currentTblSession) return null;
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setWaiterCancelModal({
+                                      session: currentTblSession,
+                                      table: selectedTable,
+                                      reason: '',
+                                      isSubmitting: false
+                                    })
+                                  }
+                                  className="w-full bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 p-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 transition-all cursor-pointer"
+                                >
+                                  <Trash2 size={14} />
+                                  <span>Anular Comanda / Liberar Mesa</span>
+                                </button>
+                              );
+                            })()}
                           </>
                         ) : (
                           <button 
@@ -4498,7 +4624,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
 
                               // Write audit log
                               const waiterName = currentUser?.name || localStorage.getItem('demo_user_name') || 'Mesero';
-                              await logAction('order', waiterName, 'Canceló mesa (sin consumo)', `Mesa ${selectedTable.number}`);
+                              await logAction('order', waiterName, 'Canceló mesa (sin consumo)', formatTableLabel(selectedTable.number));
                               
                               setSelectedTable(null);
                               setActiveTab('menu');
@@ -5285,7 +5411,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                 <div>
                   <h3 className="text-lg font-bold text-slate-900 leading-tight">Nueva Cuenta</h3>
                   <p className="text-xs text-slate-500">
-                    {selectedTable.id.startsWith('delivery-') ? 'Llevar: ' : 'Mesa '}{selectedTable.number}
+                    {selectedTable.id.startsWith('delivery-') ? `Llevar: ${selectedTable.number}` : formatTableLabel(selectedTable.number)}
                   </p>
                 </div>
               </div>
@@ -5358,7 +5484,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                       </span>
                     </div>
                     <p className="text-xs text-slate-500 font-medium">
-                      {selectedTable.id.startsWith('delivery-') ? 'Pedido Delivery/Llevar: ' : 'Mesa '}{selectedTable.number} • Verificación de Cobro
+                      {selectedTable.id.startsWith('delivery-') ? `Pedido Delivery/Llevar: ${selectedTable.number}` : formatTableLabel(selectedTable.number)} • Verificación de Cobro
                     </p>
                   </div>
                 </div>
@@ -6541,7 +6667,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                     {/* Media Card */}
                     <div className="bg-white rounded-3xl border border-slate-200/80 overflow-hidden shadow-sm relative group">
                       <div className="h-56 sm:h-64 w-full bg-slate-100 relative overflow-hidden">
-                        <img src={selectedItem.image || getMenuCategoryFallbackImage(selectedItem.category, selectedItem.name)} alt={selectedItem.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" />
+                        <img src={resolveMenuItemImage(selectedItem)} alt={selectedItem.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" />
                         <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
                         <div className="absolute bottom-4 left-4 right-4 text-white">
                           <span className="text-[10px] font-black uppercase tracking-widest bg-white/20 backdrop-blur-md px-2.5 py-1 rounded-full text-white border border-white/20">
@@ -7606,6 +7732,87 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
               </button>
             </div>
           </div>
+        </div>
+      )}
+      {/* POS Cancel Table / Delivery Order Modal */}
+      {waiterCancelModal && (
+        <div className="fixed inset-0 z-[120] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl w-full max-w-md p-6 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                <AlertTriangle size={20} />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-base font-black text-slate-900">
+                  {waiterCancelModal.table.id.startsWith('delivery-')
+                    ? 'Anular Pedido y Devolver Stock'
+                    : `Anular ${formatTableLabel(waiterCancelModal.table.number)} y Liberar`}
+                </h3>
+                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                  Se anulará la comanda activa, se restaurará en Kardex el inventario ya descontado y{' '}
+                  {waiterCancelModal.table.id.startsWith('delivery-')
+                    ? 'el pedido saldrá de Cocina y Delivery.'
+                    : 'la mesa quedará Libre.'}
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500 mb-1.5">
+                Motivo de anulación (opcional)
+              </label>
+              <input
+                type="text"
+                value={waiterCancelModal.reason}
+                onChange={e =>
+                  setWaiterCancelModal(prev => (prev ? { ...prev, reason: e.target.value } : null))
+                }
+                placeholder="Ej. Cliente se retiró / Pedido duplicado"
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-medium text-slate-800 outline-none focus:border-slate-900"
+              />
+            </div>
+
+            <div className="flex gap-2 pt-2">
+              <button
+                type="button"
+                disabled={waiterCancelModal.isSubmitting}
+                onClick={() => setWaiterCancelModal(null)}
+                className="flex-1 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                Volver
+              </button>
+              <button
+                type="button"
+                disabled={waiterCancelModal.isSubmitting}
+                onClick={executeWaiterCancelSession}
+                className="flex-1 py-3 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-black cursor-pointer"
+              >
+                {waiterCancelModal.isSubmitting ? 'Anulando...' : 'Confirmar Anulación'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Floating Non-Blocking Toast */}
+      {waiterToast && (
+        <div
+          className={`fixed top-5 right-5 z-[130] max-w-sm px-4 py-3 rounded-2xl shadow-xl border text-xs font-bold flex items-center gap-2.5 ${
+            waiterToast.type === 'error'
+              ? 'bg-rose-600 text-white border-rose-500'
+              : waiterToast.type === 'info'
+                ? 'bg-slate-900 text-white border-slate-800'
+                : 'bg-emerald-600 text-white border-emerald-500'
+          }`}
+        >
+          <span>{waiterToast.message}</span>
+          <button
+            type="button"
+            onClick={() => setWaiterToast(null)}
+            className="opacity-80 hover:opacity-100 cursor-pointer"
+          >
+            <X size={14} />
+          </button>
         </div>
       )}
     </div>

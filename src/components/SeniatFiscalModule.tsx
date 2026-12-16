@@ -118,6 +118,8 @@ export interface FinanceEntryFiscalInput {
   islrConceptCode?: string;
   islrPercent?: number;
   islrRetenidoBs?: number;
+  reversedTransactionId?: string;
+  reversedEntryId?: string;
 }
 
 export interface SeniatFiscalKpiSummary {
@@ -401,7 +403,14 @@ export default function SeniatFiscalModule({
     const rows: SeniatSalesRow[] = [];
 
     allEntries
-      .filter(e => e.type === 'income' && e.isFiscal && e.category !== 'Abono / Saldo a Favor Cliente')
+      .filter(
+        e =>
+          (e.type === 'income' && e.isFiscal && e.category !== 'Abono / Saldo a Favor Cliente') ||
+          (e.type === 'expense' &&
+            e.isFiscal &&
+            e.fiscalDocType === '03' &&
+            Boolean(e.reversedTransactionId || (e.reversedEntryId && e.reversedEntryId.startsWith('sale-'))))
+      )
       .forEach((entry, idx) => {
         const entryId = entry.id || `entry-${idx}`;
         const override = salesAdjustmentsByTarget.get(entryId);
@@ -437,6 +446,7 @@ export default function SeniatFiscalModule({
         const normalizedRif = formatRifDisplay(rifRaw);
         const isContribuyente =
           /^[JG]/i.test(normalizedRif) && !/^J-00000000/i.test(normalizedRif);
+        const resolvedDocType = (override?.docType || entry.fiscalDocType || '01') as '01' | '02' | '03';
 
         rows.push({
           rowNum: 0,
@@ -447,7 +457,7 @@ export default function SeniatFiscalModule({
           dateDisplay: formatDateDdMmYyyy(dateIso),
           rif: override?.rif ? formatRifDisplay(override.rif) : entry.clientRif ? formatRifDisplay(entry.clientRif) : 'CONSUMIDOR FINAL',
           razonSocial: override?.razonSocial || entry.clientName || entry.description || 'Cliente Contado',
-          docType: override?.docType || entry.fiscalDocType || '01',
+          docType: resolvedDocType,
           invoiceNumber: override?.invoiceNumber || entry.fiscalInvoice || `F-${String(idx + 1).padStart(6, '0')}`,
           controlNumber: override?.controlNumber || entry.fiscalControl || `00-${String(idx + 1).padStart(7, '0')}`,
           affectedInvoice: override?.affectedInvoice || entry.affectedDoc,
@@ -462,7 +472,11 @@ export default function SeniatFiscalModule({
           isContribuyente,
           retentionVoucherNumber: override?.retentionVoucherNumber || entry.retentionVoucherNumber,
           paymentMethod: entry.paymentMethod,
-          source: entry.isAutomatic ? 'pos' : 'manual_entry'
+          source: resolvedDocType === '03' && entry.reversedTransactionId
+            ? 'nota_credito'
+            : entry.isAutomatic
+              ? 'pos'
+              : 'manual_entry'
         });
       });
 
@@ -520,7 +534,13 @@ export default function SeniatFiscalModule({
     const recordedInvoiceKeys = new Set<string>();
 
     allEntries
-      .filter(e => e.type === 'expense' && e.isFiscal)
+      .filter(
+        e =>
+          e.type === 'expense' &&
+          e.isFiscal &&
+          !e.reversedTransactionId &&
+          !(e.reversedEntryId && e.reversedEntryId.startsWith('sale-'))
+      )
       .forEach((entry, idx) => {
         if (entry.supplierBillId) {
           recordedBillIds.add(entry.supplierBillId);
@@ -1619,6 +1639,65 @@ export default function SeniatFiscalModule({
           });
         }
         asiento += 1;
+      } else if (entry.reversedTransactionId || (entry.reversedEntryId && entry.reversedEntryId.startsWith('sale-'))) {
+        const totalBs = Number(entry.amount || 0) * safeRate;
+        if (totalBs <= 0) return;
+        const rate = entry.isFiscal ? entry.taxRate ?? 16 : 0;
+        const baseBs = rate > 0 ? totalBs * (100 / (100 + rate)) : totalBs;
+        const ivaBs = rate > 0 ? baseBs * (rate / 100) : 0;
+        const igtfBs = entry.igtfAmount ? Number(entry.igtfAmount) * safeRate : 0;
+
+        // Debe: Reverso de Ventas e IVA Débito
+        rows.push({
+          asientoNum: asiento,
+          dateIso,
+          dateDisplay,
+          accountCode: '4.1.01.002',
+          accountName: 'Devoluciones y Descuentos en Ventas (Nota de Crédito)',
+          description: entry.description || 'Nota de Crédito / Anulación de Venta',
+          reference: ref,
+          debeBs: baseBs,
+          haberBs: 0
+        });
+        if (entry.isFiscal && ivaBs > 0.005) {
+          rows.push({
+            asientoNum: asiento,
+            dateIso,
+            dateDisplay,
+            accountCode: rate === 8 ? '2.1.02.002' : '2.1.02.001',
+            accountName: rate === 8 ? 'IVA Débito Fiscal Alícuota Reducida 8%' : 'IVA Débito Fiscal 16%',
+            description: `Reverso IVA Débito ${rate}% (NC)`,
+            reference: ref,
+            debeBs: ivaBs,
+            haberBs: 0
+          });
+        }
+        if (igtfBs > 0.005) {
+          rows.push({
+            asientoNum: asiento,
+            dateIso,
+            dateDisplay,
+            accountCode: '2.1.02.006',
+            accountName: 'IGTF 3% Percibido por Enterar (SENIAT)',
+            description: 'Reverso IGTF 3% (NC)',
+            reference: ref,
+            debeBs: igtfBs,
+            haberBs: 0
+          });
+        }
+        // Haber: Caja / Banco devuelto
+        rows.push({
+          asientoNum: asiento,
+          dateIso,
+          dateDisplay,
+          accountCode: treasuryAcc.code,
+          accountName: treasuryAcc.name,
+          description: `Devolución / Reverso ${ref}`,
+          reference: ref,
+          debeBs: 0,
+          haberBs: totalBs + igtfBs
+        });
+        asiento += 1;
       } else {
         const totalBs = Number(entry.amount || 0) * safeRate;
         if (totalBs <= 0) return;
@@ -1809,7 +1888,7 @@ export default function SeniatFiscalModule({
   const companyRifTerminal = extractRifTerminalDigit(companyInfo.rif);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 min-w-0 w-full">
       {/* Barra superior de Identidad Fiscal + Selector de Período */}
       <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 shadow-2xs space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -2642,25 +2721,25 @@ export default function SeniatFiscalModule({
 
           {/* Modes A & B: Detailed / Mixto Table (14 exact SENIAT columns) */}
           {(salesMode === 'detallado' || salesMode === 'mixto') && (
-            <div className="overflow-x-auto border border-slate-200 rounded-2xl">
+            <div className="w-full min-w-0 overflow-x-auto border border-slate-200 rounded-2xl">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
-                    <th className="p-3"># Renglón</th>
-                    <th className="p-3">Fecha</th>
-                    <th className="p-3">RIF/C.I.</th>
-                    <th className="p-3">Razón Social</th>
-                    <th className="p-3">Tipo Doc</th>
-                    <th className="p-3">N° Factura</th>
-                    <th className="p-3">N° Control</th>
-                    <th className="p-3 text-right">Total Ventas (Bs)</th>
-                    <th className="p-3 text-right">Exento (Bs)</th>
-                    <th className="p-3 text-right">Base Imponible (Bs)</th>
-                    <th className="p-3 text-right">Alícuota %</th>
-                    <th className="p-3 text-right">IVA (Bs)</th>
-                    <th className="p-3 text-right">IGTF 3% (Bs)</th>
-                    <th className="p-3 text-right">IVA Retenido por Clientes (Bs)</th>
-                    <th className="p-3 text-right">Acciones</th>
+                    <th className="px-2.5 py-3">#</th>
+                    <th className="px-2.5 py-3">Fecha</th>
+                    <th className="px-2.5 py-3">RIF/C.I.</th>
+                    <th className="px-2.5 py-3">Razón Social</th>
+                    <th className="px-2.5 py-3">Doc</th>
+                    <th className="px-2.5 py-3">N° Factura</th>
+                    <th className="px-2.5 py-3">N° Control</th>
+                    <th className="px-2.5 py-3 text-right">Total Ventas (Bs)</th>
+                    <th className="px-2.5 py-3 text-right">Exento (Bs)</th>
+                    <th className="px-2.5 py-3 text-right">Base Imp. (Bs)</th>
+                    <th className="px-2.5 py-3 text-right">%</th>
+                    <th className="px-2.5 py-3 text-right">IVA (Bs)</th>
+                    <th className="px-2.5 py-3 text-right">IGTF 3% (Bs)</th>
+                    <th className="px-2.5 py-3 text-right">IVA Ret. (Bs)</th>
+                    <th className="px-2.5 py-3 text-right sticky right-0 bg-slate-50 shadow-[-6px_0_12px_-6px_rgba(15,23,42,0.08)]">Acciones</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -2733,7 +2812,7 @@ export default function SeniatFiscalModule({
                         <td className="p-3 text-right font-mono text-emerald-700 whitespace-nowrap">
                           Bs. {formatBsPlain(sign * Math.abs(row.ivaRetenidoClienteBs))}
                         </td>
-                        <td className="p-3 text-right whitespace-nowrap">
+                        <td className="px-2.5 py-3 text-right whitespace-nowrap sticky right-0 bg-white shadow-[-6px_0_12px_-6px_rgba(15,23,42,0.08)]">
                           <div className="inline-flex items-center gap-1">
                             {!row.isGroupedSummary && (
                               <button
@@ -2994,7 +3073,7 @@ export default function SeniatFiscalModule({
           SUBPESTAÑA 2: LIBRO DE COMPRAS FISCAL (ART. 75 REGLAMENTO IVA)
          ================================================================= */}
       {subTab === 'compras' && (
-        <div className="bg-white border border-slate-200/80 rounded-2xl shadow-2xs p-5 sm:p-6 space-y-5">
+        <div className="bg-white border border-slate-200/80 rounded-2xl shadow-2xs p-4 sm:p-6 space-y-5 min-w-0 w-full">
           <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
             <div>
               <h3 className="text-base font-extrabold text-slate-900">
@@ -3454,25 +3533,25 @@ export default function SeniatFiscalModule({
           )}
 
           {/* Table */}
-          <div className="overflow-x-auto border border-slate-200 rounded-2xl">
+          <div className="w-full min-w-0 overflow-x-auto border border-slate-200 rounded-2xl">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
-                  <th className="p-3">#</th>
-                  <th className="p-3">Fecha</th>
-                  <th className="p-3">RIF Proveedor</th>
-                  <th className="p-3">Razón Social</th>
-                  <th className="p-3">Tipo</th>
-                  <th className="p-3">N° Factura</th>
-                  <th className="p-3">N° Control</th>
-                  <th className="p-3 text-right">Total Compra (Bs)</th>
-                  <th className="p-3 text-right">Exento (Bs)</th>
-                  <th className="p-3 text-right">Base Imp. (Bs)</th>
-                  <th className="p-3 text-right">Alícuota</th>
-                  <th className="p-3 text-right">IVA Crédito (Bs)</th>
-                  <th className="p-3 text-right">% Ret.</th>
-                  <th className="p-3 text-right">IVA Retenido (Bs)</th>
-                  <th className="p-3 text-right">Editar</th>
+                  <th className="px-2.5 py-3">#</th>
+                  <th className="px-2.5 py-3">Fecha</th>
+                  <th className="px-2.5 py-3">RIF Proveedor</th>
+                  <th className="px-2.5 py-3">Razón Social</th>
+                  <th className="px-2.5 py-3">Tipo</th>
+                  <th className="px-2.5 py-3">N° Factura</th>
+                  <th className="px-2.5 py-3">N° Control</th>
+                  <th className="px-2.5 py-3 text-right">Total Compra (Bs)</th>
+                  <th className="px-2.5 py-3 text-right">Exento (Bs)</th>
+                  <th className="px-2.5 py-3 text-right">Base Imp. (Bs)</th>
+                  <th className="px-2.5 py-3 text-right">%</th>
+                  <th className="px-2.5 py-3 text-right">IVA Créd. (Bs)</th>
+                  <th className="px-2.5 py-3 text-right">% Ret.</th>
+                  <th className="px-2.5 py-3 text-right">IVA Ret. (Bs)</th>
+                  <th className="px-2.5 py-3 text-right sticky right-0 bg-slate-50 shadow-[-6px_0_12px_-6px_rgba(15,23,42,0.08)]">Editar</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -3519,7 +3598,7 @@ export default function SeniatFiscalModule({
                       <td className="p-3 text-right font-mono font-bold text-indigo-700 whitespace-nowrap">
                         Bs. {formatBsPlain(sign * Math.abs(p.ivaRetenidoBs))}
                       </td>
-                      <td className="p-3 text-right">
+                      <td className="px-2.5 py-3 text-right sticky right-0 bg-white shadow-[-6px_0_12px_-6px_rgba(15,23,42,0.08)]">
                         <button
                           type="button"
                           onClick={() => setEditingPurchaseRow({ ...p })}

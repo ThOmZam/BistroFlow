@@ -596,7 +596,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
     const tableNum = table ? table.number : 'Desconocido';
     if(confirm('¿Eliminar esta mesa?')) {
       await deleteDoc(doc(db, 'tables', id));
-      await logAction('system', currentUser?.name || 'Administrador', 'Eliminó mesa', `Mesa ${tableNum}`);
+      await logAction('system', currentUser?.name || 'Administrador', 'Eliminó mesa', formatTableLabel(tableNum));
     }
   };
 

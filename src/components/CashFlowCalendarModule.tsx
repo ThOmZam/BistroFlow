@@ -177,6 +177,30 @@ export default function CashFlowCalendarModule({
   const [editingClientDueId, setEditingClientDueId] = useState<string | null>(null);
   const [editingClientDueDate, setEditingClientDueDate] = useState<string>(todayIso);
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
+  const [pdfPreview, setPdfPreview] = useState<{
+    filename: string;
+    blobUrl: string;
+    rows: CashFlowTableRow[];
+    meta: typeof exportMeta extends never ? any : any;
+    totIn: number;
+    totOut: number;
+    finalBalance: number;
+  } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pdfPreview?.blobUrl) {
+        URL.revokeObjectURL(pdfPreview.blobUrl);
+      }
+    };
+  }, [pdfPreview]);
+
+  const closePdfPreview = () => {
+    if (pdfPreview?.blobUrl) {
+      URL.revokeObjectURL(pdfPreview.blobUrl);
+    }
+    setPdfPreview(null);
+  };
 
   const notify = (type: 'success' | 'error', msg: string) => {
     setBanner({ type, msg });
@@ -984,23 +1008,24 @@ export default function CashFlowCalendarModule({
 
   return (
     <div className="space-y-6">
-      {/* Inline feedback banner */}
+      {/* Fixed floating notification toast (always visible regardless of scroll) */}
       {banner && (
         <div
-          className={`px-4 py-3 rounded-2xl text-xs font-bold flex items-center justify-between border ${
+          role="status"
+          className={`fixed top-5 right-5 z-[120] max-w-md px-4 py-3 rounded-2xl text-xs font-bold flex items-center justify-between gap-3 border shadow-xl ${
             banner.type === 'success'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-              : 'bg-rose-50 border-rose-200 text-rose-800'
+              ? 'bg-emerald-600 border-emerald-700 text-white'
+              : 'bg-rose-600 border-rose-700 text-white'
           }`}
         >
           <div className="flex items-center gap-2">
-            {banner.type === 'success' ? <CheckCircle2 size={15} /> : <AlertTriangle size={15} />}
+            {banner.type === 'success' ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
             <span>{banner.msg}</span>
           </div>
           <button
             type="button"
             onClick={() => setBanner(null)}
-            className="opacity-70 hover:opacity-100 cursor-pointer"
+            className="opacity-80 hover:opacity-100 cursor-pointer shrink-0"
           >
             <X size={14} />
           </button>
@@ -1646,8 +1671,20 @@ export default function CashFlowCalendarModule({
               type="button"
               onClick={() => {
                 try {
-                  const filename = exportCashFlowPdf(cashFlowTableRows, exportMeta);
-                  notify('success', `PDF generado y descargado (${filename}).`);
+                  if (pdfPreview?.blobUrl) {
+                    URL.revokeObjectURL(pdfPreview.blobUrl);
+                  }
+                  const res = exportCashFlowPdf(cashFlowTableRows, exportMeta);
+                  setPdfPreview({
+                    filename: res.filename,
+                    blobUrl: res.blobUrl,
+                    rows: cashFlowTableRows,
+                    meta: exportMeta,
+                    totIn: res.totIn,
+                    totOut: res.totOut,
+                    finalBalance: res.finalBalance
+                  });
+                  notify('success', `PDF generado (${res.filename}). Descárgalo o imprímelo desde la vista previa.`);
                 } catch (err) {
                   console.error('Error exporting Cash Flow PDF:', err);
                   notify('error', 'No se pudo generar el PDF de Flujo de Caja.');
@@ -1818,6 +1855,121 @@ export default function CashFlowCalendarModule({
           </table>
         </div>
       </div>
+
+      {/* PDF Export Preview, Download & Print Fallback Modal */}
+      {pdfPreview && (
+        <div
+          className="fixed inset-0 z-[130] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={closePdfPreview}
+        >
+          <div
+            className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="p-5 bg-slate-900 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h4 className="text-sm font-black uppercase tracking-wider">
+                  Reporte PDF — Flujo de Caja Proyectado
+                </h4>
+                <p className="text-xs text-slate-300 font-mono mt-0.5">
+                  {pdfPreview.filename} • {pdfPreview.rows.length} movimientos
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href={pdfPreview.blobUrl}
+                  download={pdfPreview.filename}
+                  className="px-3.5 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors"
+                >
+                  <Download size={14} />
+                  <span>Descargar PDF</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-3.5 py-2 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <Printer size={14} />
+                  <span>Imprimir / Guardar PDF</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={closePdfPreview}
+                  className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+                  title="Cerrar"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3">
+                  <span className="text-[10px] font-bold uppercase text-emerald-700 block">Total Entradas</span>
+                  <span className="text-base font-black font-mono text-emerald-800">
+                    +{formatMoneyByMode(pdfPreview.totIn)}
+                  </span>
+                </div>
+                <div className="bg-rose-50 border border-rose-200 rounded-2xl p-3">
+                  <span className="text-[10px] font-bold uppercase text-rose-700 block">Total Salidas</span>
+                  <span className="text-base font-black font-mono text-rose-800">
+                    -{formatMoneyByMode(pdfPreview.totOut)}
+                  </span>
+                </div>
+                <div className="bg-slate-100 border border-slate-200 rounded-2xl p-3">
+                  <span className="text-[10px] font-bold uppercase text-slate-600 block">Saldo Final Proyectado</span>
+                  <span className="text-base font-black font-mono text-slate-900">
+                    {formatMoneyByMode(pdfPreview.finalBalance)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto border border-slate-200 rounded-2xl">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                      <th className="p-3">Fecha</th>
+                      <th className="p-3">Concepto</th>
+                      <th className="p-3">Tipo</th>
+                      <th className="p-3">Cuenta</th>
+                      <th className="p-3 text-right">Entrada (+)</th>
+                      <th className="p-3 text-right">Salida (-)</th>
+                      <th className="p-3 text-right">Saldo Proy.</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {pdfPreview.rows.map(r => (
+                      <tr key={r.id}>
+                        <td className="p-2.5 font-mono whitespace-nowrap">{r.dateDisplay}</td>
+                        <td className="p-2.5 font-bold text-slate-900">{r.concept}</td>
+                        <td className="p-2.5 whitespace-nowrap">{r.type}</td>
+                        <td className="p-2.5 whitespace-nowrap text-slate-600">{r.accountName}</td>
+                        <td className="p-2.5 text-right font-mono text-emerald-600 whitespace-nowrap">
+                          {r.inflowUsd > 0 ? `+${formatMoneyByMode(r.inflowUsd)}` : '—'}
+                        </td>
+                        <td className="p-2.5 text-right font-mono text-rose-600 whitespace-nowrap">
+                          {r.outflowUsd > 0 ? `-${formatMoneyByMode(r.outflowUsd)}` : '—'}
+                        </td>
+                        <td className="p-2.5 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
+                          {formatMoneyByMode(r.projectedBalanceUsd)}
+                        </td>
+                      </tr>
+                    ))}
+                    {pdfPreview.rows.length === 0 && (
+                      <tr>
+                        <td colSpan={7} className="p-6 text-center text-slate-400">
+                          No hay movimientos en el rango seleccionado.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

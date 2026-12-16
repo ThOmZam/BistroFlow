@@ -148,8 +148,15 @@ export default function FinanceAccountsSection({
   const [inspectingAccountId, setInspectingAccountId] = useState<string | null>(null);
   const inspectingAccount = computedAccounts.find(a => a.id === inspectingAccountId) || null;
 
-  // Feedback banner
+  // Feedback banner & confirmation modal
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [accountConfirm, setAccountConfirm] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    onConfirm: () => Promise<void>;
+  } | null>(null);
+  const [isAccountConfirmRunning, setIsAccountConfirmRunning] = useState(false);
 
   const showToast = (type: 'success' | 'error', message: string) => {
     setFeedback({ type, message });
@@ -265,14 +272,7 @@ export default function FinanceAccountsSection({
     }
   };
 
-  const handleDeleteTransfer = async (tr: AccountTransfer) => {
-    if (
-      !confirm(
-        `¿Anular y eliminar la transferencia de ${formatPrice(tr.amount)} (${tr.fromAccountName} → ${tr.toAccountName})? Los saldos de ambas cuentas se recalcularán automáticamente.`
-      )
-    ) {
-      return;
-    }
+  const executeDeleteTransfer = async (tr: AccountTransfer) => {
     try {
       await deleteDoc(doc(db, 'account_transfers', tr.id));
       await logAction(
@@ -288,6 +288,15 @@ export default function FinanceAccountsSection({
       playErrorSound();
       showToast('error', 'No se pudo eliminar la transferencia.');
     }
+  };
+
+  const handleDeleteTransfer = (tr: AccountTransfer) => {
+    setAccountConfirm({
+      title: 'Anular Transferencia',
+      message: `¿Anular y eliminar la transferencia de ${formatPrice(tr.amount)} (${tr.fromAccountName} → ${tr.toAccountName})? Los saldos de ambas cuentas se recalcularán automáticamente.`,
+      confirmLabel: 'Sí, Anular',
+      onConfirm: () => executeDeleteTransfer(tr)
+    });
   };
 
   // Open Create / Edit Account Modal
@@ -374,14 +383,7 @@ export default function FinanceAccountsSection({
     }
   };
 
-  const handleDeleteAccount = async (acc: ComputedFinanceAccount) => {
-    if (
-      !confirm(
-        `¿Eliminar la cuenta "${acc.name}"? Los cobros y gastos históricos en el libro diario no se borrarán.`
-      )
-    ) {
-      return;
-    }
+  const executeDeleteAccount = async (acc: ComputedFinanceAccount) => {
     try {
       await deleteDoc(doc(db, 'finance_accounts', acc.id));
       await logAction('finance', 'Administrador', 'Eliminó cuenta financiera', acc.name);
@@ -392,6 +394,15 @@ export default function FinanceAccountsSection({
       playErrorSound();
       showToast('error', 'Error al eliminar la cuenta.');
     }
+  };
+
+  const handleDeleteAccount = (acc: ComputedFinanceAccount) => {
+    setAccountConfirm({
+      title: 'Eliminar Cuenta Financiera',
+      message: `¿Eliminar la cuenta "${acc.name}"? Los cobros y gastos históricos en el libro diario no se borrarán.`,
+      confirmLabel: 'Sí, Eliminar',
+      onConfirm: () => executeDeleteAccount(acc)
+    });
   };
 
   const totalVesAccountsActive = computedAccounts
@@ -1415,6 +1426,47 @@ export default function FinanceAccountsSection({
               </div>
           </div>
         </motion.div>
+      )}
+
+      {accountConfirm && (
+        <div
+          className="fixed inset-0 z-[130] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => { if (!isAccountConfirmRunning) setAccountConfirm(null); }}
+        >
+          <div
+            className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full p-6 space-y-4"
+            onClick={e => e.stopPropagation()}
+          >
+            <h4 className="font-black text-base text-slate-900">{accountConfirm.title}</h4>
+            <p className="text-xs text-slate-600 leading-relaxed">{accountConfirm.message}</p>
+            <div className="flex justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                disabled={isAccountConfirmRunning}
+                onClick={() => setAccountConfirm(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 font-bold text-xs hover:bg-slate-50 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={isAccountConfirmRunning}
+                onClick={async () => {
+                  setIsAccountConfirmRunning(true);
+                  try {
+                    await accountConfirm.onConfirm();
+                  } finally {
+                    setIsAccountConfirmRunning(false);
+                    setAccountConfirm(null);
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs cursor-pointer disabled:opacity-50"
+              >
+                {isAccountConfirmRunning ? 'Procesando...' : accountConfirm.confirmLabel}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

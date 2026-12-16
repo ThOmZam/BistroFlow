@@ -12,7 +12,7 @@ import {
   getEffectiveRecipeForVariant,
   getCustomOptionStockAlert
 } from '../lib/stockUtils';
-import { getMenuCategoryFallbackImage } from '../lib/tableUtils';
+import { getMenuCategoryFallbackImage, resolveMenuItemImage } from '../lib/tableUtils';
 import NumericInput from './NumericInput';
 import {
   UtensilsCrossed,
@@ -1469,17 +1469,11 @@ export default function UnifiedMenuManager({
                           <td className="py-3 px-3 align-middle">
                             <div className="flex items-center gap-3 min-w-[230px]">
                               <div className="w-11 h-11 rounded-xl bg-slate-100 overflow-hidden shrink-0 border border-slate-200/70">
-                                {item.image ? (
-                                  <img
-                                    src={item.image}
-                                    alt={item.name}
-                                    className="w-full h-full object-cover"
-                                  />
-                                ) : (
-                                  <div className="w-full h-full flex items-center justify-center text-slate-300">
-                                    <UtensilsCrossed size={16} />
-                                  </div>
-                                )}
+                                <img
+                                  src={resolveMenuItemImage(item)}
+                                  alt={item.name}
+                                  className="w-full h-full object-cover"
+                                />
                               </div>
                               <div className="min-w-0">
                                 <div className="flex items-center gap-1.5">
@@ -1540,12 +1534,18 @@ export default function UnifiedMenuManager({
                               </div>
                             ) : (
                               <div>
-                                <div className="font-mono font-black text-sm text-slate-900">
+                                <div className={`font-mono font-black text-sm ${effectiveRefPrice <= 0 ? 'text-amber-600' : 'text-slate-900'}`}>
                                   {formatPrice(effectiveRefPrice)}
                                 </div>
-                                <div className="font-mono text-[10px] text-slate-400">
-                                  {formatBs(toBolivares(effectiveRefPrice))}
-                                </div>
+                                {effectiveRefPrice <= 0 ? (
+                                  <div className="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded inline-block mt-0.5">
+                                    Sin precio ($0.00)
+                                  </div>
+                                ) : (
+                                  <div className="font-mono text-[10px] text-slate-400">
+                                    {formatBs(toBolivares(effectiveRefPrice))}
+                                  </div>
+                                )}
                               </div>
                             )}
                           </td>
@@ -1664,17 +1664,11 @@ export default function UnifiedMenuManager({
                   >
                     <div>
                       <div className="relative h-44 bg-slate-100 overflow-hidden">
-                        {item.image ? (
-                          <img
-                            src={item.image}
-                            alt={item.name}
-                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                          />
-                        ) : (
-                          <div className="w-full h-full flex items-center justify-center text-slate-300">
-                            <UtensilsCrossed size={36} />
-                          </div>
-                        )}
+                        <img
+                          src={resolveMenuItemImage(item)}
+                          alt={item.name}
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        />
 
                         {/* Multi-select checkbox */}
                         <button
@@ -1746,14 +1740,20 @@ export default function UnifiedMenuManager({
                             </span>
                           </div>
                           <div className="text-right shrink-0">
-                            <span className="font-mono font-black text-lg text-slate-900 block">
+                            <span className={`font-mono font-black text-lg block ${effectiveRefPrice <= 0 ? 'text-amber-600' : 'text-slate-900'}`}>
                               {priceSummary.hasVariants && priceSummary.hasPriceRange
                                 ? `Desde ${formatPrice(priceSummary.minPrice)}`
                                 : formatPrice(effectiveRefPrice)}
                             </span>
-                            <span className="text-[10px] text-slate-400 font-mono block">
-                              {formatBs(toBolivares(effectiveRefPrice))}
-                            </span>
+                            {effectiveRefPrice <= 0 ? (
+                              <span className="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded inline-block">
+                                Sin precio ($0.00)
+                              </span>
+                            ) : (
+                              <span className="text-[10px] text-slate-400 font-mono block">
+                                {formatBs(toBolivares(effectiveRefPrice))}
+                              </span>
+                            )}
                           </div>
                         </div>
 

@@ -8,10 +8,14 @@ import {
   updateDoc,
   deleteDoc,
   doc,
-  getDoc
+  getDoc,
+  getDocs,
+  where
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { getCaracasIsoDate } from '../lib/dateUtils';
+import { formatTableLabel } from '../lib/tableUtils';
+import { inventoryService } from '../services/inventoryService';
 import NumericInput from '../components/NumericInput';
 import { 
   TrendingUp, 
@@ -127,6 +131,11 @@ interface FinanceEntry {
   islrConceptCode?: string;
   islrPercent?: number;
   islrRetenidoBs?: number;
+  reversedEntryId?: string;
+  reversedTransactionId?: string;
+  reversedSessionId?: string;
+  voidReason?: string;
+  isVoided?: boolean;
 }
 
 interface SupplierBill {
@@ -414,7 +423,7 @@ Referencia:  ${reference}
   const handleExportSeniatTxt = () => {
     const fiscalEntries = allEntries.filter(e => e.isFiscal);
     if (fiscalEntries.length === 0) {
-      alert('⚠️ No hay facturas fiscales registradas para exportar.');
+      showFinanceToast('No hay facturas fiscales registradas para exportar.', 'error');
       return;
     }
 
@@ -456,7 +465,7 @@ Referencia:  ${reference}
   const handleExportSeniatXml = () => {
     const fiscalEntries = allEntries.filter(e => e.isFiscal);
     if (fiscalEntries.length === 0) {
-      alert('⚠️ No hay facturas fiscales registradas para exportar.');
+      showFinanceToast('No hay facturas fiscales registradas para exportar.', 'error');
       return;
     }
 
@@ -509,6 +518,27 @@ Referencia:  ${reference}
   // Bill payment quick state
   const [payingBillId, setPayingBillId] = useState<string | null>(null);
   const [payBillMethod, setPayBillMethod] = useState<string>('cash');
+
+  // In-app toast, confirm modal, and Nota de Crédito voiding modal
+  const [financeToast, setFinanceToast] = useState<{ msg: string; type: 'success' | 'error' | 'info' } | null>(null);
+  const [financeConfirm, setFinanceConfirm] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    tone?: 'danger' | 'warning';
+    onConfirm: () => Promise<void> | void;
+  } | null>(null);
+  const [isConfirmBusy, setIsConfirmBusy] = useState(false);
+  const [voidingInvoiceModal, setVoidingInvoiceModal] = useState<{
+    entry: FinanceEntry;
+    reason: string;
+    isSubmitting: boolean;
+  } | null>(null);
+
+  const showFinanceToast = (msg: string, type: 'success' | 'error' | 'info' = 'success') => {
+    setFinanceToast({ msg, type });
+    setTimeout(() => setFinanceToast(prev => (prev?.msg === msg ? null : prev)), 4500);
+  };
 
   // Form states (Create / Edit)
   const [formData, setFormData] = useState<Omit<FinanceEntry, 'id'>>({
@@ -639,6 +669,20 @@ Referencia:  ${reference}
     };
   }, []);
 
+  const voidedTxIds = useMemo(() => {
+    const set = new Set<string>();
+    transactions.forEach(t => {
+      if (t.voided && t.id) set.add(t.id);
+    });
+    manualEntries.forEach(e => {
+      if (e.reversedTransactionId) set.add(e.reversedTransactionId);
+      if (e.reversedEntryId && e.reversedEntryId.startsWith('sale-')) {
+        set.add(e.reversedEntryId.replace(/^sale-/, ''));
+      }
+    });
+    return set;
+  }, [transactions, manualEntries]);
+
   // Compute automated incomes from cash desk (Caja sales)
   const salesIncomes = useMemo(() => {
     // Each transaction in 'transactions' is an approved payment!
@@ -654,7 +698,7 @@ Referencia:  ${reference}
           originName = `Delivery: ${session.customerName || 'Cliente'}`;
         } else {
           const table = (tables || []).find(tb => tb.id === session.tableId);
-          const tableLabel = table ? `Mesa ${table.number}` : `Mesa ${session.tableId}`;
+          const tableLabel = table ? formatTableLabel(table.number) : formatTableLabel(session.tableId);
           const clientName = session.customerName ? ` (${session.customerName})` : '';
           originName = `${tableLabel}${clientName}`;
         }
@@ -664,6 +708,7 @@ Referencia:  ${reference}
 
       // Standardize as a FinanceEntry
       const isAbonoRedemption = normalizeMethodCode(t.method) === 'saldo_favor';
+      const isVoided = Boolean(t.voided || (t.id && voidedTxIds.has(t.id)));
       return {
         id: `sale-${t.id}`,
         sessionId: t.sessionId,
@@ -692,10 +737,11 @@ Referencia:  ${reference}
         currency: t.currency || sessionPayment.currency || session?.pendingPayment?.currency || undefined,
         amountCOP: t.amountCOP ?? sessionPayment.amountCOP ?? session?.pendingPayment?.amountCOP ?? undefined,
         copRateUsed: t.copRateUsed ?? sessionPayment.copRateUsed ?? session?.pendingPayment?.copRateUsed ?? undefined,
-        isAutomatic: true
+        isAutomatic: true,
+        isVoided
       };
     });
-  }, [transactions, sessions, tables]);
+  }, [transactions, sessions, tables, voidedTxIds]);
 
   // Combine automatic sales incomes with manual entries
   const allEntries = useMemo(() => {
@@ -721,6 +767,10 @@ Referencia:  ${reference}
     let totalWithholdings = 0; // ISLR withheld
 
     allEntries.forEach(entry => {
+      const isSalesReversal = Boolean(
+        entry.reversedTransactionId || (entry.reversedEntryId && entry.reversedEntryId.startsWith('sale-'))
+      );
+
       if (entry.type === 'income') {
         // Customer advance deposits ('Abono / Saldo a Favor Cliente') sit in Bancos y Cuentas as cash
         // and as creditBalance liability in CRM; operational revenue is recognized when consumed (saldo_favor).
@@ -737,6 +787,16 @@ Referencia:  ${reference}
         if (normalizeMethodCode(entry.paymentMethod) === 'cash' && entry.amount > 0) {
           totalIgtfCollected += entry.amount * 0.03;
         }
+      } else if (isSalesReversal) {
+        // Nota de Crédito / Reverso de Venta: descuenta ingresos e IVA Débito sin inflar compras/IVA Crédito
+        totalIncomes -= entry.amount;
+        if (entry.isFiscal) {
+          const rate = entry.taxRate || 16;
+          totalIvaDebito -= entry.amount * (rate / (100 + rate));
+        }
+        if (normalizeMethodCode(entry.paymentMethod) === 'cash' && entry.amount > 0) {
+          totalIgtfCollected -= entry.amount * 0.03;
+        }
       } else {
         totalExpenses += entry.amount;
         if (entry.isFiscal) {
@@ -749,6 +809,10 @@ Referencia:  ${reference}
         }
       }
     });
+
+    totalIncomes = Math.max(0, totalIncomes);
+    totalIvaDebito = Math.max(0, totalIvaDebito);
+    totalIgtfCollected = Math.max(0, totalIgtfCollected);
 
     // If there are no raw material entries logged, simulate food cost
     // to give a realistic baseline
@@ -837,12 +901,17 @@ Referencia:  ${reference}
     // Only take the last 15 days or entries with data to avoid cluttering
     chronological.forEach(entry => {
       if (entry.type === 'income' && entry.category === 'Abono / Saldo a Favor Cliente') return;
+      const isSalesReversal = Boolean(
+        entry.reversedTransactionId || (entry.reversedEntryId && entry.reversedEntryId.startsWith('sale-'))
+      );
       const dateStr = new Date(entry.timestamp).toLocaleDateString([], { month: 'short', day: 'numeric' });
       if (!dailyMap[dateStr]) {
         dailyMap[dateStr] = { date: dateStr, ingresos: 0, egresos: 0 };
       }
       if (entry.type === 'income') {
         dailyMap[dateStr].ingresos += entry.amount;
+      } else if (isSalesReversal) {
+        dailyMap[dateStr].ingresos = Math.max(0, dailyMap[dateStr].ingresos - entry.amount);
       } else {
         dailyMap[dateStr].egresos += entry.amount;
       }
@@ -855,7 +924,10 @@ Referencia:  ${reference}
   const categoryBreakdown = useMemo(() => {
     const breakdown: Record<string, number> = {};
     allEntries.forEach(entry => {
-      if (entry.type === 'expense') {
+      const isSalesReversal = Boolean(
+        entry.reversedTransactionId || (entry.reversedEntryId && entry.reversedEntryId.startsWith('sale-'))
+      );
+      if (entry.type === 'expense' && !isSalesReversal) {
         breakdown[entry.category] = (breakdown[entry.category] || 0) + entry.amount;
       }
     });
@@ -914,12 +986,12 @@ Referencia:  ${reference}
   const handleSubmitEntry = async (e: React.FormEvent) => {
     e.preventDefault();
     if (formData.amount <= 0 || !formData.description.trim()) {
-      alert('Por favor ingrese un monto válido y una descripción.');
+      showFinanceToast('Por favor ingrese un monto válido y una descripción.', 'error');
       return;
     }
 
     if (formData.type === 'income' && formData.category === 'Cobro de Crédito' && !selectedDebtClientId) {
-      alert('Por favor seleccione el cliente de crédito que está realizando el pago.');
+      showFinanceToast('Por favor seleccione el cliente de crédito que está realizando el pago.', 'error');
       return;
     }
 
@@ -977,24 +1049,15 @@ Referencia:  ${reference}
       setIsAddingEntry(false);
     } catch (err) {
       console.error('Error saving financial entry:', err);
-      alert('Error de conexión al guardar el registro financiero.');
+      showFinanceToast('Error de conexión al guardar el registro financiero.', 'error');
     }
   };
 
   // Delete or create accounting reversal for manual entry (respects immutable ledger rules)
-  const handleDeleteEntry = async (id: string) => {
-    if (id.startsWith('sale-')) {
-      alert('Las ventas automáticas de caja no se pueden eliminar desde Finanzas. Deben ser anuladas o devueltas en el módulo de Caja.');
-      return;
-    }
-
-    const target = manualEntries.find(e => e.id === id);
-    if (!confirm('¿Deseas eliminar o reversar contablemente este registro financiero?')) {
-      return;
-    }
-
+  const executeDeleteEntry = async (id: string, target?: FinanceEntry) => {
     try {
       await deleteDoc(doc(db, 'finance_entries', id));
+      showFinanceToast('Registro eliminado correctamente.', 'success');
     } catch (err: any) {
       // Firestore audit rules keep finance_entries immutable: create an offsetting reversal entry instead
       if (target) {
@@ -1006,25 +1069,199 @@ Referencia:  ${reference}
             description: `Reverso contable de: ${target.description || target.category} (Ref #${id.slice(0, 8)})`,
             timestamp: new Date().toISOString(),
             paymentMethod: target.paymentMethod || 'cash',
+            ...(target.financeAccountId ? { financeAccountId: target.financeAccountId } : {}),
             ...(target.accountId ? { accountId: target.accountId } : {}),
             isFiscal: false,
             reversedEntryId: id
           });
-          alert('Por trazabilidad contable, los asientos no se borran físicamente. Se registró un contra-asiento de reverso para dejar el saldo en cero.');
+          showFinanceToast(
+            'Por trazabilidad contable, los asientos no se borran físicamente. Se registró un contra-asiento de reverso para dejar el saldo en cero.',
+            'info'
+          );
           return;
         } catch (revErr) {
           console.error('Error creating reversal entry:', revErr);
         }
       }
       console.error('Error deleting entry:', err);
-      alert('Error al anular el registro financiero.');
+      showFinanceToast('Error al anular el registro financiero.', 'error');
+    }
+  };
+
+  const handleDeleteEntry = (id: string) => {
+    if (id.startsWith('sale-')) {
+      const targetSale = salesIncomes.find(e => e.id === id);
+      if (targetSale) {
+        if ((targetSale as any).isVoided) {
+          showFinanceToast('Esta factura ya fue anulada mediante Nota de Crédito.', 'info');
+          return;
+        }
+        setVoidingInvoiceModal({ entry: targetSale, reason: '', isSubmitting: false });
+      }
+      return;
+    }
+
+    const target = manualEntries.find(e => e.id === id);
+    setFinanceConfirm({
+      title: 'Reversar Asiento Contable',
+      message: '¿Deseas anular o reversar contablemente este registro financiero? Se registrará un contra-asiento para mantener la trazabilidad.',
+      confirmLabel: 'Confirmar Reverso',
+      tone: 'warning',
+      onConfirm: () => executeDeleteEntry(id, target)
+    });
+  };
+
+  // Void an emitted POS invoice via immutable Nota de Crédito + stock & table restoration
+  const executeVoidSaleInvoice = async () => {
+    if (!voidingInvoiceModal) return;
+    const { entry, reason } = voidingInvoiceModal;
+    const cleanReason = reason.trim();
+    if (!cleanReason) {
+      showFinanceToast('Indica el motivo de la anulación para emitir la Nota de Crédito.', 'error');
+      return;
+    }
+
+    const txId = (entry.id || '').replace(/^sale-/, '');
+    if (!txId) return;
+
+    setVoidingInvoiceModal(prev => (prev ? { ...prev, isSubmitting: true } : null));
+
+    try {
+      // 1. Idempotency check in Firestore
+      const existingRevSnap = await getDocs(
+        query(collection(db, 'finance_entries'), where('reversedTransactionId', '==', txId))
+      );
+      if (!existingRevSnap.empty || voidedTxIds.has(txId)) {
+        setVoidingInvoiceModal(null);
+        showFinanceToast('Esta factura ya contaba con una Nota de Crédito / Anulación registrada.', 'info');
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+
+      // 2. Mark transaction as voided
+      const txRef = doc(db, 'transactions', txId);
+      const txSnap = await getDoc(txRef);
+      const txData = txSnap.exists() ? txSnap.data() : null;
+      if (txSnap.exists()) {
+        if (txData?.voided) {
+          setVoidingInvoiceModal(null);
+          showFinanceToast('Esta transacción ya había sido anulada previamente.', 'info');
+          return;
+        }
+        await updateDoc(txRef, {
+          voided: true,
+          voidedAt: nowIso,
+          voidReason: cleanReason,
+          voidedBy: 'Administración / Finanzas'
+        }).catch(() => {});
+      }
+
+      // 3. Restore orders/inventory + mark session cancelled if applicable
+      let restoredUnitsMsg = '';
+      if (entry.sessionId && !String(entry.sessionId).startsWith('crm-debt-')) {
+        const sessRef = doc(db, 'sessions', entry.sessionId);
+        const sessSnap = await getDoc(sessRef);
+        const sessData = sessSnap.exists() ? sessSnap.data() : null;
+
+        const accIds: string[] = [];
+        if (entry.accountId) accIds.push(entry.accountId);
+        if (Array.isArray(sessData?.accounts)) {
+          sessData.accounts.forEach((a: any) => {
+            if (a?.id && !accIds.includes(a.id)) accIds.push(a.id);
+          });
+        }
+        if (!accIds.includes('default')) accIds.push('default');
+
+        try {
+          const restoreRes = await inventoryService.restoreSessionOrdersAndInventory(
+            entry.sessionId,
+            accIds,
+            `Nota de Crédito / Anulación Factura ${entry.fiscalInvoice || txId.slice(0, 6)}`
+          );
+          if (restoreRes.restoredIngredientsCount > 0) {
+            restoredUnitsMsg = ` · Stock restaurado (${restoreRes.restoredIngredientsCount} insumos en Kardex)`;
+          }
+        } catch (invErr) {
+          console.error('Error restoring inventory on invoice void:', invErr);
+        }
+
+        if (sessSnap.exists()) {
+          await updateDoc(sessRef, {
+            status: 'cancelled',
+            paymentStatus: 'voided',
+            voidedAt: nowIso,
+            voidReason: cleanReason,
+            voidedBy: 'Administración / Finanzas'
+          });
+
+          if (sessData?.tableId && sessData?.type !== 'delivery') {
+            const remainingActiveOnTable = sessions.some(
+              s => s.id !== entry.sessionId && s.tableId === sessData.tableId && s.status === 'active'
+            );
+            if (!remainingActiveOnTable) {
+              await updateDoc(doc(db, 'tables', sessData.tableId), { status: 'free' }).catch(() => {});
+            }
+          }
+        }
+
+        // Restore CRM creditBalance if sale was paid with Saldo a Favor
+        if (normalizeMethodCode(entry.paymentMethod) === 'saldo_favor' && entry.clientId) {
+          const clientRef = doc(db, 'clients', entry.clientId);
+          const clientSnap = await getDoc(clientRef);
+          if (clientSnap.exists()) {
+            const currentBal = Number(clientSnap.data().creditBalance || 0);
+            await updateDoc(clientRef, {
+              creditBalance: Number((currentBal + Number(entry.amount || 0)).toFixed(2))
+            });
+          }
+        }
+      }
+
+      // 4. Create immutable Nota de Crédito (03) reversal entry in finance_entries
+      const origInvoice = entry.fiscalInvoice || `F-${txId.slice(0, 6).toUpperCase()}`;
+      const ncNumber = `NC-${origInvoice}`;
+      await addDoc(collection(db, 'finance_entries'), {
+        type: 'expense',
+        category: 'Anulación / Reverso',
+        amount: Number(entry.amount || 0),
+        description: `Nota de Crédito / Anulación ${origInvoice} — Motivo: ${cleanReason}`,
+        timestamp: nowIso,
+        paymentMethod: entry.paymentMethod || 'cash',
+        ...(entry.financeAccountId ? { financeAccountId: entry.financeAccountId } : {}),
+        ...(entry.accountId ? { accountId: entry.accountId } : {}),
+        ...(entry.sessionId ? { sessionId: entry.sessionId, reversedSessionId: entry.sessionId } : {}),
+        ...(entry.clientId ? { clientId: entry.clientId } : {}),
+        ...(entry.clientName ? { clientName: entry.clientName } : {}),
+        ...(entry.clientRif ? { clientRif: entry.clientRif } : {}),
+        isFiscal: Boolean(entry.isFiscal),
+        fiscalDocType: '03',
+        affectedDoc: origInvoice,
+        fiscalInvoice: ncNumber,
+        taxRate: entry.taxRate ?? 16,
+        taxAmount: Number(entry.taxAmount || 0),
+        ...(entry.igtfAmount !== undefined ? { igtfAmount: Number(entry.igtfAmount || 0) } : {}),
+        reversedEntryId: entry.id || `sale-${txId}`,
+        reversedTransactionId: txId,
+        voidReason: cleanReason
+      });
+
+      setVoidingInvoiceModal(null);
+      showFinanceToast(
+        `Factura ${origInvoice} anulada con Nota de Crédito ${ncNumber}${restoredUnitsMsg}.`,
+        'success'
+      );
+    } catch (err) {
+      console.error('Error voiding invoice:', err);
+      setVoidingInvoiceModal(prev => (prev ? { ...prev, isSubmitting: false } : null));
+      showFinanceToast('No se pudo completar la anulación de la factura. Intenta de nuevo.', 'error');
     }
   };
 
   // Start Editing manual entry
   const startEditEntry = (entry: FinanceEntry) => {
     if (entry.id?.startsWith('sale-')) {
-      alert('Las ventas automáticas de caja no se pueden editar desde Finanzas.');
+      showFinanceToast('Las ventas automáticas de caja no se editan directamente; usa Anular / NC si necesitas reversarla.', 'info');
       return;
     }
     setEditingEntry(entry);
@@ -1185,7 +1422,7 @@ Referencia:  ${reference}
   const handleSubmitBill = async (e: React.FormEvent) => {
     e.preventDefault();
     if (billFormData.amount <= 0 || !billFormData.supplierName.trim()) {
-      alert('Por favor ingrese un monto válido y un nombre de proveedor.');
+      showFinanceToast('Por favor ingrese un monto válido y un nombre de proveedor.', 'error');
       return;
     }
 
@@ -1211,22 +1448,31 @@ Referencia:  ${reference}
         paymentMethod: 'cash'
       });
       setIsAddingBill(false);
+      showFinanceToast('Factura por pagar registrada correctamente.', 'success');
     } catch (err) {
       console.error('Error saving supplier bill:', err);
-      alert('Error de conexión al guardar la cuenta por pagar.');
+      showFinanceToast('Error de conexión al guardar la cuenta por pagar.', 'error');
     }
   };
 
   // Delete Supplier Bill
-  const handleDeleteBill = async (id: string) => {
-    if (confirm('¿Está seguro de que desea eliminar esta cuenta por pagar de forma permanente? Esta acción no se puede deshacer.')) {
-      try {
-        await deleteDoc(doc(db, 'supplier_bills', id));
-      } catch (err) {
-        console.error('Error deleting supplier bill:', err);
-        alert('Error al eliminar el registro.');
+  const handleDeleteBill = (id: string) => {
+    const bill = supplierBills.find(b => b.id === id);
+    setFinanceConfirm({
+      title: 'Eliminar Cuenta por Pagar (CxP)',
+      message: `¿Deseas eliminar la cuenta por pagar${bill ? ` de "${bill.supplierName}" (${formatPrice(bill.amount)})` : ''} de forma permanente? Esta acción no se puede deshacer.`,
+      confirmLabel: 'Eliminar CxP',
+      tone: 'danger',
+      onConfirm: async () => {
+        try {
+          await deleteDoc(doc(db, 'supplier_bills', id));
+          showFinanceToast('Cuenta por pagar eliminada.', 'success');
+        } catch (err) {
+          console.error('Error deleting supplier bill:', err);
+          showFinanceToast('Error al eliminar la cuenta por pagar.', 'error');
+        }
       }
-    }
+    });
   };
 
   // Pay Supplier Bill
@@ -1262,9 +1508,10 @@ Referencia:  ${reference}
       });
 
       setPayingBillId(null);
+      showFinanceToast('Pago de cuenta por pagar registrado en el Libro Mayor.', 'success');
     } catch (err) {
       console.error('Error processing bill payment:', err);
-      alert('Error al procesar el pago de la cuenta por pagar.');
+      showFinanceToast('Error al procesar el pago de la cuenta por pagar.', 'error');
     }
   };
 
@@ -1277,7 +1524,7 @@ Referencia:  ${reference}
   }
 
   return (
-    <div className="w-full flex-1 flex flex-col space-y-5 pb-16 min-h-full">
+    <div className="w-full min-w-0 flex-1 flex flex-col space-y-5 pb-16 min-h-full">
       {!(isAddingBill || isAddingEntry || selectedDetailEntry || isExportModalOpen) && (
         <>
       <ERPPageHeader
@@ -1370,6 +1617,7 @@ Referencia:  ${reference}
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: -12 }}
           transition={{ duration: 0.15 }}
+          className="w-full min-w-0"
         >
           {/* TAB 1: OVERVIEW & FLOW (Matching Reference Frame 004) */}
           {activeTab === 'overview' && (
@@ -1471,7 +1719,9 @@ Referencia:  ${reference}
 
               {/* Recaudación por Método de Pago (Exact Reference Frame 004 card) */}
               {(() => {
-                const incomeEntries = allEntries.filter(e => e.type === 'income');
+                const incomeEntries = allEntries.filter(
+                  e => e.type === 'income' && !e.isVoided && e.category !== 'Abono / Saldo a Favor Cliente'
+                );
                 const sumBy = (pred: (m: string) => boolean) =>
                   incomeEntries.filter(e => pred((e.paymentMethod || '').toLowerCase())).reduce((s, e) => s + (e.amount || 0), 0);
                 const pagoMovilSum = sumBy(m => m === 'pagomovil' || m === 'pago_movil');
@@ -1833,14 +2083,26 @@ Referencia:  ${reference}
                           >
                             {/* Concept / Desc */}
                             <td className="py-4 max-w-[280px]">
-                              <span className="font-bold text-slate-900 block truncate" title={entry.description}>
+                              <span className={`font-bold block truncate ${entry.isVoided ? 'text-slate-400 line-through' : 'text-slate-900'}`} title={entry.description}>
                                 {entry.description}
                               </span>
-                              {isAutomatic && (
-                                <span className="inline-flex mt-1 text-[8px] font-bold uppercase tracking-wider px-2 py-0.5 bg-sky-50 text-sky-600 rounded-md border border-sky-100">
-                                  Autogenerado Caja
-                                </span>
-                              )}
+                              <div className="flex flex-wrap items-center gap-1 mt-1">
+                                {isAutomatic && (
+                                  <span className="inline-flex text-[8px] font-bold uppercase tracking-wider px-2 py-0.5 bg-sky-50 text-sky-600 rounded-md border border-sky-100">
+                                    Autogenerado Caja
+                                  </span>
+                                )}
+                                {entry.isVoided && (
+                                  <span className="inline-flex text-[8px] font-extrabold uppercase tracking-wider px-2 py-0.5 bg-rose-50 text-rose-600 rounded-md border border-rose-200">
+                                    Anulada (NC)
+                                  </span>
+                                )}
+                                {entry.fiscalDocType === '03' && (
+                                  <span className="inline-flex text-[8px] font-extrabold uppercase tracking-wider px-2 py-0.5 bg-amber-50 text-amber-700 rounded-md border border-amber-200">
+                                    Nota de Crédito
+                                  </span>
+                                )}
+                              </div>
                             </td>
 
                             {/* Type and Cat */}
@@ -1861,7 +2123,7 @@ Referencia:  ${reference}
                               {entry.isFiscal ? (
                                 <div className="space-y-0.5">
                                   <span className="text-[10px] bg-slate-900 text-white font-mono px-1.5 py-0.5 rounded uppercase font-black">
-                                    FACTURA
+                                    {entry.fiscalDocType === '03' ? 'NOTA CRÉDITO' : 'FACTURA'}
                                   </span>
                                   <span className="text-[9px] text-slate-400 font-mono block">
                                     {entry.fiscalInvoice || 'Sin número'}
@@ -1881,7 +2143,7 @@ Referencia:  ${reference}
 
                             {/* Amount USD/VES */}
                             <td className="py-4 text-right">
-                              <span className={`font-black text-sm block ${isIncome ? 'text-emerald-600' : 'text-slate-900'}`}>
+                              <span className={`font-black text-sm block ${entry.isVoided ? 'text-slate-400 line-through' : isIncome ? 'text-emerald-600' : 'text-slate-900'}`}>
                                 {isIncome ? '+' : '-'}{formatPrice(entry.amount)}
                               </span>
                               <span className="text-[10px] text-slate-400 font-mono font-bold block">
@@ -1894,7 +2156,20 @@ Referencia:  ${reference}
                             {/* Action Buttons */}
                             <td className="py-4 text-center" onClick={(e) => e.stopPropagation()}>
                               {isAutomatic ? (
-                                <span className="text-[10px] text-slate-400 font-semibold italic">Solo lectura</span>
+                                entry.isVoided ? (
+                                  <span className="inline-flex px-2 py-0.5 rounded-md bg-rose-50 text-rose-600 border border-rose-200 text-[10px] font-extrabold">
+                                    Anulada
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setVoidingInvoiceModal({ entry, reason: '', isSubmitting: false })}
+                                    className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-extrabold transition-all cursor-pointer whitespace-nowrap"
+                                    title="Anular Factura y Emitir Nota de Crédito"
+                                  >
+                                    Anular / NC
+                                  </button>
+                                )
                               ) : (
                                 <div className="flex items-center justify-center gap-1.5">
                                   <button
@@ -1907,7 +2182,7 @@ Referencia:  ${reference}
                                   <button
                                     onClick={() => handleDeleteEntry(entry.id!)}
                                     className="p-1.5 text-rose-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-all cursor-pointer"
-                                    title="Eliminar Registro"
+                                    title="Reversar / Eliminar Registro"
                                   >
                                     <Trash2 size={14} />
                                   </button>
@@ -2301,7 +2576,7 @@ Referencia:  ${reference}
 
           {/* TAB 3: FISCAL & TAXES (CONTROL FISCAL) */}
           {activeTab === 'fiscal' && (
-            <div className="space-y-5">
+            <div className="space-y-5 min-w-0 w-full">
               {/* Informative alert about Venezuelan fiscal obligations */}
               <div className="p-5 bg-white border border-slate-200/80 rounded-2xl shadow-2xs text-xs text-slate-600 leading-relaxed flex gap-3">
                 <div className="w-9 h-9 rounded-xl bg-brand-soft text-brand flex items-center justify-center shrink-0">
@@ -2422,14 +2697,16 @@ Referencia:  ${reference}
                   </h4>
                   
                   <div className="divide-y divide-slate-100 text-xs">
-                    {/* POS Sales (automatic) */}
+                    {/* POS Sales (automatic net of Nota de Crédito) */}
                     <div className="py-3 flex justify-between font-medium">
                       <span className="text-slate-600">Ventas de Salón y Delivery (Caja POS)</span>
-                      <span className="font-bold font-mono tabular-nums text-slate-900">{formatPrice(salesIncomes.reduce((acc, s) => acc + s.amount, 0))}</span>
+                      <span className="font-bold font-mono tabular-nums text-slate-900">
+                        {formatPrice(salesIncomes.filter(s => !s.isVoided).reduce((acc, s) => acc + s.amount, 0))}
+                      </span>
                     </div>
 
                     {/* Manual Incomes */}
-                    {Array.from(new Set(manualEntries.filter(e => e.type === 'income').map(e => e.category))).map(cat => {
+                    {Array.from(new Set(manualEntries.filter(e => e.type === 'income' && e.category !== 'Abono / Saldo a Favor Cliente').map(e => e.category))).map(cat => {
                       const amount = manualEntries.filter(e => e.type === 'income' && e.category === cat).reduce((acc, e) => acc + e.amount, 0);
                       return (
                         <div key={cat} className="py-3 flex justify-between font-medium">
@@ -2439,7 +2716,7 @@ Referencia:  ${reference}
                       );
                     })}
 
-                    {manualEntries.filter(e => e.type === 'income').length === 0 && (
+                    {manualEntries.filter(e => e.type === 'income' && e.category !== 'Abono / Saldo a Favor Cliente').length === 0 && (
                       <div className="py-3 flex justify-between font-medium text-slate-400 italic">
                         <span>Sin otros ingresos adicionales</span>
                         <span className="font-mono tabular-nums">{formatPrice(0)}</span>
@@ -2469,9 +2746,23 @@ Referencia:  ${reference}
                       </div>
                     )}
 
-                    {/* Manual Expenses by Category */}
-                    {Array.from(new Set(manualEntries.filter(e => e.type === 'expense').map(e => e.category))).map(cat => {
-                      const amount = manualEntries.filter(e => e.type === 'expense' && e.category === cat).reduce((acc, e) => acc + e.amount, 0);
+                    {/* Manual Expenses by Category (exclude sales Nota de Crédito reversals) */}
+                    {Array.from(
+                      new Set(
+                        manualEntries
+                          .filter(e => e.type === 'expense' && !e.reversedTransactionId && !(e.reversedEntryId && e.reversedEntryId.startsWith('sale-')))
+                          .map(e => e.category)
+                      )
+                    ).map(cat => {
+                      const amount = manualEntries
+                        .filter(
+                          e =>
+                            e.type === 'expense' &&
+                            e.category === cat &&
+                            !e.reversedTransactionId &&
+                            !(e.reversedEntryId && e.reversedEntryId.startsWith('sale-'))
+                        )
+                        .reduce((acc, e) => acc + e.amount, 0);
                       return (
                         <div key={cat} className="py-3 flex justify-between font-medium">
                           <span className="text-slate-600">{cat}</span>
@@ -2480,7 +2771,9 @@ Referencia:  ${reference}
                       );
                     })}
 
-                    {manualEntries.filter(e => e.type === 'expense').length === 0 && stats.simulatedFoodCost === 0 && (
+                    {manualEntries.filter(
+                      e => e.type === 'expense' && !e.reversedTransactionId && !(e.reversedEntryId && e.reversedEntryId.startsWith('sale-'))
+                    ).length === 0 && stats.simulatedFoodCost === 0 && (
                       <div className="py-3 flex justify-between font-medium text-slate-400 italic">
                         <span>Sin gastos registrados</span>
                         <span className="font-mono tabular-nums">{formatPrice(0)}</span>
@@ -3334,6 +3627,162 @@ Referencia:  ${reference}
               </div>
           </div>
         </motion.div>
+      )}
+
+      {/* Floating Toast Notification */}
+      {financeToast && (
+        <div className="fixed top-5 right-5 z-[130] max-w-sm">
+          <div
+            className={`px-4 py-3 rounded-2xl shadow-xl border text-xs font-extrabold flex items-center gap-2.5 ${
+              financeToast.type === 'success'
+                ? 'bg-emerald-950 text-emerald-100 border-emerald-700'
+                : financeToast.type === 'error'
+                  ? 'bg-rose-950 text-rose-100 border-rose-700'
+                  : 'bg-slate-900 text-white border-slate-700'
+            }`}
+          >
+            <CheckCircle2 size={16} className="shrink-0" />
+            <span className="flex-1">{financeToast.msg}</span>
+            <button
+              type="button"
+              onClick={() => setFinanceToast(null)}
+              className="p-0.5 rounded hover:bg-white/10 cursor-pointer"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* In-App Confirmation Modal (Replaces window.confirm) */}
+      {financeConfirm && (
+        <div className="fixed inset-0 z-[130] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full p-6 space-y-4">
+            <div className="flex items-start gap-3">
+              <div
+                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                  financeConfirm.tone === 'danger'
+                    ? 'bg-rose-50 text-rose-600'
+                    : 'bg-amber-50 text-amber-600'
+                }`}
+              >
+                <AlertCircle size={20} />
+              </div>
+              <div>
+                <h4 className="text-base font-extrabold text-slate-900">{financeConfirm.title}</h4>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">{financeConfirm.message}</p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={isConfirmBusy}
+                onClick={() => setFinanceConfirm(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 text-xs font-bold hover:bg-slate-50 cursor-pointer disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={isConfirmBusy}
+                onClick={async () => {
+                  setIsConfirmBusy(true);
+                  try {
+                    await financeConfirm.onConfirm();
+                    setFinanceConfirm(null);
+                  } finally {
+                    setIsConfirmBusy(false);
+                  }
+                }}
+                className={`px-4 py-2 rounded-xl text-white text-xs font-extrabold cursor-pointer disabled:opacity-50 ${
+                  financeConfirm.tone === 'danger'
+                    ? 'bg-rose-600 hover:bg-rose-700'
+                    : 'bg-amber-600 hover:bg-amber-700'
+                }`}
+              >
+                {isConfirmBusy ? 'Procesando...' : financeConfirm.confirmLabel}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Emitted Invoice Voiding / Nota de Crédito Modal */}
+      {voidingInvoiceModal && (
+        <div className="fixed inset-0 z-[130] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-lg w-full p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <span className="inline-flex px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-extrabold uppercase tracking-wider">
+                  Nota de Crédito Contable (Doc. 03)
+                </span>
+                <h4 className="text-base font-extrabold text-slate-900 mt-1.5">
+                  Anular Factura {voidingInvoiceModal.entry.fiscalInvoice || voidingInvoiceModal.entry.id}
+                </h4>
+              </div>
+              <button
+                type="button"
+                disabled={voidingInvoiceModal.isSubmitting}
+                onClick={() => setVoidingInvoiceModal(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs space-y-1">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Concepto:</span>
+                <span className="font-bold text-slate-800 truncate max-w-[260px]">
+                  {voidingInvoiceModal.entry.description}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Monto a Reversar:</span>
+                <span className="font-mono font-extrabold text-rose-700">
+                  {formatPrice(voidingInvoiceModal.entry.amount)} ({formatBs(toBolivares(voidingInvoiceModal.entry.amount))})
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-500 pt-1">
+                Se emitirá un contra-asiento inmutable (Nota de Crédito), se ajustará el Libro de Ventas SENIAT y la tesorería, y se reintegrará el inventario descontado en Kardex.
+              </p>
+            </div>
+
+            <div>
+              <label className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 block mb-1.5">
+                Motivo de la Anulación *
+              </label>
+              <input
+                type="text"
+                value={voidingInvoiceModal.reason}
+                onChange={e =>
+                  setVoidingInvoiceModal(prev => (prev ? { ...prev, reason: e.target.value } : null))
+                }
+                placeholder="Ej. Error de facturación, devolución del cliente, pedido duplicado..."
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 outline-none focus:border-slate-900"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={voidingInvoiceModal.isSubmitting}
+                onClick={() => setVoidingInvoiceModal(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 text-xs font-bold hover:bg-slate-50 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={voidingInvoiceModal.isSubmitting || !voidingInvoiceModal.reason.trim()}
+                onClick={executeVoidSaleInvoice}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
+              >
+                {voidingInvoiceModal.isSubmitting ? 'Emitiendo Nota de Crédito...' : 'Emitir Nota de Crédito y Anular'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

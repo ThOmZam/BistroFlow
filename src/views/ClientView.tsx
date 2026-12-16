@@ -55,7 +55,7 @@ import { findAccountsForMethod, normalizeMethodCode } from '../lib/financeAccoun
 import PromotionsBanner from '../components/PromotionsBanner';
 import FlashDealsBanner from '../components/FlashDealsBanner';
 import { getMenuItemStockAlert, getVariantStockAlert, getEffectiveRecipeForVariant, getMenuItemPriceSummary, getCustomOptionStockAlert } from '../lib/stockUtils';
-import { formatTableLabel, getMenuCategoryFallbackImage } from '../lib/tableUtils';
+import { formatTableLabel, resolveMenuItemImage } from '../lib/tableUtils';
 import { useCurrency } from '../context/CurrencyContext';
 import { loginStaff, verifyStaffEmail } from '../lib/authService';
 import { updateSEOMetadata } from '../lib/seo';
@@ -64,7 +64,7 @@ import ThermalReceiptTicket, { ThermalReceiptData } from '../components/ThermalR
 import { sanitizeExternalHttpUrl } from '../lib/urlUtils';
 
 export default function ClientView({ onLogout }: { onLogout: () => void }) {
-  const { menu, settings, promotions, ingredients, tables, activeSessions, coupons, flashDeals, financeAccounts } = useRestaurantData();
+  const { menu, isMenuLoading, settings, promotions, ingredients, tables, activeSessions, coupons, flashDeals, financeAccounts } = useRestaurantData();
   const { 
     activeCurrency, 
     rates, 
@@ -304,6 +304,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
   const [selectedVariant, setSelectedVariant] = useState<MenuItemVariant | null>(null);
   const [selectedCustomChoices, setSelectedCustomChoices] = useState<{ [groupId: string]: string[] }>({});
   const [modalQty, setModalQty] = useState(1);
+  const [confirmUnlinkTracker, setConfirmUnlinkTracker] = useState(false);
 
   const openItemDetail = (item: MenuItem) => {
     setSelectedItem(item);
@@ -974,7 +975,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
           sessionToUseId = sessionDocRef.id;
 
           // Log table opening by client via QR
-          await logAction('order', trimmedDinerName, 'Abrió mesa por QR', `Mesa ${qrTable.number} iniciada por el comensal`);
+          await logAction('order', trimmedDinerName, 'Abrió mesa por QR', `${formatTableLabel(qrTable.number)} iniciada por el comensal`);
         }
 
         // Add the order items to the session's default account
@@ -1057,7 +1058,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
 
         // Log order sent by client via QR
         const itemNames = cart.map(c => `${c.qty}x ${c.item.name}`).join(', ');
-        await logAction('order', trimmedDinerName, 'Pidió por QR', `Mesa ${qrTable.number}: ${itemNames}`);
+        await logAction('order', trimmedDinerName, 'Pidió por QR', `${formatTableLabel(qrTable.number)}: ${itemNames}`);
 
         try {
           localStorage.setItem(`qr_customer_name_${qrTable.id}`, trimmedDinerName);
@@ -1481,7 +1482,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
       >
         <div className="aspect-[16/10] bg-slate-100 dark:bg-slate-800 relative overflow-hidden">
           <img 
-            src={item.image || getMenuCategoryFallbackImage(item.category, item.name)} 
+            src={resolveMenuItemImage(item)} 
             alt={item.name} 
             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" 
           />
@@ -1611,7 +1612,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
       >
         <div className="aspect-[16/11] bg-slate-50 dark:bg-slate-800 overflow-hidden relative">
           <img 
-            src={item.image || getMenuCategoryFallbackImage(item.category, item.name)} 
+            src={resolveMenuItemImage(item)} 
             alt={item.name} 
             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" 
           />
@@ -2263,7 +2264,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
             <h3 className="font-black text-lg text-slate-900 flex items-center gap-2">
               <span>Catálogo Completo</span>
               <span className="text-xs bg-slate-100 text-slate-500 px-2.5 py-0.5 rounded-full font-bold">
-                {filteredMenu.length} platillos
+                {isMenuLoading && menu.length === 0 ? 'Cargando menú...' : `${filteredMenu.length} platillos`}
               </span>
             </h3>
 
@@ -2283,7 +2284,19 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
             </button>
           </div>
 
-          {filteredMenu.length === 0 ? (
+          {isMenuLoading && menu.length === 0 ? (
+            <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-4 md:gap-5">
+              {[0, 1, 2, 3].map((idx) => (
+                <div key={idx} className="bg-white dark:bg-[#121826] rounded-2xl sm:rounded-[24px] border border-slate-100 dark:border-slate-800/80 overflow-hidden animate-pulse">
+                  <div className="aspect-[16/11] bg-slate-100 dark:bg-slate-800" />
+                  <div className="p-3.5 space-y-2">
+                    <div className="h-4 bg-slate-100 dark:bg-slate-800 rounded-lg w-3/4" />
+                    <div className="h-3 bg-slate-100 dark:bg-slate-800 rounded-lg w-1/2" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : filteredMenu.length === 0 ? (
             <div className="bg-white rounded-3xl p-12 text-center border border-slate-100 shadow-sm max-w-md mx-auto my-6">
               <Search size={40} className="mx-auto text-slate-300 mb-4" />
               <p className="font-bold text-slate-800">No se encontraron platillos</p>
@@ -3704,7 +3717,7 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
           <div className="bg-white rounded-3xl border border-slate-200/80 overflow-hidden text-slate-900">
             <div className="relative h-56 sm:h-72 w-full bg-slate-100">
               <img 
-                src={selectedItem.image || getMenuCategoryFallbackImage(selectedItem.category, selectedItem.name)} 
+                src={resolveMenuItemImage(selectedItem)} 
                 alt={selectedItem.name} 
                 className="w-full h-full object-cover"
               />
@@ -4440,18 +4453,28 @@ export default function ClientView({ onLogout }: { onLogout: () => void }) {
                   Seguir Navegando
                 </button>
                 
-                <button 
-                  onClick={() => {
-                    if (confirm('¿Deseas desvincular este tracker de tu pantalla? El pedido continuará su proceso normal.')) {
+                {confirmUnlinkTracker ? (
+                  <button
+                    type="button"
+                    onClick={() => {
                       localStorage.removeItem('tracked_delivery_session_id');
                       setTrackedSessionId(null);
+                      setConfirmUnlinkTracker(false);
                       setIsTrackerDrawerOpen(false);
-                    }
-                  }}
-                  className="px-4 py-3.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-xl text-xs font-bold uppercase tracking-wider transition-colors"
-                >
-                  Desvincular
-                </button>
+                    }}
+                    className="px-4 py-3.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-colors cursor-pointer"
+                  >
+                    Confirmar
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmUnlinkTracker(true)}
+                    className="px-4 py-3.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-xl text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer"
+                  >
+                    Desvincular
+                  </button>
+                )}
               </div>
           </div>
         </motion.div>

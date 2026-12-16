@@ -220,6 +220,7 @@ export interface IngredientProduction {
 
 export type InventoryKardexMovementType =
   | 'sale'
+  | 'sale_reversal'
   | 'purchase'
   | 'waste'
   | 'waste_reversal'

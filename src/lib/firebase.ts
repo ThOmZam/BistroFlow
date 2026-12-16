@@ -200,8 +200,8 @@ if (activeFirebaseConfig.measurementId) {
 function createFirestoreInstance(firebaseApp: FirebaseApp, databaseId?: string): Firestore {
   const settings =
     typeof window !== 'undefined'
-      ? { experimentalForceLongPolling: true }
-      : {};
+      ? { experimentalAutoDetectLongPolling: true, ignoreUndefinedProperties: true }
+      : { ignoreUndefinedProperties: true };
   try {
     return databaseId
       ? initializeFirestore(firebaseApp, settings, databaseId)
@@ -215,6 +215,18 @@ function createFirestoreInstance(firebaseApp: FirebaseApp, databaseId?: string):
 const app = initializeApp(firebaseInitOptions);
 export const db = createFirestoreInstance(app, activeFirebaseConfig.firestoreDatabaseId || undefined);
 export const auth = getAuth(app);
+
+if (typeof window !== 'undefined') {
+  (async function testConnection() {
+    try {
+      await getDocFromServer(doc(db, 'test', 'connection'));
+    } catch (error) {
+      if (error instanceof Error && error.message.includes('the client is offline')) {
+        console.error('Please check your Firebase configuration.');
+      }
+    }
+  })();
+}
 
 /**
  * Tests connectivity against a candidate Firebase/Firestore configuration using an

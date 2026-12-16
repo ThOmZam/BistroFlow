@@ -166,6 +166,12 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
   const [targetTableId, setTargetTableId] = useState<string>('');
   const [transferActionType, setTransferActionType] = useState<'move' | 'merge'>('move');
   const [isTransferring, setIsTransferring] = useState<boolean>(false);
+  const [isShiftsLoading, setIsShiftsLoading] = useState<boolean>(true);
+  const [cancellingSessionModal, setCancellingSessionModal] = useState<{
+    session: any;
+    reason: string;
+    isSubmitting: boolean;
+  } | null>(null);
 
   // Execute Table Transfer / Merge Handler
   const handleExecuteTableTransfer = async () => {
@@ -198,10 +204,10 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
           'order',
           currentUser?.name || 'Caja',
           'Movió Mesa',
-          `Movió comanda de Mesa ${transferSession.tableNumber || transferSession.tableId} a Mesa ${targetTable.number}`
+          `Movió comanda de ${formatTableLabel(transferSession.tableNumber || transferSession.tableId)} a ${formatTableLabel(targetTable.number)}`
         );
         playSuccessSound();
-        alert(`⚡ Comanda movida exitosamente a la Mesa ${targetTable.number}.`);
+        showToast(`⚡ Comanda movida exitosamente a ${formatTableLabel(targetTable.number)}.`);
       } else {
         // Merge Action
         const existingTargetSession = activeSessions.find(s => s.id !== transferSession.id && (s.tableId === targetTable.id || String(s.tableNumber) === String(targetTable.number)));
@@ -257,10 +263,10 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
             'order',
             currentUser?.name || 'Caja',
             'Unió Mesas',
-            `Unió la cuenta de Mesa ${transferSession.tableNumber || transferSession.tableId} con la Mesa ${targetTable.number}`
+            `Unió la cuenta de ${formatTableLabel(transferSession.tableNumber || transferSession.tableId)} con ${formatTableLabel(targetTable.number)}`
           );
           playSuccessSound();
-          alert(`⚡ Cuentas y pedidos unidos exitosamente en la Mesa ${targetTable.number}. Total consolidado: $${newTotalAmount.toFixed(2)} USD.`);
+          showToast(`⚡ Cuentas unidas en ${formatTableLabel(targetTable.number)}. Total consolidado: $${newTotalAmount.toFixed(2)} USD.`);
         } else {
           // Fallback to move if no active session on target
           await updateDoc(doc(db, 'sessions', transferSession.id), {
@@ -277,14 +283,14 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
           }
 
           playSuccessSound();
-          alert(`⚡ Comanda movida a la Mesa ${targetTable.number}.`);
+          showToast(`⚡ Comanda movida a ${formatTableLabel(targetTable.number)}.`);
         }
       }
       setTransferSession(null);
     } catch (err) {
       console.error(err);
       playErrorSound();
-      alert('Error ejecutando transferencia o unión de mesas.');
+      showToast('❌ Error ejecutando transferencia o unión de mesas.');
     } finally {
       setIsTransferring(false);
     }
@@ -327,6 +333,10 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
       const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
       list.sort((a: any, b: any) => new Date(b.openedAt).getTime() - new Date(a.openedAt).getTime());
       setShiftsList(list);
+      setIsShiftsLoading(false);
+    }, (err) => {
+      console.error('Error loading cashShifts in CajaView:', err);
+      setIsShiftsLoading(false);
     });
 
     const unsubTx = onSnapshot(collection(db, 'transactions'), (snap) => {
@@ -358,7 +368,8 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
 
     const txGroups = new Map<string, any[]>();
     allTransactions.forEach((tx: any) => {
-      // Exclude CRM debt repayments from restaurant invoiced accounts (those are collections of old bills, not newly invoiced sales)
+      // Exclude voided transactions and CRM debt repayments from restaurant invoiced accounts
+      if (tx.voided) return;
       if (String(tx.sessionId || '').startsWith('crm-debt-')) return;
       const amt = Number(tx.amount ?? (tx.amountCents ? tx.amountCents / 100 : 0));
       if (amt <= 0.009) return;
@@ -380,6 +391,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
       const firstTx = txs[0];
       const baseSession = firstTx.sessionId ? sessionsById.get(firstTx.sessionId) : null;
       if (baseSession?.id) coveredSessionIds.add(baseSession.id);
+      if (baseSession && (baseSession.status === 'cancelled' || baseSession.paymentStatus === 'voided')) return;
 
       const totalUSD = txs.reduce((sum, t) => sum + Number(t.amount ?? (t.amountCents ? t.amountCents / 100 : 0)), 0);
       if (totalUSD <= 0.009) return;
@@ -437,7 +449,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
       ...allCompletedSessions
     ];
     fallbackCandidates.forEach((s: any) => {
-      if (!s?.id || coveredSessionIds.has(s.id) || s.status === 'cancelled') return;
+      if (!s?.id || coveredSessionIds.has(s.id) || s.status === 'cancelled' || s.paymentStatus === 'voided') return;
       const amt = Number(s.payment?.totalUSD ?? s.totalAmount ?? s.pendingPayment?.totalUSD ?? 0);
       if (amt <= 0.009) return;
       coveredSessionIds.add(s.id);
@@ -495,6 +507,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
   const completedSessions = useMemo(() => {
     const todayString = new Date().toDateString();
     return allCompletedSessions.filter((s: any) => {
+      if (s.status === 'cancelled' || s.paymentStatus === 'voided') return false;
       const ts = s.payment?.timestamp || s.completedAt || s.closedAt || s.updatedAt || s.createdAt || s.startTime;
       if (!ts) return false;
       const d = new Date(ts);
@@ -505,7 +518,17 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
     });
   }, [allCompletedSessions, activeShift, activeShiftStartTime]);
 
+  const voidedSessionIds = useMemo(() => {
+    const s = new Set<string>();
+    allCompletedSessions.forEach(sess => {
+      if (sess.status === 'cancelled' || sess.paymentStatus === 'voided') s.add(sess.id);
+    });
+    return s;
+  }, [allCompletedSessions]);
+
   const shiftTransactions = activeShift ? allTransactions.filter(tx => {
+    if (tx.voided) return false;
+    if (tx.sessionId && voidedSessionIds.has(tx.sessionId)) return false;
     const txTime = new Date(tx.timestamp || 0).getTime();
     return txTime >= activeShiftStartTime;
   }) : [];
@@ -1593,7 +1616,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
       // Write audit log
       const reviewerName = currentUser?.name || localStorage.getItem('demo_user_name') || 'Caja';
       const payerName = session.pendingPayment?.creditClient?.nombre || session.customerName || 'Cliente';
-      const tableLabel = isDelivery ? 'Delivery / Pickup' : `Mesa ${session.tableId}`;
+      const tableLabel = isDelivery ? 'Delivery / Pickup' : formatTableLabel(session.tableNumber || session.tableId);
       const actionType = paymentMethod === 'credito' ? 'Aprobó crédito' : 'Validó pago';
       await logAction(
         'finance',
@@ -1919,7 +1942,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
       // Write audit log
       const reviewerName = currentUser?.name || localStorage.getItem('demo_user_name') || 'Caja';
       const payerName = session.customerName || 'Cliente';
-      const tableLabel = isDelivery ? 'Delivery / Pickup' : `Mesa ${session.tableId}`;
+      const tableLabel = isDelivery ? 'Delivery / Pickup' : formatTableLabel(session.tableNumber || session.tableId);
       const reasonStr = rejectionReasonInput || 'Pago rechazado por caja';
       const totalAmount = session.pendingPayment?.totalUSD || session.totalAmount || 0;
       await logAction(
@@ -2020,7 +2043,127 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
       showToast('✅ Pedido de delivery/pickup marcado como entregado y finalizado.');
     } catch (err) {
       console.error('Error closing delivery session:', err);
-      alert('Error al marcar como entregado.');
+      showToast('❌ Error al marcar como entregado.');
+    }
+  };
+
+  // Cancel open dine-in table or delivery/pickup order in Caja (restores inventory + voids payment if any + frees table)
+  const executeCancelSessionInCaja = async () => {
+    if (!cancellingSessionModal) return;
+    const { session, reason } = cancellingSessionModal;
+    const cleanReason = reason.trim();
+    if (!cleanReason) {
+      showToast('Indica el motivo de la anulación antes de confirmar.');
+      return;
+    }
+
+    setCancellingSessionModal(prev => (prev ? { ...prev, isSubmitting: true } : null));
+    const reviewerName = currentUser?.name || localStorage.getItem('demo_user_name') || 'Caja / Admin';
+    const nowIso = new Date().toISOString();
+    const isDel = isDeliverySession(session);
+    const labelTarget = isDel
+      ? `Pedido #${session.orderNumber || session.id.slice(-4).toUpperCase()} (${session.customerName || 'Cliente'})`
+      : formatTableLabel(session.tableNumber || session.tableId);
+
+    try {
+      const accIds: string[] = [];
+      if (Array.isArray(session.accounts)) {
+        session.accounts.forEach((a: any) => {
+          if (a?.id && !accIds.includes(a.id)) accIds.push(a.id);
+        });
+      }
+      if (!accIds.includes('default')) accIds.push('default');
+
+      // 1. Cancel all orders in subcollections & restore any deducted inventory idempotently
+      let restoredCount = 0;
+      try {
+        const restoreRes = await inventoryService.restoreSessionOrdersAndInventory(
+          session.id,
+          accIds,
+          `Anulación Caja: ${labelTarget}`
+        );
+        restoredCount = restoreRes.restoredIngredientsCount;
+      } catch (invErr) {
+        console.error('Error restoring inventory on Caja cancel:', invErr);
+      }
+
+      // 2. If the session already had paid transaction(s), void them and write immutable reversal entries
+      const sessionPaidTxs = allTransactions.filter(tx => tx.sessionId === session.id && !tx.voided);
+      for (const tx of sessionPaidTxs) {
+        await updateDoc(doc(db, 'transactions', tx.id), {
+          voided: true,
+          voidedAt: nowIso,
+          voidReason: cleanReason,
+          voidedBy: reviewerName
+        }).catch(() => {});
+
+        const existingRev = await getDocs(
+          query(collection(db, 'finance_entries'), where('reversedTransactionId', '==', tx.id))
+        );
+        if (existingRev.empty) {
+          const origInvoice = tx.fiscalInvoice || `F-${String(tx.id).slice(0, 6).toUpperCase()}`;
+          await addDoc(collection(db, 'finance_entries'), {
+            type: 'expense',
+            category: 'Anulación / Reverso',
+            amount: Number(tx.amount || 0),
+            description: `Nota de Crédito / Anulación ${labelTarget} (${origInvoice}) — Motivo: ${cleanReason}`,
+            timestamp: nowIso,
+            paymentMethod: tx.method || 'cash',
+            ...(tx.receivedFinanceAccountId || tx.financeAccountId
+              ? { financeAccountId: tx.receivedFinanceAccountId || tx.financeAccountId }
+              : {}),
+            ...(tx.accountId ? { accountId: tx.accountId } : {}),
+            sessionId: session.id,
+            reversedSessionId: session.id,
+            isFiscal: true,
+            fiscalDocType: '03',
+            affectedDoc: origInvoice,
+            fiscalInvoice: `NC-${origInvoice}`,
+            taxRate: 16,
+            taxAmount: Number(tx.amount || 0) * (16 / 116),
+            reversedEntryId: `sale-${tx.id}`,
+            reversedTransactionId: tx.id,
+            voidReason: cleanReason
+          });
+        }
+      }
+
+      // 3. Cancel session doc & free table if dine-in
+      await updateDoc(doc(db, 'sessions', session.id), {
+        status: 'cancelled',
+        cancelledAt: nowIso,
+        cancelReason: cleanReason,
+        cancelledBy: reviewerName,
+        ...(sessionPaidTxs.length > 0 ? { paymentStatus: 'voided' } : {})
+      });
+
+      if (!isDel && session.tableId) {
+        const remainingActiveOnTable = activeSessions.some(
+          s => s.id !== session.id && s.tableId === session.tableId && s.status === 'active'
+        );
+        if (!remainingActiveOnTable) {
+          await updateDoc(doc(db, 'tables', session.tableId), { status: 'free' }).catch(() => {});
+        }
+      }
+
+      await logAction(
+        'order',
+        reviewerName,
+        isDel ? 'Anuló Pedido Delivery/Pickup' : 'Anuló Comanda / Liberó Mesa',
+        `${labelTarget} — Motivo: ${cleanReason}${restoredCount > 0 ? ` (${restoredCount} insumos devueltos a stock)` : ''}`
+      );
+
+      playSuccessSound();
+      setCancellingSessionModal(null);
+      if (viewingDeliveryOrder?.id === session.id) setViewingDeliveryOrder(null);
+      showToast(
+        `✅ ${labelTarget} anulada${restoredCount > 0 ? ` · Stock devuelto (${restoredCount} insumos)` : ''}.`
+      );
+    } catch (err) {
+      console.error('Error cancelling session in Caja:', err);
+      playErrorSound();
+      setCancellingSessionModal(prev => (prev ? { ...prev, isSubmitting: false } : null));
+      showToast('❌ No se pudo anular el pedido/mesa.');
     }
   };
 
@@ -2028,7 +2171,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
     if (!cajaPayingSession || isSubmittingCajaPayment) return;
     if (!activeShift) {
       playErrorSound();
-      alert('⚠️ Operación Bloqueada: No hay un turno de caja abierto en este momento. Es obligatorio abrir la caja antes de registrar cobros.');
+      showToast('⚠️ Operación Bloqueada: Abre un turno de caja antes de registrar cobros.');
       return;
     }
 
@@ -2484,7 +2627,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
     } catch (err) {
       console.error('Error confirming payment in Caja:', err);
       playErrorSound();
-      alert('Error al procesar el pago.');
+      showToast('❌ Error al procesar el pago.');
     } finally {
       setIsSubmittingCajaPayment(false);
     }
@@ -2520,16 +2663,25 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
       showToast('🖨️ Ticket de cocina enviado a impresión.');
     } catch (err) {
       console.error('Error printing kitchen ticket:', err);
-      alert('Error al imprimir ticket.');
+      showToast('❌ Error al imprimir ticket.');
     }
   };
 
   return (
     <div className="relative w-full flex-1 flex flex-col space-y-5 pb-16 min-h-full">
-      {/* INLINE FEEDBACK BANNER */}
+      {/* FIXED FLOATING TOAST FEEDBACK */}
       {toastMessage && (
-        <div className="bg-slate-900 text-white px-5 py-3.5 rounded-2xl flex items-center justify-between gap-3 border border-slate-800 text-xs sm:text-sm font-semibold">
-          <span>{toastMessage}</span>
+        <div className="fixed top-5 right-5 z-[130] max-w-sm">
+          <div className="bg-slate-900 text-white px-4 py-3 rounded-2xl flex items-center justify-between gap-3 border border-slate-700 shadow-2xl text-xs sm:text-sm font-semibold">
+            <span>{toastMessage}</span>
+            <button
+              type="button"
+              onClick={() => setToastMessage(null)}
+              className="p-0.5 rounded hover:bg-white/10 cursor-pointer shrink-0"
+            >
+              <X size={14} />
+            </button>
+          </div>
         </div>
       )}
 
@@ -2747,9 +2899,9 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                 Efectivo en Caja ({activeCurrency})
               </span>
               <span className={`text-[8px] sm:text-[9px] font-black px-1.5 py-0.5 rounded shrink-0 ${
-                activeShift ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'
+                isShiftsLoading ? 'bg-slate-100 text-slate-500' : activeShift ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'
               }`}>
-                {activeShift ? 'Turno' : 'Cerrada'}
+                {isShiftsLoading ? '...' : activeShift ? 'Turno' : 'Cerrada'}
               </span>
             </div>
             <div className="text-lg sm:text-2xl lg:text-3xl font-black text-emerald-600 tracking-tight truncate">
@@ -2763,8 +2915,13 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
         </div>
       </div>
 
-      {/* Mandatory Cash Shift Opening Banner */}
-      {!activeShift && (
+      {/* Mandatory Cash Shift Opening Banner (deferred until shifts finish loading) */}
+      {isShiftsLoading ? (
+        <div className="mb-4 bg-white border border-slate-200/80 rounded-2xl p-4 flex items-center gap-3 shadow-2xs">
+          <div className="w-5 h-5 border-2 border-slate-300 border-t-slate-800 rounded-full animate-spin shrink-0" />
+          <span className="text-xs font-bold text-slate-500">Verificando estado del turno de caja...</span>
+        </div>
+      ) : !activeShift && (
         <div className="mb-8 bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-rose-500/10 border-2 border-amber-500/30 rounded-[28px] p-5 sm:p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-xs">
           <div className="flex items-start gap-3.5">
             <div className="w-11 h-11 rounded-2xl bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-md shadow-amber-500/20">
@@ -2801,7 +2958,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
           { id: 'delivery_pickup', label: 'Delivery & Pickup', icon: <ShoppingBag size={14} />, badge: deliveryPickupSessions.length },
           { id: 'daily_accounts', label: 'Cuentas del Día', icon: <FileText size={14} />, badge: todayInvoicedAccounts.length },
           { id: 'credits', label: 'Aprobación de Créditos (CxC)', icon: <CreditCard size={14} />, badge: creditSessions.length },
-          { id: 'shifts', label: 'Turnos & Arqueo Z', icon: <Lock size={14} />, badge: activeShift ? 'Abierto' : 'Cerrado' }
+          { id: 'shifts', label: 'Turnos & Arqueo Z', icon: <Lock size={14} />, badge: isShiftsLoading ? '...' : activeShift ? 'Abierto' : 'Cerrado' }
         ]}
       />
 
@@ -3117,6 +3274,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                         setTransferActionType('move');
                       }}
                       onPayAndCloseSession={(s) => handleStartCajaPayment(s)}
+                      onCancelSession={(s) => setCancellingSessionModal({ session: s, reason: '', isSubmitting: false })}
                     />
                   ))}
                 </div>
@@ -3126,8 +3284,8 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
 
           {activeTab === 'delivery_pickup' && (
             <div className="space-y-6">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
-                <div className="flex items-center gap-2">
+              <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                <div className="flex items-center gap-2 shrink-0">
                   <ShoppingBag className="text-amber-600" size={20} />
                   <h3 className="font-bold text-lg text-slate-900">Pedidos de Delivery & Pick Up</h3>
                   <span className="text-xs font-bold bg-amber-50 text-amber-800 px-2.5 py-0.5 rounded-full border border-amber-200/60">
@@ -3135,8 +3293,8 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                   </span>
                 </div>
 
-                {/* Sub-filter chips */}
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
+                {/* Sub-filter chips (wrap cleanly so Entregados Hoy never clips) */}
+                <div className="flex flex-wrap items-center gap-1.5">
                   {[
                     { id: 'all', label: 'Todos', count: deliveryPickupSessions.length + completedDeliveriesToday.length },
                     { id: 'ready', label: 'Validados / En Cocina', count: deliveryPickupSessions.filter(s => s.paymentStatus === 'validated').length },
@@ -3476,6 +3634,16 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                                   <CheckCircle2 size={14} />
                                   <span>{session.paymentStatus === 'validated' ? 'Entregado' : 'Cobrar y Entregar'}</span>
                                 </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => setCancellingSessionModal({ session, reason: '', isSubmitting: false })}
+                                  className="bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 py-2 px-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                                  title="Anular pedido y restaurar inventario"
+                                >
+                                  <X size={14} />
+                                  <span>Anular</span>
+                                </button>
                               </>
                             ) : (
                               <div className="w-full flex items-center gap-2">
@@ -3757,13 +3925,13 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                             const tableLabel = isDel
                               ? (session.deliveryType === 'pickup' || session.type === 'pickup' ? 'Para Llevar' : 'Delivery')
                               : matchedTable
-                                ? `Mesa ${matchedTable.number}`
+                                ? formatTableLabel(matchedTable.number)
                                 : session.tableName
-                                  ? session.tableName
+                                  ? formatTableLabel(session.tableName)
                                   : session.tableNumber
-                                    ? `Mesa ${session.tableNumber}`
+                                    ? formatTableLabel(session.tableNumber)
                                     : session.tableId && session.tableId.length < 10
-                                      ? `Mesa ${session.tableId}`
+                                      ? formatTableLabel(session.tableId)
                                       : 'Mesa';
 
                             const totalUSD = Number(session.payment?.totalUSD ?? session.totalAmount ?? 0);
@@ -3860,13 +4028,13 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                       const tableLabel = isDel
                         ? (session.deliveryType === 'pickup' || session.type === 'pickup' ? '🛍️ Para Llevar' : '🚚 Delivery')
                         : matchedTable
-                          ? `🪑 Mesa ${matchedTable.number}`
+                          ? `🪑 ${formatTableLabel(matchedTable.number)}`
                           : session.tableName
-                            ? `🪑 ${session.tableName}`
+                            ? `🪑 ${formatTableLabel(session.tableName)}`
                             : session.tableNumber
-                              ? `🪑 Mesa ${session.tableNumber}`
+                              ? `🪑 ${formatTableLabel(session.tableNumber)}`
                               : session.tableId && session.tableId.length < 10
-                                ? `🪑 Mesa ${session.tableId}`
+                                ? `🪑 ${formatTableLabel(session.tableId)}`
                                 : '🪑 Mesa';
 
                       const totalUSD = Number(session.payment?.totalUSD ?? session.totalAmount ?? 0);
@@ -3992,13 +4160,13 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                 const tableLabel = isDelivery 
                   ? '🚚 Delivery' 
                   : matchedTable 
-                    ? `🪑 Mesa ${matchedTable.number}` 
+                    ? `🪑 ${formatTableLabel(matchedTable.number)}` 
                     : session.tableName 
-                      ? `🪑 ${session.tableName}` 
+                      ? `🪑 ${formatTableLabel(session.tableName)}` 
                       : session.tableNumber 
-                        ? `🪑 Mesa ${session.tableNumber}` 
+                        ? `🪑 ${formatTableLabel(session.tableNumber)}` 
                         : session.tableId && session.tableId.length < 10 
-                          ? `🪑 Mesa ${session.tableId}` 
+                          ? `🪑 ${formatTableLabel(session.tableId)}` 
                           : '🪑 Mesa';
                 const waiterLabel = session.waiterName ? `👤 Mesero: ${session.waiterName}` : '👤 Mesero: N/A';
                 const totalUSD = session.payment?.totalUSD || session.totalAmount || 0;
@@ -4178,10 +4346,10 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                         ? '🚚 Delivery / Llevar' 
                         : (() => {
                             const matched = tables.find((t: any) => t.id === viewingCompletedSession.tableId);
-                            if (matched) return `🪑 Mesa ${matched.number}`;
-                            if (viewingCompletedSession.tableName) return `🪑 ${viewingCompletedSession.tableName}`;
-                            if (viewingCompletedSession.tableNumber) return `🪑 Mesa ${viewingCompletedSession.tableNumber}`;
-                            if (viewingCompletedSession.tableId && viewingCompletedSession.tableId.length < 10) return `🪑 Mesa ${viewingCompletedSession.tableId}`;
+                            if (matched) return `🪑 ${formatTableLabel(matched.number)}`;
+                            if (viewingCompletedSession.tableName) return `🪑 ${formatTableLabel(viewingCompletedSession.tableName)}`;
+                            if (viewingCompletedSession.tableNumber) return `🪑 ${formatTableLabel(viewingCompletedSession.tableNumber)}`;
+                            if (viewingCompletedSession.tableId && viewingCompletedSession.tableId.length < 10) return `🪑 ${formatTableLabel(viewingCompletedSession.tableId)}`;
                             return '🪑 Mesa';
                           })()
                       }
@@ -4852,7 +5020,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                     <p className="text-xs text-slate-500 font-medium">
                       {cajaPayingSession.type === 'delivery' || cajaPayingSession.deliveryType
                         ? `Delivery / Pick Up • ${cajaPayingSession.customerName || 'Cliente'}`
-                        : `Mesa ${cajaPayingSession.tableNumber || cajaPayingSession.tableId} • Verificación de Cobro`
+                        : `${formatTableLabel(cajaPayingSession.tableNumber || cajaPayingSession.tableId)} • Verificación de Cobro`
                       }
                     </p>
                   </div>
@@ -6452,7 +6620,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                         const matchedTable = tables.find(t => t.id === s.tableId || String(t.number) === String(s.tableNumber) || String(t.number) === String(s.tableId));
                         const label = isDelivery 
                           ? `🛵 Delivery/Pickup: ${s.customerName || 'Cliente'} (#${s.orderNumber || s.id.slice(-4).toUpperCase()})`
-                          : `🪑 ${matchedTable ? `Mesa ${matchedTable.number}` : s.tableName || (s.tableNumber ? `Mesa ${s.tableNumber}` : `Mesa ${s.tableId}`)}`;
+                          : `🪑 ${matchedTable ? formatTableLabel(matchedTable.number) : s.tableName ? formatTableLabel(s.tableName) : formatTableLabel(s.tableNumber || s.tableId)}`;
                         const totalUSD = s.totalAmount || s.pendingPayment?.totalUSD || 0;
 
                         return (
@@ -6792,6 +6960,79 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
           </div>
         </motion.div>
       )}
+
+      {/* CANCEL TABLE / DELIVERY ORDER MODAL */}
+      {cancellingSessionModal && (
+        <div className="fixed inset-0 z-[130] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <span className="inline-flex px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-extrabold uppercase tracking-wider">
+                  Anulación de Comanda / Pedido
+                </span>
+                <h4 className="text-base font-extrabold text-slate-900 mt-1.5">
+                  {isDeliverySession(cancellingSessionModal.session)
+                    ? `Anular Pedido #${cancellingSessionModal.session.orderNumber || cancellingSessionModal.session.id.slice(-4).toUpperCase()}`
+                    : `Anular y Liberar ${formatTableLabel(cancellingSessionModal.session.tableNumber || cancellingSessionModal.session.tableId)}`}
+                </h4>
+              </div>
+              <button
+                type="button"
+                disabled={cancellingSessionModal.isSubmitting}
+                onClick={() => setCancellingSessionModal(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs space-y-1 text-slate-600">
+              <p>
+                Esta acción cancelará las órdenes activas de la cuenta, devolverá automáticamente los insumos al inventario (Kardex) y liberará la mesa o pedido.
+              </p>
+              {cancellingSessionModal.session.paymentStatus === 'validated' && (
+                <p className="text-rose-700 font-bold pt-1">
+                  El pedido ya tenía un pago validado: también se generará una Nota de Crédito contable para reversar el cobro.
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 block mb-1.5">
+                Motivo de la Anulación *
+              </label>
+              <input
+                type="text"
+                value={cancellingSessionModal.reason}
+                onChange={e =>
+                  setCancellingSessionModal(prev => (prev ? { ...prev, reason: e.target.value } : null))
+                }
+                placeholder="Ej. Cliente se retiró, pedido de prueba, error en comanda..."
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 outline-none focus:border-slate-900"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={cancellingSessionModal.isSubmitting}
+                onClick={() => setCancellingSessionModal(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 text-xs font-bold hover:bg-slate-50 cursor-pointer"
+              >
+                Volver
+              </button>
+              <button
+                type="button"
+                disabled={cancellingSessionModal.isSubmitting || !cancellingSessionModal.reason.trim()}
+                onClick={executeCancelSessionInCaja}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
+              >
+                {cancellingSessionModal.isSubmitting ? 'Anulando...' : 'Confirmar Anulación'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -6877,9 +7118,9 @@ function PendingPaymentCard({
                 ? 'Delivery' 
                 : (() => {
                     const t = tables.find((item: any) => item.id === session.tableId);
-                    if (t) return `Mesa ${t.number}`;
-                    if (session.tableNumber) return `Mesa ${session.tableNumber}`;
-                    if (session.tableId.length < 10) return `Mesa ${session.tableId}`;
+                    if (t) return formatTableLabel(t.number);
+                    if (session.tableNumber) return formatTableLabel(session.tableNumber);
+                    if (session.tableId.length < 10) return formatTableLabel(session.tableId);
                     return 'Mesa';
                   })()
               }
@@ -7068,7 +7309,7 @@ function PendingPaymentCard({
   );
 }
 
-function CajaTableSessionCard({ session, tables, exchangeRate, onViewDelivery, onViewPreBill, onOpenTransfer, onPayAndCloseSession }: { key?: any; session: any; tables: any[]; exchangeRate: number; onViewDelivery?: (session: any) => void; onViewPreBill?: (session: any) => void; onOpenTransfer?: (session: any) => void; onPayAndCloseSession?: (session: any) => void }) {
+function CajaTableSessionCard({ session, tables, exchangeRate, onViewDelivery, onViewPreBill, onOpenTransfer, onPayAndCloseSession, onCancelSession }: { key?: any; session: any; tables: any[]; exchangeRate: number; onViewDelivery?: (session: any) => void; onViewPreBill?: (session: any) => void; onOpenTransfer?: (session: any) => void; onPayAndCloseSession?: (session: any) => void; onCancelSession?: (session: any) => void }) {
   const { formatPrice } = useCurrency();
   const isDelivery = session.type === 'delivery' || session.tableId?.startsWith('delivery');
   const [orders, setOrders] = useState<any[]>([]);
@@ -7217,6 +7458,16 @@ function CajaTableSessionCard({ session, tables, exchangeRate, onViewDelivery, o
               <DollarSign size={13} className="text-white" />
               <span>Cobrar y Cerrar Mesa</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => onCancelSession?.(session)}
+              className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-extrabold text-xs flex items-center gap-1 transition-colors cursor-pointer"
+              title="Anular comanda y liberar mesa"
+            >
+              <X size={13} />
+              <span>Anular</span>
+            </button>
           </div>
         </div>
       </div>
@@ -7326,9 +7577,9 @@ function CreditApprovalCard({ session, exchangeRate, currentUser, onApprove, onR
                 ? 'Delivery' 
                 : (() => {
                     const t = tables.find((item: any) => item.id === session.tableId);
-                    if (t) return `Mesa ${t.number}`;
-                    if (session.tableNumber) return `Mesa ${session.tableNumber}`;
-                    if (session.tableId.length < 10) return `Mesa ${session.tableId}`;
+                    if (t) return formatTableLabel(t.number);
+                    if (session.tableNumber) return formatTableLabel(session.tableNumber);
+                    if (session.tableId.length < 10) return formatTableLabel(session.tableId);
                     return 'Mesa';
                   })()
               }

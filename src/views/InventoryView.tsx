@@ -179,6 +179,24 @@ export default function InventoryView() {
   const [kardexTypeFilter, setKardexTypeFilter] = useState<string>('all');
   const [kardexSearchTerm, setKardexSearchTerm] = useState<string>('');
 
+  // In-app toast & confirmation modal (replaces native confirm/alert blocked inside iframes)
+  const [invToast, setInvToast] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
+  const [invConfirm, setInvConfirm] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    tone: 'danger' | 'warning';
+    onConfirm: () => Promise<void>;
+  } | null>(null);
+  const [isInvConfirmRunning, setIsInvConfirmRunning] = useState(false);
+
+  const showInvToast = (type: 'success' | 'error', msg: string) => {
+    setInvToast({ type, msg });
+    setTimeout(() => {
+      setInvToast(prev => (prev?.msg === msg ? null : prev));
+    }, 5000);
+  };
+
   useEffect(() => {
     return onSnapshot(collection(db, 'inventory_wastes'), (snap) => {
       const list = snap.docs.map(d => ({ ...d.data(), id: d.id }));
@@ -681,16 +699,26 @@ export default function InventoryView() {
     }
   };
 
-  const handleDeleteIng = async (id: string) => {
-    if (confirm('¿Estás seguro de eliminar este insumo del inventario?')) {
-      try {
-        await deleteDoc(doc(db, 'inventory', id));
-        playSuccessSound();
-      } catch (err) {
-        playErrorSound();
-        alert('Error eliminando insumo');
-      }
+  const executeDeleteIng = async (id: string) => {
+    try {
+      await deleteDoc(doc(db, 'inventory', id));
+      playSuccessSound();
+      showInvToast('success', 'Insumo eliminado del inventario.');
+    } catch (err) {
+      playErrorSound();
+      showInvToast('error', 'Error eliminando insumo.');
     }
+  };
+
+  const handleDeleteIng = (id: string) => {
+    const ing = ingredients.find(i => i.id === id);
+    setInvConfirm({
+      title: 'Eliminar Insumo',
+      message: `¿Estás seguro de eliminar "${ing?.name || 'este insumo'}" del inventario?`,
+      confirmLabel: 'Sí, Eliminar',
+      tone: 'danger',
+      onConfirm: () => executeDeleteIng(id)
+    });
   };
 
   // --- RECIPE ACTIONS ---
@@ -833,29 +861,9 @@ export default function InventoryView() {
   };
 
   // --- WASTE ACTION ---
-  const handleRegisterWaste = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!wasteIngId || !wasteQty || !wasteReason) return;
-    
+  const executeRegisterWaste = async (selectedIng: IngredientWithCost, qty: number) => {
     setIsSubmittingWaste(true);
     try {
-      const selectedIng = ingredients.find(i => i.id === wasteIngId);
-      if (!selectedIng) return;
-
-      const qty = Number(wasteQty);
-      if (qty <= 0) {
-        alert('Por favor ingresa una cantidad válida mayor a 0.');
-        setIsSubmittingWaste(false);
-        return;
-      }
-
-      if (selectedIng.stock < qty) {
-        if (!confirm(`La cantidad a mermar (${qty} ${selectedIng.unit}) es mayor al stock disponible (${selectedIng.stock} ${selectedIng.unit}). ¿Deseas forzar el registro?`)) {
-          setIsSubmittingWaste(false);
-          return;
-        }
-      }
-
       const totalLoss = qty * (selectedIng.cost || 0);
       const prevStock = roundQty(selectedIng.stock || 0);
       const newStock = Math.max(0, roundQty(prevStock - qty));
@@ -909,7 +917,7 @@ export default function InventoryView() {
       await batch.commit();
 
       playSuccessSound();
-      alert(`Merma registrada con éxito. Stock de ${selectedIng.name} reducido a ${newStock} ${selectedIng.unit}. Pérdida de ${formatPrice(totalLoss)} ${activeCurrency} registrada.`);
+      showInvToast('success', `Merma registrada. Stock de ${selectedIng.name} reducido a ${newStock} ${selectedIng.unit} (Pérdida: ${formatPrice(totalLoss)}).`);
       
       setWasteIngId('');
       setWasteQty('');
@@ -918,15 +926,41 @@ export default function InventoryView() {
     } catch (err) {
       console.error(err);
       playErrorSound();
-      alert('Error registrando la merma.');
+      showInvToast('error', 'Error registrando la merma.');
+    } finally {
+      setIsSubmittingWaste(false);
     }
-    setIsSubmittingWaste(false);
   };
 
-  const handleDeleteWaste = async (waste: any) => {
-    if (!waste?.id) return;
-    if (!confirm(`¿Estás seguro de cancelar esta merma? Se devolverán ${waste.quantity} ${waste.unit} al stock de ${waste.ingredientName}.`)) return;
+  const handleRegisterWaste = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!wasteIngId || !wasteQty || !wasteReason) return;
 
+    const selectedIng = ingredients.find(i => i.id === wasteIngId);
+    if (!selectedIng) return;
+
+    const qty = Number(wasteQty);
+    if (qty <= 0) {
+      showInvToast('error', 'Por favor ingresa una cantidad válida mayor a 0.');
+      return;
+    }
+
+    if (selectedIng.stock < qty) {
+      setInvConfirm({
+        title: 'Merma Mayor al Stock Disponible',
+        message: `La cantidad a mermar (${qty} ${selectedIng.unit}) supera el stock disponible (${selectedIng.stock} ${selectedIng.unit}) de ${selectedIng.name}. ¿Deseas forzar el registro?`,
+        confirmLabel: 'Sí, Forzar Registro',
+        tone: 'warning',
+        onConfirm: () => executeRegisterWaste(selectedIng, qty)
+      });
+      return;
+    }
+
+    await executeRegisterWaste(selectedIng, qty);
+  };
+
+  const executeDeleteWaste = async (waste: any) => {
+    if (!waste?.id) return;
     try {
       const financeQuery = query(collection(db, 'finance_entries'), where('wasteRefId', '==', waste.id));
       const financeSnap = await getDocs(financeQuery);
@@ -994,16 +1028,27 @@ export default function InventoryView() {
       });
 
       playSuccessSound();
-      alert('Merma cancelada, stock restaurado y contra-asiento contable de reverso registrado.');
+      showInvToast('success', 'Merma cancelada, stock restaurado y contra-asiento contable de reverso registrado.');
     } catch (err: any) {
       if (err?.message === 'WASTE_ALREADY_CANCELLED') {
-        alert('Esta merma ya fue cancelada previamente.');
+        showInvToast('error', 'Esta merma ya fue cancelada previamente.');
         return;
       }
       console.error(err);
       playErrorSound();
-      alert('Error al cancelar la merma.');
+      showInvToast('error', 'Error al cancelar la merma.');
     }
+  };
+
+  const handleDeleteWaste = (waste: any) => {
+    if (!waste?.id) return;
+    setInvConfirm({
+      title: 'Cancelar Merma y Revertir Contabilidad',
+      message: `¿Estás seguro de cancelar esta merma? Se devolverán ${waste.quantity} ${waste.unit} al stock de ${waste.ingredientName} y se registrará un contra-asiento de reverso en Finanzas.`,
+      confirmLabel: 'Sí, Cancelar Merma',
+      tone: 'danger',
+      onConfirm: () => executeDeleteWaste(waste)
+    });
   };
 
   // --- PRODUCTION (SUB-RECIPE BATCHES) ACTIONS ---
@@ -1191,12 +1236,8 @@ export default function InventoryView() {
     }
   };
 
-  const handleReverseProduction = async (prod: IngredientProduction) => {
+  const executeReverseProduction = async (prod: IngredientProduction) => {
     if (!prod?.id) return;
-    if (!confirm(`¿Anular esta producción de ${formatQty(prod.producedQty)} ${prod.unit} de ${prod.preparedIngredientName}? Se restará del stock preparado y se devolverán los insumos base.`)) {
-      return;
-    }
-
     try {
       await runTransaction(db, async (transaction) => {
         const prodRef = doc(db, 'inventory_productions', prod.id);
@@ -1278,23 +1319,34 @@ export default function InventoryView() {
       });
 
       playSuccessSound();
-      alert('Producción anulada: insumos base restaurados y lote descontado.');
+      showInvToast('success', 'Producción anulada: insumos base restaurados y lote descontado.');
     } catch (err: any) {
       const msg = String(err?.message || '');
       if (msg === 'ALREADY_REVERSED') {
-        alert('Esta producción ya fue anulada previamente.');
+        showInvToast('error', 'Esta producción ya fue anulada previamente.');
         return;
       }
       if (msg.startsWith('ALREADY_CONSUMED:')) {
         const [, currentStr, batchStr] = msg.split(':');
         playErrorSound();
-        alert(`No se puede anular este lote porque parte de lo producido ya fue vendido o consumido (stock actual: ${currentStr}, lote: ${batchStr}).`);
+        showInvToast('error', `No se puede anular este lote porque parte ya fue consumido (stock actual: ${currentStr}, lote: ${batchStr}).`);
         return;
       }
       console.error(err);
       playErrorSound();
-      alert('Error al anular la producción.');
+      showInvToast('error', 'Error al anular la producción.');
     }
+  };
+
+  const handleReverseProduction = (prod: IngredientProduction) => {
+    if (!prod?.id) return;
+    setInvConfirm({
+      title: 'Anular Lote de Producción',
+      message: `¿Anular esta producción de ${formatQty(prod.producedQty)} ${prod.unit} de ${prod.preparedIngredientName}? Se restará del stock preparado y se devolverán los insumos base.`,
+      confirmLabel: 'Sí, Anular Lote',
+      tone: 'danger',
+      onConfirm: () => executeReverseProduction(prod)
+    });
   };
 
   // Cost calculations helpers (includes base recipe or first variant effective recipe)
@@ -2678,6 +2730,7 @@ export default function InventoryView() {
       {activeTab === 'kardex' && (() => {
         const typeMetaMap: Record<InventoryKardexMovementType, { label: string; badgeClass: string }> = {
           sale: { label: 'Venta / Receta', badgeClass: 'bg-sky-50 text-sky-700 border-sky-200/80' },
+          sale_reversal: { label: 'Anul. Venta (+)', badgeClass: 'bg-teal-50 text-teal-700 border-teal-200/80' },
           purchase: { label: 'Compra', badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200/80' },
           production_output: { label: 'Prod. Lote (+)', badgeClass: 'bg-violet-50 text-violet-700 border-violet-200/80' },
           production_consume: { label: 'Consumo Lote (-)', badgeClass: 'bg-amber-50 text-amber-800 border-amber-200/80' },
@@ -2690,7 +2743,7 @@ export default function InventoryView() {
         const normalizedKardexTerm = normalizeSearchText(kardexSearchTerm.trim());
         const filteredKardex = kardexMovements.filter(m => {
           if (kardexIngredientFilter !== 'all' && m.ingredientId !== kardexIngredientFilter) return false;
-          if (kardexTypeFilter === 'sale' && m.type !== 'sale') return false;
+          if (kardexTypeFilter === 'sale' && m.type !== 'sale' && m.type !== 'sale_reversal') return false;
           if (kardexTypeFilter === 'purchase' && m.type !== 'purchase') return false;
           if (kardexTypeFilter === 'production' && !['production_output', 'production_consume', 'production_reversal'].includes(m.type)) return false;
           if (kardexTypeFilter === 'waste' && !['waste', 'waste_reversal'].includes(m.type)) return false;
@@ -3697,6 +3750,85 @@ export default function InventoryView() {
             </div>
           </div>
         </motion.div>
+      )}
+
+      {/* Fixed Floating Toast */}
+      {invToast && (
+        <div
+          role="status"
+          className={`fixed top-5 right-5 z-[120] max-w-md px-4 py-3 rounded-2xl text-xs font-bold flex items-center justify-between gap-3 border shadow-xl ${
+            invToast.type === 'success'
+              ? 'bg-emerald-600 border-emerald-700 text-white'
+              : 'bg-rose-600 border-rose-700 text-white'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {invToast.type === 'success' ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
+            <span>{invToast.msg}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setInvToast(null)}
+            className="opacity-80 hover:opacity-100 cursor-pointer shrink-0"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+      {/* In-App Confirmation Modal (replaces native window.confirm) */}
+      {invConfirm && (
+        <div
+          className="fixed inset-0 z-[130] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => { if (!isInvConfirmRunning) setInvConfirm(null); }}
+        >
+          <div
+            className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full p-6 space-y-4"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 ${
+                invConfirm.tone === 'danger' ? 'bg-rose-100 text-rose-600' : 'bg-amber-100 text-amber-600'
+              }`}>
+                <AlertTriangle size={20} />
+              </div>
+              <div className="space-y-1">
+                <h4 className="font-black text-base text-slate-900">{invConfirm.title}</h4>
+                <p className="text-xs text-slate-600 leading-relaxed">{invConfirm.message}</p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                disabled={isInvConfirmRunning}
+                onClick={() => setInvConfirm(null)}
+                className="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 font-bold text-xs hover:bg-slate-50 cursor-pointer disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={isInvConfirmRunning}
+                onClick={async () => {
+                  setIsInvConfirmRunning(true);
+                  try {
+                    await invConfirm.onConfirm();
+                  } finally {
+                    setIsInvConfirmRunning(false);
+                    setInvConfirm(null);
+                  }
+                }}
+                className={`px-4 py-2.5 rounded-xl text-white font-bold text-xs cursor-pointer disabled:opacity-50 ${
+                  invConfirm.tone === 'danger'
+                    ? 'bg-rose-600 hover:bg-rose-700'
+                    : 'bg-amber-600 hover:bg-amber-700'
+                }`}
+              >
+                {isInvConfirmRunning ? 'Procesando...' : invConfirm.confirmLabel}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import ERPPageHeader from '../components/ERPPageHeader';
+import { formatTableLabel } from '../lib/tableUtils';
 import {
   DndContext,
   closestCenter,
@@ -186,7 +187,16 @@ export default function DashboardView({ currentUser, onViewChange }: { currentUs
 
   // Compute live states
   const activeSessions = useMemo(() => sessions.filter(s => s.status === 'active'), [sessions]);
-  const completedSessions = useMemo(() => sessions.filter(s => s.status === 'completed' || s.paymentStatus === 'validated'), [sessions]);
+  const completedSessions = useMemo(
+    () =>
+      sessions.filter(
+        s =>
+          s.status !== 'cancelled' &&
+          s.paymentStatus !== 'voided' &&
+          (s.status === 'completed' || s.paymentStatus === 'validated')
+      ),
+    [sessions]
+  );
 
   // Analytics Metrics
   const {
@@ -280,14 +290,14 @@ export default function DashboardView({ currentUser, onViewChange }: { currentUs
         list.push({
           id: `table-bill-${t.id}`,
           type: 'warning',
-          message: `Mesa ${t.number} solicita la cuenta total.`,
+          message: `${formatTableLabel(t.number)} solicita la cuenta total.`,
           time: 'Hace un momento',
           link: 'waiter'
         });
       }
     });
 
-    // Pending payment validation
+    // Pending payment validation (synced with Caja -> Validación de Pagos)
     pendingValidations.forEach(pv => {
       const isCredit = pv.paymentStatus === 'pending_credit_approval';
       list.push({
@@ -299,17 +309,24 @@ export default function DashboardView({ currentUser, onViewChange }: { currentUs
       });
     });
 
-    // Active deliveries waiting confirmation/food
+    // Active deliveries that are por_cobrar / contra-entrega (NOT pending payment validation)
     activeDeliveries.forEach(ad => {
-      if (ad.paymentStatus !== 'validated') {
-        list.push({
-          id: `deliv-pay-${ad.id}`,
-          type: 'info',
-          message: `Pedido Delivery #${ad.orderNumber || ad.id.substring(0, 4)} (${ad.customerName}) requiere validación de pago.`,
-          time: 'Pendiente',
-          link: 'caja'
-        });
+      if (
+        ad.paymentStatus === 'validated' ||
+        ad.paymentStatus === 'pending_validation' ||
+        ad.paymentStatus === 'pending_credit_approval'
+      ) {
+        return;
       }
+      const orderNum = ad.orderNumber || ad.id.substring(0, 4);
+      const totalLabel = formatPrice(Number(ad.totalAmount || 0));
+      list.push({
+        id: `deliv-pay-${ad.id}`,
+        type: 'info',
+        message: `Pedido Delivery #${orderNum} (${ad.customerName || 'Cliente'}): En curso — Por cobrar al entregar (${totalLabel}).`,
+        time: 'Por Cobrar',
+        link: 'caja'
+      });
     });
 
     return list;
@@ -511,7 +528,7 @@ export default function DashboardView({ currentUser, onViewChange }: { currentUs
                 {tables.filter(t => t.status === 'waiting_bill').map(t => (
                   <div key={t.id} className="bg-white p-3 rounded-xl border border-amber-100 flex justify-between items-center text-xs">
                     <div>
-                      <span className="font-black text-amber-800">Mesa {t.number}</span>
+                      <span className="font-black text-amber-800">{formatTableLabel(t.number)}</span>
                       <p className="text-[10px] text-slate-500 mt-0.5">Pidiendo la cuenta total.</p>
                     </div>
                     <button 

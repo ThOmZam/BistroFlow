@@ -25,6 +25,7 @@ import { playNotificationSound } from '../lib/audio';
 import { getBookmarks, toggleBookmark, Bookmark } from '../lib/bookmarks';
 import { useRestaurantData } from '../hooks/useRestaurantData';
 import { useCurrency } from '../context/CurrencyContext';
+import { formatTableLabel } from '../lib/tableUtils';
 
 interface NotificationManagerProps {
   currentUser: {
@@ -456,7 +457,7 @@ export default function NotificationManager({ currentUser, onViewChange, hideFlo
                                 targetLabel = `Llevar: ${session.customerName || 'Cliente'}`;
                               } else {
                                 const table = tables.find(t => t.id === session.tableId);
-                                targetLabel = table ? `Mesa ${table.number}` : `Mesa ${session.tableId}`;
+                                targetLabel = table ? formatTableLabel(table.number) : formatTableLabel(session.tableId);
                               }
                             }
                             return (

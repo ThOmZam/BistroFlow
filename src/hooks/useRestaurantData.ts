@@ -173,6 +173,7 @@ export const DEFAULT_FLASH_DEALS: FlashDeal[] = [
 export function useRestaurantData() {
   const [tables, setTables] = useState<Table[]>([]);
   const [menu, setMenu] = useState<MenuItem[]>([]);
+  const [isMenuLoading, setIsMenuLoading] = useState<boolean>(true);
   const [ingredients, setIngredients] = useState<Ingredient[]>([]);
   const [promotions, setPromotions] = useState<Promotion[]>([]);
   const [coupons, setCoupons] = useState<Coupon[]>([]);
@@ -265,7 +266,11 @@ export function useRestaurantData() {
 
     const unsubMenu = onSnapshot(collection(db, 'menu'), (snap) => {
       setMenu(snap.docs.map(d => ({ ...d.data(), id: d.id } as MenuItem)));
-    }, onSnapError('menu'));
+      setIsMenuLoading(false);
+    }, (err) => {
+      setIsMenuLoading(false);
+      onSnapError('menu')(err);
+    });
 
     const unsubIngredients = onSnapshot(collection(db, 'inventory'), (snap) => {
       setIngredients(snap.docs.map(d => ({ ...d.data(), id: d.id } as Ingredient)));
@@ -454,5 +459,5 @@ export function useRestaurantData() {
     };
   }, []);
 
-  return { tables, menu, ingredients, promotions, activeSessions, financeAccounts, exchangeRate, copRate, settings, coupons, flashDeals };
+  return { tables, menu, isMenuLoading, ingredients, promotions, activeSessions, financeAccounts, exchangeRate, copRate, settings, coupons, flashDeals };
 }

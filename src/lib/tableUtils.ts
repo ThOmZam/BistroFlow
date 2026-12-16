@@ -42,3 +42,16 @@ export function getMenuCategoryFallbackImage(category?: string, name?: string): 
   }
   return BURGER_FALLBACK;
 }
+
+export function resolveMenuItemImage(
+  item?: { image?: string | null; category?: string; name?: string } | null
+): string {
+  const fallback = getMenuCategoryFallbackImage(item?.category, item?.name);
+  const rawImage = typeof item?.image === 'string' ? item.image.trim() : '';
+  if (!rawImage) return fallback;
+  if (/photo-1568901346375-23c9450c58cd/i.test(rawImage) && fallback !== BURGER_FALLBACK) {
+    return fallback;
+  }
+  return rawImage;
+}
+
