@@ -978,7 +978,7 @@ export default function InventoryView() {
         reversalsToCreate.push({
           type: orig.type === 'income' ? 'expense' : 'income',
           category: 'Anulación / Reverso',
-          amount: Number(orig.amount ?? waste.totalLoss ?? 0),
+          amount: Math.abs(Number(orig.amount ?? waste.totalLoss ?? 0) || 0),
           description: `Reverso contable de merma: ${waste.quantity} ${waste.unit} de ${waste.ingredientName} (Ref #${docSnapshot.id.slice(0, 8)})`,
           timestamp: new Date().toISOString(),
           paymentMethod: 'ajuste_inventario',

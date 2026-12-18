@@ -73,6 +73,14 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
           };
         }
       }
+      const single = Number(localStorage.getItem('resto_exchange_rate'));
+      const savedCurr = (localStorage.getItem('resto_active_currency') as CurrencyCode) || 'USD';
+      if (Number.isFinite(single) && single > 0 && ['USD', 'EUR', 'USDT'].includes(savedCurr)) {
+        return {
+          ...DEFAULT_RATES,
+          [savedCurr]: { ...DEFAULT_RATES[savedCurr], rate: single },
+        };
+      }
     } catch {
       // Ignore malformed cache
     }
@@ -102,16 +110,21 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
   const [lastSynced, setLastSynced] = useState<string | null>(null);
 
   const hasPersistedRateRef = React.useRef<boolean>(false);
+  const hasFirestoreSnapshotRef = React.useRef<boolean>(false);
+  const pendingLiveRatesRef = React.useRef<AppCurrencyRates | null>(null);
 
   // 1. Listen to Firestore settings/general for live sync across all devices
   useEffect(() => {
     const unsub = onSnapshot(doc(db, 'settings', 'general'), (docSnap) => {
+      hasFirestoreSnapshotRef.current = true;
       setRatesLoaded(true);
+      let foundPersistedRate = false;
       if (docSnap.exists()) {
         const data = docSnap.data();
+        const savedCurr = localStorage.getItem('resto_active_currency') as CurrencyCode | null;
         const curr = (data.activeCurrency && ['USD', 'EUR', 'USDT'].includes(data.activeCurrency))
           ? (data.activeCurrency as CurrencyCode)
-          : activeCurrency;
+          : (savedCurr && ['USD', 'EUR', 'USDT'].includes(savedCurr) ? savedCurr : 'USD');
 
         if (data.activeCurrency && ['USD', 'EUR', 'USDT'].includes(data.activeCurrency)) {
           setActiveCurrencyState(curr);
@@ -120,7 +133,9 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
 
         const parsedGeneralRate = Number(data.exchangeRate);
         if (data.currencyRates || (Number.isFinite(parsedGeneralRate) && parsedGeneralRate > 0)) {
+          foundPersistedRate = true;
           hasPersistedRateRef.current = true;
+          pendingLiveRatesRef.current = null;
         }
 
         if (data.currencyRates) {
@@ -163,7 +178,17 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
           localStorage.setItem('resto_cop_rate', String(parsedCop));
         }
       }
+      if (!foundPersistedRate && pendingLiveRatesRef.current) {
+        setRates(pendingLiveRatesRef.current);
+        pendingLiveRatesRef.current = null;
+      }
     }, (err) => {
+      hasFirestoreSnapshotRef.current = true;
+      if (!hasPersistedRateRef.current && pendingLiveRatesRef.current) {
+        setRates(pendingLiveRatesRef.current);
+        pendingLiveRatesRef.current = null;
+      }
+      setRatesLoaded(true);
       console.warn('[CurrencyContext] Error escuchando settings/general:', err);
     });
 
@@ -262,10 +287,16 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
     if (resolvedRates) {
       setLastSynced(new Date().toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
 
-      // Only overwrite in-memory operational rate on background fetch if no Firestore rate is persisted yet,
+      // Never flash live API rates over the persisted Firestore rate during reload.
+      // Only apply background fetch after Firestore confirms no rate is persisted yet,
       // or when Admin explicitly saves live rates to Firestore.
-      if (saveToFirestore || !hasPersistedRateRef.current) {
+      if (saveToFirestore) {
+        pendingLiveRatesRef.current = null;
         setRates(resolvedRates);
+      } else if (hasFirestoreSnapshotRef.current && !hasPersistedRateRef.current) {
+        setRates(resolvedRates);
+      } else if (!hasFirestoreSnapshotRef.current) {
+        pendingLiveRatesRef.current = resolvedRates;
       }
 
       if (saveToFirestore) {

@@ -1408,12 +1408,16 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
       setCajaReceivedAccountId('');
       return;
     }
-    const stillValid = activeFinanceAccounts.some(a => a.id === cajaReceivedAccountId);
-    const matchesMethod = candidateCajaReceivingAccounts.some(a => a.id === cajaReceivedAccountId);
-    if (!stillValid || (!matchesMethod && candidateCajaReceivingAccounts.length > 0)) {
-      setCajaReceivedAccountId(candidateCajaReceivingAccounts[0]?.id || activeFinanceAccounts[0]?.id || '');
-    }
-  }, [cajaPaymentMethod, candidateCajaReceivingAccounts, activeFinanceAccounts, cajaReceivedAccountId]);
+    setCajaReceivedAccountId(prev => {
+      if (prev && candidateCajaReceivingAccounts.some(a => a.id === prev)) {
+        return prev;
+      }
+      if (candidateCajaReceivingAccounts.length > 0) {
+        return candidateCajaReceivingAccounts[0].id;
+      }
+      return '';
+    });
+  }, [cajaPaymentMethod, candidateCajaReceivingAccounts, activeFinanceAccounts]);
 
   const handleStartCajaPayment = (session: any) => {
     setCajaPayingSession(session);
@@ -5537,6 +5541,13 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                             onChange={e => setCajaReceivedAccountId(e.target.value)}
                             className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:border-indigo-600 focus:bg-white cursor-pointer"
                           >
+                            {!cajaReceivedAccountId && (
+                              <option value="">
+                                {candidateCajaReceivingAccounts.length === 0
+                                  ? 'Sin cuenta específica vinculada (Seleccionar...)'
+                                  : 'Seleccionar cuenta receptora...'}
+                              </option>
+                            )}
                             {candidateCajaReceivingAccounts.map(acc => (
                               <option key={acc.id} value={acc.id}>
                                 ✓ {acc.name}{acc.bankOrDetail ? ` (${acc.bankOrDetail})` : ''}

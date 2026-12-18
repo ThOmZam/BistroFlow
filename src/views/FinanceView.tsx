@@ -770,13 +770,26 @@ Referencia:  ${reference}
   }, [allEntries]);
 
   const isExpenseReversalEntry = (entry: FinanceEntry): boolean => {
+    const flagReversal = Boolean((entry as any).isExpenseReversal || (entry as any).isWasteReversal);
+    const methodNorm = normalizeMethodCode(entry.paymentMethod || '');
+    const desc = entry.description || '';
+    if (entry.type === 'expense') {
+      // Defensive: if a waste/expense reversal was persisted as type 'expense', treat as reversal instead of adding to expenses
+      if (flagReversal && (methodNorm === 'ajuste_inventario' || /reverso|anulaci[oó]n/i.test(desc))) {
+        return true;
+      }
+      return false;
+    }
     if (entry.type !== 'income') return false;
-    if ((entry as any).isExpenseReversal || (entry as any).isWasteReversal) return true;
+    if (flagReversal) return true;
     if (entry.reversedEntryId) {
       const orig = entriesById.get(entry.reversedEntryId);
       if (orig && orig.type === 'expense') return true;
     }
-    if (entry.category === 'Anulación / Reverso' && /merma/i.test(entry.description || '')) {
+    if (methodNorm === 'ajuste_inventario' && /reverso|anulaci[oó]n/i.test(desc)) {
+      return true;
+    }
+    if (entry.category === 'Anulación / Reverso' && /merma/i.test(desc)) {
       return true;
     }
     return false;
@@ -813,9 +826,24 @@ Referencia:  ${reference}
     };
 
     allEntries.forEach(entry => {
+      const amountVal = Number(entry.amount) || 0;
       const isSalesReversal = Boolean(
         entry.reversedTransactionId || (entry.reversedEntryId && entry.reversedEntryId.startsWith('sale-'))
       );
+
+      // Reversal of a previously recorded expense (e.g. cancelled waste): deduct from expenses, NOT income/IGTF
+      if (isExpenseReversalEntry(entry)) {
+        const revAmt = Math.abs(amountVal);
+        totalExpenses -= revAmt;
+        if (entry.isFiscal) {
+          const rate = entry.taxRate || 16;
+          totalIvaCredito -= revAmt * (rate / (100 + rate));
+        }
+        if (entry.withholdingAmount) {
+          totalWithholdings -= Math.abs(Number(entry.withholdingAmount) || 0);
+        }
+        return;
+      }
 
       if (entry.type === 'income') {
         // Customer advance deposits ('Abono / Saldo a Favor Cliente') sit in Bancos y Cuentas as cash
@@ -823,41 +851,29 @@ Referencia:  ${reference}
         if (entry.category === 'Abono / Saldo a Favor Cliente') {
           return;
         }
-        // Reversal of a previously recorded expense (e.g. cancelled waste): deduct from expenses, NOT income/IGTF
-        if (isExpenseReversalEntry(entry)) {
-          totalExpenses -= entry.amount;
-          if (entry.isFiscal) {
-            const rate = entry.taxRate || 16;
-            totalIvaCredito -= entry.amount * (rate / (100 + rate));
-          }
-          if (entry.withholdingAmount) {
-            totalWithholdings -= entry.withholdingAmount;
-          }
-          return;
-        }
-        totalIncomes += entry.amount;
+        totalIncomes += amountVal;
         if (entry.isFiscal) {
           // Assume 16% is inside the amount
           const rate = entry.taxRate || 16;
-          totalIvaDebito += entry.amount * (rate / (100 + rate));
+          totalIvaDebito += amountVal * (rate / (100 + rate));
           totalIgtfCollected += calcEntryIgtf(entry);
         }
       } else if (isSalesReversal) {
         // Nota de Crédito / Reverso de Venta: descuenta ingresos, IVA Débito e IGTF sin inflar compras/IVA Crédito
-        totalIncomes -= entry.amount;
+        totalIncomes -= Math.abs(amountVal);
         if (entry.isFiscal) {
           const rate = entry.taxRate || 16;
-          totalIvaDebito -= entry.amount * (rate / (100 + rate));
+          totalIvaDebito -= Math.abs(amountVal) * (rate / (100 + rate));
           totalIgtfCollected -= calcEntryIgtf(entry);
         }
       } else {
-        totalExpenses += entry.amount;
+        totalExpenses += amountVal;
         if (entry.isFiscal) {
           const rate = entry.taxRate || 16;
-          totalIvaCredito += entry.amount * (rate / (100 + rate));
+          totalIvaCredito += amountVal * (rate / (100 + rate));
         }
         if (entry.withholdingAmount) {
-          totalWithholdings += entry.withholdingAmount;
+          totalWithholdings += Number(entry.withholdingAmount) || 0;
         }
       }
     });
@@ -912,7 +928,7 @@ Referencia:  ${reference}
       totalWithholdings,
       totalPendingPayable
     };
-  }, [allEntries, manualEntries, foodCostPercent, supplierBills]);
+  }, [allEntries, manualEntries, foodCostPercent, supplierBills, entriesById]);
 
   // Current Caracas calendar-month tax summary so Resumen & Utilidades matches SENIAT / Forma 30 / Calendario
   // even before the user visits the fiscal tab.
@@ -946,16 +962,18 @@ Referencia:  ${reference}
         entry.reversedTransactionId || (entry.reversedEntryId && entry.reversedEntryId.startsWith('sale-'))
       );
 
+      if (isExpenseReversalEntry(entry)) {
+        const revAmt = Math.abs(Number(entry.amount) || 0);
+        if (entry.isFiscal) {
+          const rate = entry.taxRate || 16;
+          ivaCreditoUSD -= revAmt * (rate / (100 + rate));
+        }
+        if (entry.withholdingAmount) retencionesUSD -= Math.abs(Number(entry.withholdingAmount) || 0);
+        return;
+      }
+
       if (entry.type === 'income') {
         if (entry.category === 'Abono / Saldo a Favor Cliente') return;
-        if (isExpenseReversalEntry(entry)) {
-          if (entry.isFiscal) {
-            const rate = entry.taxRate || 16;
-            ivaCreditoUSD -= entry.amount * (rate / (100 + rate));
-          }
-          if (entry.withholdingAmount) retencionesUSD -= entry.withholdingAmount;
-          return;
-        }
         if (entry.isFiscal) {
           const rate = entry.taxRate || 16;
           ivaDebitoUSD += entry.amount * (rate / (100 + rate));
@@ -1008,7 +1026,7 @@ Referencia:  ${reference}
       retencionesUSD,
       periodLabel
     };
-  }, [allEntries, supplierBills]);
+  }, [allEntries, supplierBills, entriesById]);
 
   // Apply filters to ledger
   const filteredEntries = useMemo(() => {
@@ -1072,16 +1090,15 @@ Referencia:  ${reference}
       if (!dailyMap[dateStr]) {
         dailyMap[dateStr] = { date: dateStr, ingresos: 0, egresos: 0 };
       }
-      if (entry.type === 'income') {
-        if (isExpenseReversalEntry(entry)) {
-          dailyMap[dateStr].egresos = Math.max(0, dailyMap[dateStr].egresos - entry.amount);
-        } else {
-          dailyMap[dateStr].ingresos += entry.amount;
-        }
+      const amountVal = Number(entry.amount) || 0;
+      if (isExpenseReversalEntry(entry)) {
+        dailyMap[dateStr].egresos = Math.max(0, dailyMap[dateStr].egresos - Math.abs(amountVal));
+      } else if (entry.type === 'income') {
+        dailyMap[dateStr].ingresos += amountVal;
       } else if (isSalesReversal) {
-        dailyMap[dateStr].ingresos = Math.max(0, dailyMap[dateStr].ingresos - entry.amount);
+        dailyMap[dateStr].ingresos = Math.max(0, dailyMap[dateStr].ingresos - Math.abs(amountVal));
       } else {
-        dailyMap[dateStr].egresos += entry.amount;
+        dailyMap[dateStr].egresos += amountVal;
       }
     });
 
@@ -1092,14 +1109,15 @@ Referencia:  ${reference}
   const categoryBreakdown = useMemo(() => {
     const breakdown: Record<string, number> = {};
     allEntries.forEach(entry => {
+      const amountVal = Number(entry.amount) || 0;
       const isSalesReversal = Boolean(
         entry.reversedTransactionId || (entry.reversedEntryId && entry.reversedEntryId.startsWith('sale-'))
       );
-      if (entry.type === 'expense' && !isSalesReversal) {
-        breakdown[entry.category] = (breakdown[entry.category] || 0) + entry.amount;
-      } else if (isExpenseReversalEntry(entry)) {
+      if (isExpenseReversalEntry(entry)) {
         const origCat = getReversedExpenseCategory(entry);
-        breakdown[origCat] = (breakdown[origCat] || 0) - entry.amount;
+        breakdown[origCat] = (breakdown[origCat] || 0) - Math.abs(amountVal);
+      } else if (entry.type === 'expense' && !isSalesReversal) {
+        breakdown[entry.category] = (breakdown[entry.category] || 0) + amountVal;
       }
     });
 
@@ -2018,7 +2036,7 @@ Referencia:  ${reference}
                     ) : (
                       <div className="space-y-4">
                         {categoryBreakdown.map((item, index) => {
-                          const percent = (item.value / stats.totalExpenses) * 100;
+                          const percent = stats.totalExpenses > 0 ? Math.min(100, Math.max(0, (item.value / stats.totalExpenses) * 100)) : 0;
                           const colors = ['bg-rose-500', 'bg-indigo-500', 'bg-amber-500', 'bg-sky-500', 'bg-purple-500', 'bg-slate-500'];
                           const color = colors[index % colors.length];
 
@@ -2350,7 +2368,7 @@ Referencia:  ${reference}
                                       ? 'text-emerald-600'
                                       : 'text-slate-900'
                               }`}>
-                                {isExpenseReversal ? `-${formatPrice(entry.amount)} (rev.)` : `${isIncome ? '+' : '-'}${formatPrice(entry.amount)}`}
+                                {isExpenseReversal ? `-${formatPrice(Math.abs(Number(entry.amount) || 0))} (rev.)` : `${isIncome ? '+' : '-'}${formatPrice(entry.amount)}`}
                               </span>
                               <span className="text-[10px] text-slate-400 font-mono font-bold block">
                                 {(entry.paymentMethod || '').toLowerCase() === 'pesos_cop' || entry.currency === 'COP'
@@ -2911,23 +2929,29 @@ Referencia:  ${reference}
                       </span>
                     </div>
 
-                    {/* Manual Incomes */}
-                    {Array.from(new Set(manualEntries.filter(e => e.type === 'income' && e.category !== 'Abono / Saldo a Favor Cliente').map(e => e.category))).map(cat => {
-                      const amount = manualEntries.filter(e => e.type === 'income' && e.category === cat).reduce((acc, e) => acc + e.amount, 0);
-                      return (
-                        <div key={cat} className="py-3 flex justify-between font-medium">
-                          <span className="text-slate-600">{cat}</span>
-                          <span className="font-bold font-mono tabular-nums text-slate-900">{formatPrice(amount)}</span>
-                        </div>
+                    {/* Manual Incomes (exclude Abonos and expense/waste reversals) */}
+                    {(() => {
+                      const validManualIncomes = manualEntries.filter(
+                        e => e.type === 'income' && e.category !== 'Abono / Saldo a Favor Cliente' && !isExpenseReversalEntry(e)
                       );
-                    })}
-
-                    {manualEntries.filter(e => e.type === 'income' && e.category !== 'Abono / Saldo a Favor Cliente').length === 0 && (
-                      <div className="py-3 flex justify-between font-medium text-slate-400 italic">
-                        <span>Sin otros ingresos adicionales</span>
-                        <span className="font-mono tabular-nums">{formatPrice(0)}</span>
-                      </div>
-                    )}
+                      if (validManualIncomes.length === 0) {
+                        return (
+                          <div className="py-3 flex justify-between font-medium text-slate-400 italic">
+                            <span>Sin otros ingresos adicionales</span>
+                            <span className="font-mono tabular-nums">{formatPrice(0)}</span>
+                          </div>
+                        );
+                      }
+                      return Array.from(new Set(validManualIncomes.map(e => e.category))).map(cat => {
+                        const amount = validManualIncomes.filter(e => e.category === cat).reduce((acc, e) => acc + (Number(e.amount) || 0), 0);
+                        return (
+                          <div key={cat} className="py-3 flex justify-between font-medium">
+                            <span className="text-slate-600">{cat}</span>
+                            <span className="font-bold font-mono tabular-nums text-slate-900">{formatPrice(amount)}</span>
+                          </div>
+                        );
+                      });
+                    })()}
 
                     <div className="py-3.5 flex justify-between font-extrabold text-sm text-emerald-700 bg-emerald-50/60 px-3 rounded-xl mt-2 font-mono tabular-nums">
                       <span className="font-sans">Ingresos Totales Brutos</span>
@@ -2952,39 +2976,34 @@ Referencia:  ${reference}
                       </div>
                     )}
 
-                    {/* Manual Expenses by Category (exclude sales Nota de Crédito reversals) */}
-                    {Array.from(
-                      new Set(
-                        manualEntries
-                          .filter(e => e.type === 'expense' && !e.reversedTransactionId && !(e.reversedEntryId && e.reversedEntryId.startsWith('sale-')))
-                          .map(e => e.category)
-                      )
-                    ).map(cat => {
-                      const amount = manualEntries
-                        .filter(
-                          e =>
-                            e.type === 'expense' &&
-                            e.category === cat &&
-                            !e.reversedTransactionId &&
-                            !(e.reversedEntryId && e.reversedEntryId.startsWith('sale-'))
-                        )
-                        .reduce((acc, e) => acc + e.amount, 0);
-                      return (
+                    {/* Manual Expenses by Category (net of waste/expense reversals, excluding sales Nota de Crédito) */}
+                    {(() => {
+                      const expenseMap: Record<string, number> = {};
+                      manualEntries.forEach(e => {
+                        const isSalesRev = Boolean(e.reversedTransactionId || (e.reversedEntryId && e.reversedEntryId.startsWith('sale-')));
+                        if (isExpenseReversalEntry(e)) {
+                          const origCat = getReversedExpenseCategory(e);
+                          expenseMap[origCat] = (expenseMap[origCat] || 0) - Math.abs(Number(e.amount) || 0);
+                        } else if (e.type === 'expense' && !isSalesRev) {
+                          expenseMap[e.category] = (expenseMap[e.category] || 0) + (Number(e.amount) || 0);
+                        }
+                      });
+                      const rows = Object.entries(expenseMap).filter(([, amt]) => amt > 0.005);
+                      if (rows.length === 0 && stats.simulatedFoodCost === 0) {
+                        return (
+                          <div className="py-3 flex justify-between font-medium text-slate-400 italic">
+                            <span>Sin gastos registrados</span>
+                            <span className="font-mono tabular-nums">{formatPrice(0)}</span>
+                          </div>
+                        );
+                      }
+                      return rows.map(([cat, amount]) => (
                         <div key={cat} className="py-3 flex justify-between font-medium">
                           <span className="text-slate-600">{cat}</span>
                           <span className="font-bold font-mono tabular-nums text-slate-900">{formatPrice(amount)}</span>
                         </div>
-                      );
-                    })}
-
-                    {manualEntries.filter(
-                      e => e.type === 'expense' && !e.reversedTransactionId && !(e.reversedEntryId && e.reversedEntryId.startsWith('sale-'))
-                    ).length === 0 && stats.simulatedFoodCost === 0 && (
-                      <div className="py-3 flex justify-between font-medium text-slate-400 italic">
-                        <span>Sin gastos registrados</span>
-                        <span className="font-mono tabular-nums">{formatPrice(0)}</span>
-                      </div>
-                    )}
+                      ));
+                    })()}
 
                     <div className="py-3.5 flex justify-between font-extrabold text-sm text-rose-700 bg-rose-50/60 px-3 rounded-xl mt-2 font-mono tabular-nums">
                       <span className="font-sans">Egresos Totales Operativos</span>

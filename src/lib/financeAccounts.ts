@@ -263,13 +263,14 @@ export function findAccountsForMethod(
   );
   if (direct.length > 0) return direct;
 
+  if (norm === 'pesos_cop' || (methodMeta && ((methodMeta.currency || '').toUpperCase() === 'COP' || methodMeta.type === 'pesos_cop'))) {
+    return activeAccounts.filter(
+      a => a.displayCurrency === 'COP' || /\b(cop|peso|pesos)\b/i.test(`${a.name || ''} ${a.bankOrDetail || ''}`)
+    );
+  }
   if (!methodMeta) return [];
   const curr = (methodMeta.currency || '').toUpperCase();
   const reqRef = Boolean(methodMeta.requiresReference);
-
-  if (curr === 'COP' || methodMeta.type === 'pesos_cop') {
-    return activeAccounts.filter(a => a.displayCurrency === 'COP');
-  }
   if (curr === 'BS' || curr === 'VES') {
     return activeAccounts.filter(a =>
       reqRef ? (a.type === 'bank_ves' || a.type === 'pos') : (a.type === 'cash' && a.displayCurrency === 'VES')
