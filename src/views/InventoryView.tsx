@@ -895,7 +895,7 @@ export default function InventoryView() {
         description: `Merma de Insumo: ${qty} ${selectedIng.unit} de ${selectedIng.name} por ${wasteReason}. Nota: ${wasteNote.trim() || 'Sin notas.'}`,
         timestamp: nowIso,
         isFiscal: false,
-        paymentMethod: 'cash',
+        paymentMethod: 'ajuste_inventario',
         wasteRefId: wasteDocRef.id
       });
 
@@ -981,7 +981,7 @@ export default function InventoryView() {
           amount: Number(orig.amount ?? waste.totalLoss ?? 0),
           description: `Reverso contable de merma: ${waste.quantity} ${waste.unit} de ${waste.ingredientName} (Ref #${docSnapshot.id.slice(0, 8)})`,
           timestamp: new Date().toISOString(),
-          paymentMethod: orig.paymentMethod || 'cash',
+          paymentMethod: 'ajuste_inventario',
           ...(orig.accountId ? { accountId: orig.accountId } : {}),
           isFiscal: false,
           reversedEntryId: docSnapshot.id,

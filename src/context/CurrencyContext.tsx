@@ -39,6 +39,7 @@ interface CurrencyContextValue {
   currencySymbol: string;
   copRate: number;
   isSyncing: boolean;
+  ratesLoaded: boolean;
   lastSynced: string | null;
   refreshRates: (saveToFirestore?: boolean) => Promise<boolean>;
   updateManualRate: (code: CurrencyCode, rate: number) => Promise<void>;
@@ -82,6 +83,22 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
     return saved > 0 ? saved : 4000;
   });
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const [ratesLoaded, setRatesLoaded] = useState<boolean>(() => {
+    try {
+      const raw = localStorage.getItem('resto_cached_rates');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.USD?.rate > 0 && parsed?.EUR?.rate > 0 && parsed?.USDT?.rate > 0) {
+          return true;
+        }
+      }
+      const single = Number(localStorage.getItem('resto_exchange_rate'));
+      if (Number.isFinite(single) && single > 0) return true;
+    } catch {
+      // ignore
+    }
+    return false;
+  });
   const [lastSynced, setLastSynced] = useState<string | null>(null);
 
   const hasPersistedRateRef = React.useRef<boolean>(false);
@@ -89,6 +106,7 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
   // 1. Listen to Firestore settings/general for live sync across all devices
   useEffect(() => {
     const unsub = onSnapshot(doc(db, 'settings', 'general'), (docSnap) => {
+      setRatesLoaded(true);
       if (docSnap.exists()) {
         const data = docSnap.data();
         const curr = (data.activeCurrency && ['USD', 'EUR', 'USDT'].includes(data.activeCurrency))
@@ -441,6 +459,7 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
     currencySymbol,
     copRate,
     isSyncing,
+    ratesLoaded,
     lastSynced,
     refreshRates,
     updateManualRate,
@@ -453,7 +472,7 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
     formatBs,
     formatCOP,
     formatWithBs
-  }), [activeCurrency, rates, copRate, isSyncing, lastSynced]);
+  }), [activeCurrency, rates, copRate, isSyncing, ratesLoaded, lastSynced]);
 
   return (
     <CurrencyContext.Provider value={value}>

@@ -66,7 +66,7 @@ export default function TopBar({
   restaurantName = "Q' Sandwich",
   logoUrl
 }: TopBarProps) {
-  const { activeCurrency, currentRateBs, currencySymbol } = useCurrency();
+  const { activeCurrency, currentRateBs, currencySymbol, ratesLoaded } = useCurrency();
   const { bookmarks } = useBookmarks();
   const { settings } = useRestaurantData();
   const [unreadCount, setUnreadCount] = useState(0);
@@ -138,7 +138,7 @@ export default function TopBar({
             title="Moneda y tasa de cambio"
             className="flex items-center gap-1 bg-emerald-50 border border-emerald-200/80 px-2.5 py-0.5 rounded-md text-[10px] font-bold text-emerald-700 font-mono shrink-0"
           >
-            <span>1 {currencySymbol} = Bs. {currentRateBs.toFixed(2)}</span>
+            <span>{ratesLoaded ? `1 ${currencySymbol} = Bs. ${currentRateBs.toFixed(2)}` : `1 ${currencySymbol} = ...`}</span>
           </div>
         </div>
 
@@ -189,7 +189,7 @@ export default function TopBar({
           </span>
           <span className="text-emerald-300">·</span>
           <span className="font-mono font-bold text-emerald-800 text-xs">
-            Bs. {currentRateBs.toFixed(2)}
+            {ratesLoaded ? `Bs. ${currentRateBs.toFixed(2)}` : 'Bs. ...'}
           </span>
         </div>
 

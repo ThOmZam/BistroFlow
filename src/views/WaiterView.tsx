@@ -63,6 +63,7 @@ import {
 } from '../lib/vueltoHelper';
 import {
   findAccountsForMethod,
+  isIgtfEligibleMethod,
   normalizeMethodCode
 } from '../lib/financeAccounts';
 import { formatTableLabel, stripMesaPrefix, resolveMenuItemImage } from '../lib/tableUtils';
@@ -548,15 +549,29 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
     return matchesCategory && matchesSearch;
   });
 
-  const filteredTables = tables.filter(t => {
-    if (tableFilter === 'free') return t.status === 'free';
-    if (tableFilter === 'occupied') return t.status === 'occupied';
-    if (tableFilter === 'ready') {
-      const session = activeSessions.find(s => s.tableId === t.id);
-      return session && activeReadyOrders.some(o => o.docRefPath?.includes(`/sessions/${session.id}/`));
-    }
-    return true;
-  });
+  const filteredTables = [...tables]
+    .filter(t => {
+      if (tableFilter === 'free') return t.status === 'free';
+      if (tableFilter === 'occupied') return t.status === 'occupied';
+      if (tableFilter === 'ready') {
+        const session = activeSessions.find(s => s.tableId === t.id);
+        return session && activeReadyOrders.some(o => o.docRefPath?.includes(`/sessions/${session.id}/`));
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      const aStr = String(a.number ?? '').trim();
+      const bStr = String(b.number ?? '').trim();
+      const aNumMatch = aStr.match(/\d+/);
+      const bNumMatch = bStr.match(/\d+/);
+      const aIsPureNum = /^\s*(mesa\s*)?\d+\s*$/i.test(aStr);
+      const bIsPureNum = /^\s*(mesa\s*)?\d+\s*$/i.test(bStr);
+      if (aIsPureNum && bIsPureNum) {
+        return Number(aNumMatch![0]) - Number(bNumMatch![0]);
+      }
+      if (aIsPureNum !== bIsPureNum) return aIsPureNum ? -1 : 1;
+      return aStr.localeCompare(bStr, 'es', { numeric: true });
+    });
 
   const getSessionForTable = (tableId: string) => {
     if (tableId.startsWith('delivery-')) {
@@ -835,6 +850,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
 
   const [isOpeningTable, setIsOpeningTable] = useState<Table | null>(null);
   const [firstAccountName, setFirstAccountName] = useState('');
+  const [openingGuestCount, setOpeningGuestCount] = useState<number>(2);
   const [tableOpenClientMode, setTableOpenClientMode] = useState<'manual' | 'crm'>('manual');
   const [tableCrmSearch, setTableCrmSearch] = useState('');
   const [selectedTableCrmClient, setSelectedTableCrmClient] = useState<any | null>(null);
@@ -1090,12 +1106,14 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
     setIsSubmittingStartSession(true);
     try {
       const linkedClient = selectedTableCrmClient;
+      const safeGuestCount = Math.max(1, Math.min(50, Math.round(Number(openingGuestCount) || 1)));
       await addDoc(collection(db, 'sessions'), {
         tableId: table.id,
         tableNumber: table.number,
         startTime: new Date().toISOString(),
         status: 'active',
         totalAmount: 0,
+        guestCount: safeGuestCount,
         customerName: effectiveCustomerName,
         ...(linkedClient ? {
           clientId: linkedClient.id,
@@ -1120,7 +1138,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
         'order',
         waiterName,
         'Abrió la mesa',
-        `${formatTableLabel(table.number)} para ${effectiveCustomerName}${linkedClient ? ' (Cliente CRM)' : ''}`
+        `${formatTableLabel(table.number)} para ${effectiveCustomerName} (${safeGuestCount} pers.)${linkedClient ? ' (Cliente CRM)' : ''}`
       );
 
       // Select the table instantly so the UI switches to Menu automatically
@@ -1128,6 +1146,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
       setActiveAccountId('default'); // reset account when starting new table
       setIsOpeningTable(null);
       setFirstAccountName('');
+      setOpeningGuestCount(2);
       setSelectedTableCrmClient(null);
       setTableCrmSearch('');
       setTableOpenClientMode('manual');
@@ -1220,7 +1239,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
       await logAction('order', waiterName, 'Envió un pedido a cocina', `${formatTableLabel(selectedTable.number)}: ${itemNames}`);
 
       const isDirectPrint = (settings as any)?.kitchenMode === 'direct_print' || localStorage.getItem('kitchenMode') === 'direct_print';
-      const initialStatus = isDirectPrint ? 'ready' : 'pending';
+      const initialStatus = isDirectPrint ? 'enviado' : 'pending';
       let addedAmount = 0;
       const printedItems: KitchenTicketItem[] = [];
 
@@ -1838,7 +1857,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
       const baseRemainingUSD = Math.max(0, Number((finalTotal - appliedAbonoUSD).toFixed(2)));
       const isFullAbonoCoverage = appliedAbonoUSD > 0 && baseRemainingUSD <= 0.005;
       const normMethod = normalizeMethodCode(paymentMethod);
-      const isIgtfForeignCash = !isFullAbonoCoverage && normMethod === 'cash' && settings?.igtfEnabled !== false && includeIgtf && paymentMethod !== 'mixto';
+      const isIgtfForeignCash = !isFullAbonoCoverage && paymentMethod !== 'mixto' && settings?.igtfEnabled !== false && includeIgtf && isIgtfEligibleMethod(paymentMethod, paymentCurrency, selectedPaymentMethodObj);
       const igtfAmountUSD = isIgtfForeignCash ? Number((baseRemainingUSD * 0.03).toFixed(2)) : 0;
       const remainingToPayUSD = Number((baseRemainingUSD + igtfAmountUSD).toFixed(2));
       const totalWithIgtfUSD = Number((finalTotal + igtfAmountUSD).toFixed(2));
@@ -3413,7 +3432,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                         className="text-[11px] bg-indigo-50 text-indigo-600 hover:bg-indigo-100 border border-indigo-100 px-2.5 py-1 rounded-lg font-bold flex items-center gap-0.5 shrink-0 cursor-pointer"
                         title="Agregar Persona"
                       >
-                        <Plus size={12} /> +Persona
+                        <Plus size={12} /> Persona
                       </button>
                       <button
                         type="button"
@@ -3875,6 +3894,38 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                     </div>
                   )}
 
+                  {/* Guest Count Selector */}
+                  <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-3.5 flex items-center justify-between gap-3">
+                    <div>
+                      <span className="text-xs font-black text-slate-900 block">Nº de Personas (Comensales)</span>
+                      <span className="text-[10px] text-slate-500 font-medium">Capacidad sugerida: {selectedTable.capacity || 4} pers.</span>
+                    </div>
+                    <div className="flex items-center gap-2 bg-white border border-slate-200 rounded-xl p-1">
+                      <button
+                        type="button"
+                        onClick={() => setOpeningGuestCount(prev => Math.max(1, prev - 1))}
+                        className="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 font-black text-slate-800 flex items-center justify-center cursor-pointer"
+                      >
+                        -
+                      </button>
+                      <NumericInput
+                        allowDecimal={false}
+                        min="1"
+                        max="50"
+                        value={openingGuestCount}
+                        onChange={e => setOpeningGuestCount(Math.max(1, Math.min(50, Number(e.target.value) || 1)))}
+                        className="w-10 text-center font-black text-sm text-slate-900 outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setOpeningGuestCount(prev => Math.min(50, prev + 1))}
+                        className="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 font-black text-slate-800 flex items-center justify-center cursor-pointer"
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+
                   {/* Server / Waiter info banner */}
                   <div className="bg-slate-50 border border-slate-200/70 rounded-2xl p-3.5 flex items-center justify-between text-xs">
                     <div className="flex items-center gap-2 text-slate-600 font-medium">
@@ -4274,6 +4325,17 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                                   </div>
                                 )}
 
+                                {/* Paid / Added Extras Pills */}
+                                {Array.isArray(order.extras) && order.extras.length > 0 && (
+                                  <div className="flex flex-wrap gap-1 mt-1">
+                                    {order.extras.map((ex: any, exIdx: number) => (
+                                      <span key={exIdx} className="text-[8px] bg-indigo-50 text-indigo-800 font-extrabold px-1.5 py-0.5 rounded border border-indigo-200/80 uppercase tracking-wide">
+                                        + {ex.name}{Number(ex.price) > 0 ? ` (${formatPrice(ex.price)})` : ''}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+
                                 {/* Excluded Ingredients Pills */}
                                 {order.excludedIngredientIds && order.excludedIngredientIds.length > 0 && (
                                   <div className="flex flex-wrap gap-1 mt-1">
@@ -4336,7 +4398,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                                         ? 'bg-rose-100 text-rose-700 border border-rose-300 animate-pulse' 
                                         : 'bg-emerald-50 text-emerald-700 border border-emerald-100'
                                     }`}>
-                                      ⏱️ {prepTime}m
+                                      ⏱️ Est. {prepTime}m{orderElapsed > 0 && order.status !== 'delivered' && order.status !== 'ready' ? ` · ${orderElapsed}m` : ''}
                                     </span>
                                   ) : null}
 
@@ -5530,8 +5592,8 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                     
                     {/* Total Hero Banner Card */}
                     {(() => {
-                      const normMethodBanner = normalizeMethodCode(paymentMethod);
-                      const isCashUsdBanner = normMethodBanner === 'cash' && settings?.igtfEnabled !== false && includeIgtf && paymentMethod !== 'mixto';
+                      const isIgtfBannerEligible = paymentMethod !== 'mixto' && isIgtfEligibleMethod(paymentMethod, paymentCurrency, selectedPaymentMethodObj);
+                      const isCashUsdBanner = isIgtfBannerEligible && settings?.igtfEnabled !== false && includeIgtf;
                       const selCrmBanner = (nonCreditClientMode === 'existing' && selectedClientIdForCredit) ? clients.find(c => c.id === selectedClientIdForCredit) : null;
                       const availAbBanner = Math.max(0, Number(selCrmBanner?.creditBalance || 0));
                       const appAbBanner = (useClientAbono && selCrmBanner && availAbBanner > 0 && paymentMethod !== 'credito' && paymentMethod !== 'mixto')
@@ -5551,7 +5613,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                               </span>
                             </div>
 
-                            {normMethodBanner === 'cash' && settings?.igtfEnabled !== false && paymentMethod !== 'mixto' && (
+                            {isIgtfBannerEligible && settings?.igtfEnabled !== false && (
                               <div className="bg-amber-500/15 border border-amber-400/30 rounded-xl p-2.5 flex items-center justify-between text-xs">
                                 <label className="flex items-center gap-2 cursor-pointer font-bold text-amber-200">
                                   <input
@@ -5560,7 +5622,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                                     onChange={(e) => setIncludeIgtf(e.target.checked)}
                                     className="w-4 h-4 rounded accent-amber-400"
                                   />
-                                  <span>IGTF 3% (Divisa Efectivo)</span>
+                                  <span>IGTF 3% (Divisas)</span>
                                 </label>
                                 <span className="font-mono font-black text-amber-300">+{formatPrice(igtfUsdBanner)}</span>
                               </div>
@@ -6110,7 +6172,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                                       <button
                                         key={bill}
                                         type="button"
-                                        onClick={() => setCashReceivedCOP(String((Number(cashReceivedCOP) || 0) + bill))}
+                                        onClick={() => setCashReceivedCOP(prev => String((Number(String(prev).replace(/[^0-9]/g, '')) || 0) + bill))}
                                         className="px-2.5 py-1.5 rounded-lg bg-white border border-amber-300 hover:bg-amber-100 text-amber-950 text-[10px] font-black cursor-pointer"
                                       >
                                         +${(bill / 1000).toFixed(0)}k
@@ -6128,6 +6190,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                                   </div>
                                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
                                     <NumericInput
+                                      allowDecimal={false}
                                       min="0"
                                       step="100"
                                       value={cashReceivedCOP}
@@ -6652,7 +6715,8 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                     const picked = selectedCustomChoices[g.id] || [];
                     return acc + picked.reduce((s, optId) => s + Number(g.options.find(o => o.id === optId)?.price || 0), 0);
                   }, 0);
-                  const currentUnitPrice = (selectedVariant ? selectedVariant.price : selectedItem.price) + customExtrasSum;
+                  const extrasSum = (selectedExtras || []).reduce((sum, ex) => sum + Number(ex.price || 0), 0);
+                  const currentUnitPrice = (selectedVariant ? selectedVariant.price : selectedItem.price) + customExtrasSum + extrasSum;
                   return (
                     <div className="text-right">
                       <span className="text-lg font-black text-slate-950 font-mono">{formatPrice(currentUnitPrice)}</span>

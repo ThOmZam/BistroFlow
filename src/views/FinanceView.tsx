@@ -70,6 +70,7 @@ import {
   computeAccountBalances,
   findAccountForEntry,
   getDefaultFinanceAccounts,
+  isIgtfEligibleMethod,
   normalizeMethodCode
 } from '../lib/financeAccounts';
 import {
@@ -220,6 +221,7 @@ export default function FinanceView() {
     const m = (method || '').toLowerCase();
     const norm = normalizeMethodCode(m);
     if (norm === 'saldo_favor') return 'Saldo a Favor (CRM)';
+    if (norm === 'ajuste_inventario') return 'Ajuste de Inventario';
     if (norm === 'cash') return 'Efectivo (Divisas)';
     if (norm === 'efectivo_bs') return 'Efectivo Bolívares';
     if (norm === 'pago_movil') return 'Pago Móvil';
@@ -238,6 +240,7 @@ export default function FinanceView() {
     const m = (method || '').toLowerCase();
     const norm = normalizeMethodCode(m);
     if (norm === 'saldo_favor') return '💰 Saldo a Favor (CRM)';
+    if (norm === 'ajuste_inventario') return '📦 Ajuste de Inventario';
     if (norm === 'cash') return `💵 Efectivo (${currencySymbol} ${activeCurrency})`;
     if (norm === 'efectivo_bs') return '💵 Efectivo Bolívares (Bs.)';
     if (norm === 'pago_movil') return '📱 Pago Móvil';
@@ -805,9 +808,8 @@ Referencia:  ${reference}
       if (entry.igtfAmount !== undefined && entry.igtfAmount !== null) {
         return Math.max(0, Number(entry.igtfAmount));
       }
-      const norm = normalizeMethodCode(entry.paymentMethod);
-      const isForeignCash = (norm === 'cash') && entry.currency !== 'VES';
-      return isForeignCash && entry.amount > 0 ? entry.amount * 0.03 : 0;
+      const isForeignIgtf = isIgtfEligibleMethod(entry.paymentMethod, entry.currency);
+      return isForeignIgtf && entry.amount > 0 ? entry.amount * 0.03 : 0;
     };
 
     allEntries.forEach(entry => {
@@ -911,6 +913,102 @@ Referencia:  ${reference}
       totalPendingPayable
     };
   }, [allEntries, manualEntries, foodCostPercent, supplierBills]);
+
+  // Current Caracas calendar-month tax summary so Resumen & Utilidades matches SENIAT / Forma 30 / Calendario
+  // even before the user visits the fiscal tab.
+  const currentMonthTaxStats = useMemo(() => {
+    const currentYM = getCaracasIsoDate().slice(0, 7);
+    let ivaDebitoUSD = 0;
+    let ivaCreditoUSD = 0;
+    let igtfUSD = 0;
+    let retencionesUSD = 0;
+
+    const calcIgtf = (entry: FinanceEntry): number => {
+      if (entry.igtfAmount !== undefined && entry.igtfAmount !== null) {
+        return Math.max(0, Number(entry.igtfAmount));
+      }
+      return isIgtfEligibleMethod(entry.paymentMethod, entry.currency) && entry.amount > 0
+        ? entry.amount * 0.03
+        : 0;
+    };
+
+    const recordedBillIds = new Set(
+      allEntries
+        .filter(e => e.type === 'expense' && (e as any).supplierBillId)
+        .map(e => (e as any).supplierBillId)
+    );
+
+    allEntries.forEach(entry => {
+      const entryYM = entry.timestamp ? getCaracasIsoDate(entry.timestamp).slice(0, 7) : currentYM;
+      if (entryYM !== currentYM) return;
+
+      const isSalesReversal = Boolean(
+        entry.reversedTransactionId || (entry.reversedEntryId && entry.reversedEntryId.startsWith('sale-'))
+      );
+
+      if (entry.type === 'income') {
+        if (entry.category === 'Abono / Saldo a Favor Cliente') return;
+        if (isExpenseReversalEntry(entry)) {
+          if (entry.isFiscal) {
+            const rate = entry.taxRate || 16;
+            ivaCreditoUSD -= entry.amount * (rate / (100 + rate));
+          }
+          if (entry.withholdingAmount) retencionesUSD -= entry.withholdingAmount;
+          return;
+        }
+        if (entry.isFiscal) {
+          const rate = entry.taxRate || 16;
+          ivaDebitoUSD += entry.amount * (rate / (100 + rate));
+          igtfUSD += calcIgtf(entry);
+        }
+      } else if (isSalesReversal) {
+        if (entry.isFiscal) {
+          const rate = entry.taxRate || 16;
+          ivaDebitoUSD -= entry.amount * (rate / (100 + rate));
+          igtfUSD -= calcIgtf(entry);
+        }
+      } else {
+        if (entry.isFiscal) {
+          const rate = entry.taxRate || 16;
+          ivaCreditoUSD += entry.amount * (rate / (100 + rate));
+        }
+        if (entry.withholdingAmount) retencionesUSD += entry.withholdingAmount;
+      }
+    });
+
+    (supplierBills || [])
+      .filter(b => {
+        if (!b || !b.isFiscal || b.status !== 'pending' || Number(b.amount || 0) <= 0) return false;
+        if (b.id && recordedBillIds.has(b.id)) return false;
+        const bDate = (b as any).issueDate || (b as any).createdAt || (b as any).dueDate;
+        const bYM = bDate ? getCaracasIsoDate(bDate).slice(0, 7) : currentYM;
+        return bYM === currentYM;
+      })
+      .forEach(b => {
+        const rate = Number((b as any).taxRate ?? 16);
+        if (rate > 0) {
+          ivaCreditoUSD += Number(b.amount || 0) * (rate / (100 + rate));
+        }
+      });
+
+    ivaDebitoUSD = Math.max(0, ivaDebitoUSD);
+    ivaCreditoUSD = Math.max(0, ivaCreditoUSD);
+    igtfUSD = Math.max(0, igtfUSD);
+    retencionesUSD = Math.max(0, retencionesUSD);
+    const ivaNetoAPagarUSD = Math.max(0, ivaDebitoUSD - ivaCreditoUSD);
+    const [yr, mo] = currentYM.split('-');
+    const monthNames = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+    const periodLabel = `${monthNames[Math.max(0, Number(mo) - 1)] || mo} ${yr}`;
+
+    return {
+      ivaDebitoUSD,
+      ivaCreditoUSD,
+      ivaNetoAPagarUSD,
+      igtfUSD,
+      retencionesUSD,
+      periodLabel
+    };
+  }, [allEntries, supplierBills]);
 
   // Apply filters to ledger
   const filteredEntries = useMemo(() => {
@@ -1761,17 +1859,19 @@ Referencia:  ${reference}
                   onClick={() => setActiveTab('fiscal')}
                   className="bg-indigo-50/70 hover:bg-indigo-50 p-4 rounded-2xl border border-indigo-200/70 shadow-2xs flex flex-col justify-between text-left transition-colors cursor-pointer"
                 >
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-700">IVA Neto / Fiscal</span>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-700">
+                    IVA Neto · {seniatSummary?.periodLabel || currentMonthTaxStats.periodLabel}
+                  </span>
                   <div className="mt-2">
                     <div className="text-lg sm:text-xl font-extrabold font-mono tabular-nums text-indigo-900">
                       {formatPrice(
                         seniatSummary
                           ? (seniatSummary.ivaNetoAPagarUSD ?? Math.max(0, seniatSummary.ivaDebitoUSD - seniatSummary.ivaCreditoUSD))
-                          : stats.ivaToPay
+                          : currentMonthTaxStats.ivaNetoAPagarUSD
                       )}
                     </div>
                     <div className="text-[11px] font-mono tabular-nums text-indigo-600/80 mt-0.5">
-                      IGTF: {formatPrice(seniatSummary ? seniatSummary.igtfUSD : stats.totalIgtfCollected)}
+                      IGTF: {formatPrice(seniatSummary ? seniatSummary.igtfUSD : currentMonthTaxStats.igtfUSD)}
                     </div>
                   </div>
                 </button>
@@ -2154,7 +2254,11 @@ Referencia:  ${reference}
                     <tbody className="divide-y divide-slate-100 text-xs font-medium">
                       {filteredEntries.map((entry) => {
                         const isIncome = entry.type === 'income';
+                        const isExpenseReversal = isExpenseReversalEntry(entry);
                         const isAutomatic = (entry as any).isAutomatic;
+                        const methodDisplay = isExpenseReversal
+                          ? '📦 Reverso de Merma / Ajuste Inv.'
+                          : getPaymentMethodLabel(entry.paymentMethod || '');
                         
                         return (
                           <tr 
@@ -2173,6 +2277,11 @@ Referencia:  ${reference}
                                     Autogenerado Caja
                                   </span>
                                 )}
+                                {isExpenseReversal && (
+                                  <span className="inline-flex text-[8px] font-extrabold uppercase tracking-wider px-2 py-0.5 bg-amber-50 text-amber-800 rounded-md border border-amber-200">
+                                    Reverso de Merma (No Efectivo)
+                                  </span>
+                                )}
                                 {entry.isVoided && (
                                   <span className="inline-flex text-[8px] font-extrabold uppercase tracking-wider px-2 py-0.5 bg-rose-50 text-rose-600 rounded-md border border-rose-200">
                                     Anulada (NC)
@@ -2188,9 +2297,17 @@ Referencia:  ${reference}
 
                             {/* Type and Cat */}
                             <td className="py-4">
-                              <span className={`inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full ${isIncome ? 'bg-emerald-50 text-emerald-700 border border-emerald-100' : 'bg-rose-50 text-rose-700 border border-rose-100'}`}>
-                                <span className={`w-1.5 h-1.5 rounded-full ${isIncome ? 'bg-emerald-500' : 'bg-rose-500'}`} />
-                                {entry.category}
+                              <span className={`inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full ${
+                                isExpenseReversal
+                                  ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                  : isIncome
+                                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-100'
+                                    : 'bg-rose-50 text-rose-700 border border-rose-100'
+                              }`}>
+                                <span className={`w-1.5 h-1.5 rounded-full ${
+                                  isExpenseReversal ? 'bg-amber-500' : isIncome ? 'bg-emerald-500' : 'bg-rose-500'
+                                }`} />
+                                {isExpenseReversal ? 'Ajuste Inv.' : entry.category}
                               </span>
                             </td>
 
@@ -2217,15 +2334,23 @@ Referencia:  ${reference}
 
                             {/* Payment Method */}
                             <td className="py-4">
-                              <span className="font-bold text-slate-600 uppercase tracking-wider text-[9px] whitespace-nowrap">
-                                {getPaymentMethodLabel(entry.paymentMethod || '')}
+                              <span className={`font-bold uppercase tracking-wider text-[9px] whitespace-nowrap ${isExpenseReversal ? 'text-amber-700' : 'text-slate-600'}`}>
+                                {methodDisplay}
                               </span>
                             </td>
 
                             {/* Amount USD/VES */}
                             <td className="py-4 text-right">
-                              <span className={`font-black text-sm block ${entry.isVoided ? 'text-slate-400 line-through' : isIncome ? 'text-emerald-600' : 'text-slate-900'}`}>
-                                {isIncome ? '+' : '-'}{formatPrice(entry.amount)}
+                              <span className={`font-black text-sm block ${
+                                entry.isVoided
+                                  ? 'text-slate-400 line-through'
+                                  : isExpenseReversal
+                                    ? 'text-amber-700'
+                                    : isIncome
+                                      ? 'text-emerald-600'
+                                      : 'text-slate-900'
+                              }`}>
+                                {isExpenseReversal ? `-${formatPrice(entry.amount)} (rev.)` : `${isIncome ? '+' : '-'}${formatPrice(entry.amount)}`}
                               </span>
                               <span className="text-[10px] text-slate-400 font-mono font-bold block">
                                 {(entry.paymentMethod || '').toLowerCase() === 'pesos_cop' || entry.currency === 'COP'
@@ -2673,17 +2798,17 @@ Referencia:  ${reference}
 
               {/* Fiscal Stats Board (100% synced with Libro de Ventas, Libro de Compras & Forma 30) */}
               {(() => {
-                const kpiDebitoUSD = seniatSummary ? seniatSummary.ivaDebitoUSD : stats.totalIvaDebito;
-                const kpiDebitoBs = seniatSummary ? seniatSummary.ivaDebitoBs : toBolivares(stats.totalIvaDebito);
-                const kpiCreditoUSD = seniatSummary ? seniatSummary.ivaCreditoUSD : stats.totalIvaCredito;
-                const kpiCreditoBs = seniatSummary ? seniatSummary.ivaCreditoBs : toBolivares(stats.totalIvaCredito);
-                const kpiIgtfUSD = seniatSummary ? seniatSummary.igtfUSD : stats.totalIgtfCollected;
-                const kpiRetUSD = seniatSummary ? seniatSummary.retencionesUSD : stats.totalWithholdings;
+                const kpiDebitoUSD = seniatSummary ? seniatSummary.ivaDebitoUSD : currentMonthTaxStats.ivaDebitoUSD;
+                const kpiDebitoBs = seniatSummary ? seniatSummary.ivaDebitoBs : toBolivares(currentMonthTaxStats.ivaDebitoUSD);
+                const kpiCreditoUSD = seniatSummary ? seniatSummary.ivaCreditoUSD : currentMonthTaxStats.ivaCreditoUSD;
+                const kpiCreditoBs = seniatSummary ? seniatSummary.ivaCreditoBs : toBolivares(currentMonthTaxStats.ivaCreditoUSD);
+                const kpiIgtfUSD = seniatSummary ? seniatSummary.igtfUSD : currentMonthTaxStats.igtfUSD;
+                const kpiRetUSD = seniatSummary ? seniatSummary.retencionesUSD : currentMonthTaxStats.retencionesUSD;
                 const kpiTotalRetIgtfUSD = kpiRetUSD + kpiIgtfUSD;
                 const kpiTotalRetIgtfBs = seniatSummary
                   ? seniatSummary.retencionesBs + seniatSummary.igtfBs
                   : toBolivares(kpiTotalRetIgtfUSD);
-                const periodTag = seniatSummary?.periodLabel || 'Período activo';
+                const periodTag = seniatSummary?.periodLabel || currentMonthTaxStats.periodLabel;
 
                 return (
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4">

@@ -35,6 +35,7 @@ import {
 } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { getCaracasIsoDate } from '../lib/dateUtils';
+import { isIgtfEligibleMethod } from '../lib/financeAccounts';
 import ERPSubMenuTabs from './ERPSubMenuTabs';
 import NumericInput from './NumericInput';
 import {
@@ -429,10 +430,7 @@ export default function SeniatFiscalModule({
           rate > 0 ? (totalBsDefault - exemptBs) * (100 / (100 + rate)) : 0;
         const baseImponibleBs = override ? Number(override.baseImponibleBs || 0) : baseBsDefault;
         const ivaBs = override ? Number(override.ivaBs || 0) : baseImponibleBs * (rate / 100);
-        const methodLower = (entry.paymentMethod || '').toLowerCase();
-        const isForeignCashFallback =
-          (methodLower === 'cash' || methodLower === 'divisa') &&
-          entry.currency !== 'VES';
+        const isForeignCashFallback = isIgtfEligibleMethod(entry.paymentMethod, entry.currency);
         const igtfDefault =
           entry.igtfAmount !== undefined && entry.igtfAmount !== null
             ? Math.max(0, Number(entry.igtfAmount) * safeRate)

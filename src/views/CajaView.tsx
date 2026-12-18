@@ -75,9 +75,27 @@ import {
   type ChangeMethod,
   type VueltoDetails
 } from '../lib/vueltoHelper';
-import { findAccountsForMethod, normalizeMethodCode } from '../lib/financeAccounts';
+import { findAccountsForMethod, isIgtfEligibleMethod, normalizeMethodCode } from '../lib/financeAccounts';
 import { formatTableLabel } from '../lib/tableUtils';
 import ThermalReceiptTicket, { ThermalReceiptData } from '../components/ThermalReceiptTicket';
+
+const VE_PAGO_MOVIL_BANKS = [
+  'Banesco (0134)',
+  'Mercantil (0105)',
+  'Banco de Venezuela (0102)',
+  'BBVA Provincial (0108)',
+  'Bancamiga (0172)',
+  'BNC (0191)',
+  'Banplus (0174)',
+  'BFC Fondo Común (0151)',
+  'Banco del Tesoro (0163)',
+  'Banco Exterior (0115)',
+  'Banco Plaza (0138)',
+  'Banco Caroní (0128)',
+  'Bicentenario (0175)',
+  '100% Banco (0156)',
+  'Otro'
+];
 
 export default function CajaView({ currentUser, onViewChange }: { currentUser?: any; onViewChange?: (view: string) => void }) {
   const { settings, tables, coupons, financeAccounts } = useRestaurantData();
@@ -900,6 +918,17 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
   const [cajaAppliedAbonoInput, setCajaAppliedAbonoInput] = useState<string>('');
   const [cajaIncludeService, setCajaIncludeService] = useState<boolean>(true);
   const [cajaIncludeIgtf, setCajaIncludeIgtf] = useState<boolean>(true);
+  const [cajaPagoMovilBank, setCajaPagoMovilBank] = useState<string>('');
+  const [cajaPagoMovilPhone, setCajaPagoMovilPhone] = useState<string>('');
+  const [cajaMixedPayments, setCajaMixedPayments] = useState<Array<{
+    id: string;
+    method: string;
+    amountUSD: string;
+    reference: string;
+    accountId: string;
+    senderBank?: string;
+    senderPhone?: string;
+  }>>([]);
   const [cajaCreditAddress, setCajaCreditAddress] = useState<string>('');
   const [cajaCreditEmail, setCajaCreditEmail] = useState<string>('');
   const [isSubmittingCajaPayment, setIsSubmittingCajaPayment] = useState<boolean>(false);
@@ -1340,11 +1369,22 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
       const creditDef = DEFAULT_PAYMENT_METHODS.find(m => m.id === 'credito');
       if (creditDef) rawList.push({ ...creditDef, enabled: true });
     }
-    return rawList.filter((m: any) => {
+    const filtered = rawList.filter((m: any) => {
       if (m.id === 'credito' || normalizeMethodCode(m.id) === 'credito') return creditAllowed;
       if (m.enabled === false) return false;
       return true;
     });
+    if (!filtered.some((m: any) => m.id === 'mixto' || normalizeMethodCode(m.id) === 'mixto')) {
+      filtered.push({
+        id: 'mixto',
+        name: 'Pago Mixto',
+        currency: 'MIX',
+        icon: '🧾',
+        enabled: true,
+        requiresReference: false
+      });
+    }
+    return filtered;
   }, [settings]);
 
   const isCopEnabledInSettings = useMemo(() => {
@@ -1364,7 +1404,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
   );
 
   useEffect(() => {
-    if (cajaPaymentMethod === 'credito') {
+    if (cajaPaymentMethod === 'credito' || cajaPaymentMethod === 'mixto') {
       setCajaReceivedAccountId('');
       return;
     }
@@ -1406,6 +1446,9 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
 
     setCajaPaymentRef(session.paymentReference || '');
     setCajaReceiptImage(session.paymentReceiptImage || session.payment?.receiptImage || null);
+    setCajaPagoMovilBank(session.payment?.senderBank || '');
+    setCajaPagoMovilPhone(session.payment?.senderPhone || '');
+    setCajaMixedPayments([]);
     setCajaCashReceivedUSD('');
     setCajaCashReceivedBs('');
     setCajaCashReceivedCOP('');
@@ -1442,8 +1485,13 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
     return acc + (s.totalAmount || s.pendingPayment?.totalUSD || 0);
   }, 0);
 
+  const isDineInServiceEnabled = (settings as any)?.serviceChargeEnabled !== false && (settings as any)?.suggestedTipsEnabled !== false;
   const totalOpenBalanceUSD = activeSessions.reduce((acc, s) => {
-    return acc + (s.totalAmount || 0);
+    const base = Number(s.totalAmount || 0);
+    if (!isDeliverySession(s) && isDineInServiceEnabled && base > 0) {
+      return acc + base + Number((base * (serviceChargePercent / 100)).toFixed(2));
+    }
+    return acc + base;
   }, 0);
 
   // Real-time listener for ALL active sessions
@@ -2180,12 +2228,13 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
     }
 
     const isCreditSelected = cajaPaymentMethod === 'credito' || normalizeMethodCode(cajaPaymentMethod) === 'credito';
+    const isMixedSelected = cajaPaymentMethod === 'mixto';
     const totalUSD = cajaPayingTotalUSD;
     const selectedCrmObj = (cajaCrmMode === 'existing' && cajaSelectedClientId)
       ? clientsList.find(c => c.id === cajaSelectedClientId)
       : null;
     const availAbono = Math.max(0, Number(selectedCrmObj?.creditBalance || 0));
-    const appliedAbonoUSD = (cajaUseClientAbono && selectedCrmObj && availAbono > 0 && !isCreditSelected)
+    const appliedAbonoUSD = (cajaUseClientAbono && selectedCrmObj && availAbono > 0 && !isCreditSelected && !isMixedSelected)
       ? Math.min(availAbono, totalUSD, Math.max(0, Number(cajaAppliedAbonoInput) || 0))
       : 0;
     const remainingToPayUSD = Math.max(0, Number((totalUSD - appliedAbonoUSD).toFixed(2)));
@@ -2193,30 +2242,82 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
 
     const normCajaMethod = normalizeMethodCode(cajaPaymentMethod);
     const configuredMethod = availableCajaPaymentMethods.find((m: any) => m.id === cajaPaymentMethod);
+    const igtfGloballyEnabled = (settings as any)?.igtfEnabled !== false;
 
-    // Compute 3% IGTF for foreign currency cash payments (Divisa)
-    const isCashDivisaIgtf = !isFullAbonoCoverage && !isCreditSelected && normCajaMethod === 'cash' && cajaIncludeIgtf && (settings as any)?.igtfEnabled !== false;
-    const igtfAmountUSD = isCashDivisaIgtf ? Number((remainingToPayUSD * 0.03).toFixed(2)) : 0;
+    // Validate mixed payment split if selected
+    const normalizedMixedLegs = isMixedSelected
+      ? cajaMixedPayments.map(leg => {
+          const legAmt = Math.max(0, Number(leg.amountUSD) || 0);
+          const legMeta = availableCajaPaymentMethods.find((m: any) => m.id === leg.method);
+          const legNorm = normalizeMethodCode(leg.method);
+          const legCurr: 'Bs' | 'USD' | 'COP' =
+            legMeta?.currency === 'COP' || legNorm === 'pesos_cop'
+              ? 'COP'
+              : (legMeta?.currency === 'VES' || legMeta?.currency === 'Bs' || ['pago_movil', 'punto', 'efectivo_bs', 'bank_transfer'].includes(legNorm))
+                ? 'Bs'
+                : 'USD';
+          const legRequiresRef = legMeta
+            ? Boolean(legMeta.requiresReference)
+            : ['pago_movil', 'punto', 'zelle', 'bank_transfer'].includes(legNorm);
+          const legIgtf = (cajaIncludeIgtf && igtfGloballyEnabled && isIgtfEligibleMethod(leg.method, legCurr, legMeta))
+            ? Number((legAmt * 0.03).toFixed(2))
+            : 0;
+          return {
+            ...leg,
+            amountNum: legAmt,
+            meta: legMeta,
+            norm: legNorm,
+            currency: legCurr,
+            requiresReference: legRequiresRef,
+            igtfAmount: legIgtf
+          };
+        })
+      : [];
+
+    if (isMixedSelected) {
+      if (normalizedMixedLegs.length < 2) {
+        showToast('⚠️ Pago Mixto requiere al menos 2 métodos de pago.');
+        return;
+      }
+      const sumMixed = normalizedMixedLegs.reduce((s, l) => s + l.amountNum, 0);
+      if (Math.abs(sumMixed - totalUSD) > 0.02) {
+        showToast(`⚠️ La suma del Pago Mixto (${formatPrice(sumMixed)}) debe coincidir con el total (${formatPrice(totalUSD)}).`);
+        return;
+      }
+      const missingRefLeg = normalizedMixedLegs.find(l => l.amountNum > 0 && l.requiresReference && !l.reference.trim());
+      if (missingRefLeg) {
+        showToast(`⚠️ Ingresa el Nº de referencia para ${missingRefLeg.meta?.name || missingRefLeg.method}.`);
+        return;
+      }
+    }
+
+    // Compute 3% IGTF for foreign currency payments (Divisa Cash, COP, Zelle) or sum per-leg for Pago Mixto
+    const isIgtfEligible = !isFullAbonoCoverage && !isCreditSelected && !isMixedSelected && isIgtfEligibleMethod(cajaPaymentMethod, cajaPaymentCurrency, configuredMethod);
+    const igtfAmountUSD = isMixedSelected
+      ? Number(normalizedMixedLegs.reduce((s, l) => s + l.igtfAmount, 0).toFixed(2))
+      : (isIgtfEligible && cajaIncludeIgtf && igtfGloballyEnabled)
+        ? Number((remainingToPayUSD * 0.03).toFixed(2))
+        : 0;
     const totalDueWithIgtfUSD = Number((remainingToPayUSD + igtfAmountUSD).toFixed(2));
 
     if (isCreditSelected) {
       const hasExisting = cajaCrmMode === 'existing' && Boolean(selectedCrmObj);
       const hasNew = cajaCrmMode === 'new' && Boolean(cajaNewClientName.trim() && cajaNewClientPhone.trim() && cajaNewClientCedula.trim());
       if (!hasExisting && !hasNew) {
-        alert('Para otorgar un Crédito (CxC), selecciona un cliente registrado en "Elegir CRM" o completa Nombre, Teléfono y Cédula en "Nuevo Cliente".');
+        showToast('⚠️ Para Crédito (CxC), selecciona un cliente registrado o completa Nombre, Teléfono y Cédula.');
         return;
       }
       if (hasExisting && (!selectedCrmObj.name && !selectedCrmObj.nombre)) {
-        alert('El cliente seleccionado no tiene un nombre válido en el CRM.');
+        showToast('⚠️ El cliente seleccionado no tiene un nombre válido en el CRM.');
         return;
       }
     }
 
-    const isDigital = !isFullAbonoCoverage && !isCreditSelected && (configuredMethod
+    const isDigital = !isFullAbonoCoverage && !isCreditSelected && !isMixedSelected && (configuredMethod
       ? configuredMethod.requiresReference
       : (normCajaMethod === 'pago_movil' || normCajaMethod === 'punto' || normCajaMethod === 'zelle' || normCajaMethod === 'bank_transfer'));
     if (isDigital && !cajaPaymentRef.trim()) {
-      alert('Por favor ingresa el número de referencia bancaria.');
+      showToast('⚠️ Por favor ingresa el número de referencia bancaria.');
       return;
     }
 
@@ -2487,8 +2588,39 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
         });
       }
 
-      // 2. If remaining > 0, record normal transaction & cross-currency vuelto
-      if (remainingToPayUSD > 0.005) {
+      // 2. If remaining > 0, record transaction(s) & cross-currency vuelto
+      if (isMixedSelected) {
+        for (const leg of normalizedMixedLegs) {
+          if (leg.amountNum <= 0.004) continue;
+          const legAccObj = activeFinanceAccounts.find(a => a.id === leg.accountId)
+            || findAccountsForMethod(activeFinanceAccounts, leg.method, leg.meta)[0]
+            || null;
+          const legIsCop = leg.currency === 'COP' || leg.norm === 'pesos_cop';
+          await addDoc(collection(db, 'transactions'), {
+            sessionId: cajaPayingSession.id,
+            accountId: 'default',
+            shiftId,
+            shiftName,
+            amount: leg.amountNum,
+            amountCents: Math.round(leg.amountNum * 100),
+            ...(leg.igtfAmount > 0 ? { igtfAmount: leg.igtfAmount, totalWithIgtfUSD: Number((leg.amountNum + leg.igtfAmount).toFixed(2)) } : {}),
+            ...(leg.norm === 'efectivo_bs' ? { amountBs: Number((leg.amountNum * exchangeRate).toFixed(2)) } : {}),
+            ...(legIsCop ? { amountCOP: Math.round(toCOP(leg.amountNum + leg.igtfAmount)), copRateUsed: copRate } : {}),
+            ...(legAccObj ? { receivedFinanceAccountId: legAccObj.id, receivedFinanceAccountName: legAccObj.name } : {}),
+            ...(leg.norm === 'pago_movil' && leg.senderBank ? { senderBank: leg.senderBank } : {}),
+            ...(leg.norm === 'pago_movil' && leg.senderPhone ? { senderPhone: leg.senderPhone.trim() } : {}),
+            method: leg.method,
+            currency: leg.currency,
+            reference: leg.reference.trim() || null,
+            receiptImage: cajaReceiptImage || null,
+            isMixedPart: true,
+            timestamp: new Date().toISOString(),
+            approvedBy: reviewerName,
+            clientName: payerName,
+            clientId: finalClientId
+          });
+        }
+      } else if (remainingToPayUSD > 0.005) {
         const cajaTxRef = await addDoc(collection(db, 'transactions'), {
           sessionId: cajaPayingSession.id,
           accountId: 'default',
@@ -2502,6 +2634,8 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
           currency: isCopPayment ? 'COP' : cajaPaymentCurrency,
           ...(isCopPayment ? { amountCOP, copRateUsed: copRate } : {}),
           ...(recAccObj ? { receivedFinanceAccountId: recAccObj.id, receivedFinanceAccountName: recAccObj.name } : {}),
+          ...(normCajaMethod === 'pago_movil' && cajaPagoMovilBank ? { senderBank: cajaPagoMovilBank } : {}),
+          ...(normCajaMethod === 'pago_movil' && cajaPagoMovilPhone.trim() ? { senderPhone: cajaPagoMovilPhone.trim() } : {}),
           ...(cajaVuelto ? { ...cajaVuelto } : {}),
           reference: cajaPaymentRef.trim() || null,
           receiptImage: cajaReceiptImage || null,
@@ -2526,8 +2660,24 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
         }
       }
 
+      const mixedSummary = isMixedSelected
+        ? normalizedMixedLegs.filter(l => l.amountNum > 0).map(l => ({
+            method: l.method,
+            currency: l.currency,
+            amountUSD: l.amountNum,
+            reference: l.reference.trim() || null,
+            igtfAmount: l.igtfAmount,
+            ...(l.senderBank ? { senderBank: l.senderBank } : {}),
+            ...(l.senderPhone ? { senderPhone: l.senderPhone.trim() } : {})
+          }))
+        : null;
+
       const effectiveMethodForSession = isFullAbonoCoverage ? 'saldo_favor' : cajaPaymentMethod;
-      const effectiveRefForSession = isFullAbonoCoverage ? 'SALDO-FAVOR-CRM' : (cajaPaymentRef.trim() || 'N/A');
+      const effectiveRefForSession = isFullAbonoCoverage
+        ? 'SALDO-FAVOR-CRM'
+        : isMixedSelected
+          ? (normalizedMixedLegs.map(l => l.reference.trim()).filter(Boolean).join(' / ') || 'MIXTO')
+          : (cajaPaymentRef.trim() || 'N/A');
 
       // Update session to completed & validated
       const accounts = cajaPayingSession.accounts || [{ id: 'default', name: 'Cuenta 1' }];
@@ -2537,18 +2687,22 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
         status: 'completed',
         paymentStatus: 'validated',
         paymentMethod: effectiveMethodForSession,
-        paymentReference: cajaPaymentRef.trim() || (isFullAbonoCoverage ? 'SALDO-FAVOR-CRM' : null),
+        paymentReference: isMixedSelected ? effectiveRefForSession : (cajaPaymentRef.trim() || (isFullAbonoCoverage ? 'SALDO-FAVOR-CRM' : null)),
         customerName: payerName,
         clientId: finalClientId,
         accounts: paidAccounts,
         totalAmount: totalUSD,
+        ...(mixedSummary ? { mixedPayments: mixedSummary } : {}),
         payment: {
           method: effectiveMethodForSession,
           reference: effectiveRefForSession,
           receiptImage: cajaReceiptImage || null,
-          currency: isFullAbonoCoverage ? 'USD' : (isCopPayment ? 'COP' : cajaPaymentCurrency),
-          ...(isCopPayment && !isFullAbonoCoverage ? { amountCOP, copRateUsed: copRate } : {}),
-          ...(recAccObj && !isFullAbonoCoverage ? { receivedFinanceAccountId: recAccObj.id, receivedFinanceAccountName: recAccObj.name } : {}),
+          currency: isFullAbonoCoverage ? 'USD' : isMixedSelected ? 'MIX' : (isCopPayment ? 'COP' : cajaPaymentCurrency),
+          ...(isCopPayment && !isFullAbonoCoverage && !isMixedSelected ? { amountCOP, copRateUsed: copRate } : {}),
+          ...(recAccObj && !isFullAbonoCoverage && !isMixedSelected ? { receivedFinanceAccountId: recAccObj.id, receivedFinanceAccountName: recAccObj.name } : {}),
+          ...(normCajaMethod === 'pago_movil' && !isMixedSelected && cajaPagoMovilBank ? { senderBank: cajaPagoMovilBank } : {}),
+          ...(normCajaMethod === 'pago_movil' && !isMixedSelected && cajaPagoMovilPhone.trim() ? { senderPhone: cajaPagoMovilPhone.trim() } : {}),
+          ...(mixedSummary ? { mixedPayments: mixedSummary } : {}),
           ...(cajaVuelto ? { ...cajaVuelto } : {}),
           ...(appliedAbonoUSD > 0 ? { abonoAppliedUSD: Number(appliedAbonoUSD.toFixed(2)), abonoClientName: payerName } : {}),
           ...(igtfAmountUSD > 0 ? { igtfUSD: igtfAmountUSD } : {}),
@@ -3269,7 +3423,9 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                       key={session.id} 
                       session={session} 
                       tables={tables} 
-                      exchangeRate={exchangeRate} 
+                      exchangeRate={exchangeRate}
+                      serviceChargeEnabled={isDineInServiceEnabled}
+                      serviceChargePercent={serviceChargePercent}
                       onViewDelivery={(s) => setViewingDeliveryOrder(s)}
                       onViewPreBill={(s) => openPreBillForSession(s)}
                       onOpenTransfer={(s) => {
@@ -5097,9 +5253,27 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                   <div className="space-y-5">
                     {/* Dark Hero Card */}
                     {(() => {
-                      const normMethodHero = normalizeMethodCode(cajaPaymentMethod);
-                      const isCashIgtfHero = normMethodHero === 'cash' && cajaIncludeIgtf && (settings as any)?.igtfEnabled !== false;
-                      const igtfHeroUSD = isCashIgtfHero ? Number((cajaPayingTotalUSD * 0.03).toFixed(2)) : 0;
+                      const igtfGloballyEnabledHero = (settings as any)?.igtfEnabled !== false;
+                      const isMixtoHero = cajaPaymentMethod === 'mixto';
+                      const isEligibleHero = !isMixtoHero && isIgtfEligibleMethod(cajaPaymentMethod, cajaPaymentCurrency, selectedCajaMethodObj);
+                      const mixtoIgtfHero = isMixtoHero && cajaIncludeIgtf && igtfGloballyEnabledHero
+                        ? Number(
+                            cajaMixedPayments.reduce((sum, leg) => {
+                              const legAmt = Math.max(0, Number(leg.amountUSD) || 0);
+                              const legMeta = availableCajaPaymentMethods.find((m: any) => m.id === leg.method);
+                              return sum + (isIgtfEligibleMethod(leg.method, legMeta?.currency, legMeta) ? legAmt * 0.03 : 0);
+                            }, 0).toFixed(2)
+                          )
+                        : 0;
+                      const igtfHeroUSD = isMixtoHero
+                        ? mixtoIgtfHero
+                        : (isEligibleHero && cajaIncludeIgtf && igtfGloballyEnabledHero
+                            ? Number((cajaPayingTotalUSD * 0.03).toFixed(2))
+                            : 0);
+                      const hasAnyMixedIgtfLeg = isMixtoHero && cajaMixedPayments.some(leg => {
+                        const legMeta = availableCajaPaymentMethods.find((m: any) => m.id === leg.method);
+                        return isIgtfEligibleMethod(leg.method, legMeta?.currency, legMeta);
+                      });
                       const heroGrandTotalUSD = Number((cajaPayingTotalUSD + igtfHeroUSD).toFixed(2));
                       return (
                     <div className="bg-[#0B1523] text-white rounded-3xl p-6 shadow-xl relative overflow-hidden">
@@ -5157,7 +5331,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                             </span>
                           </div>
                         )}
-                        {normMethodHero === 'cash' && (settings as any)?.igtfEnabled !== false && (
+                        {(isEligibleHero || hasAnyMixedIgtfLeg) && igtfGloballyEnabledHero && (
                           <div className="flex items-center justify-between pt-1 border-t border-white/10">
                             <label className="flex items-center gap-2 cursor-pointer text-amber-200 font-bold">
                               <input
@@ -5289,6 +5463,38 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                               type="button"
                               onClick={() => {
                                 setCajaPaymentMethod(method.id);
+                                if (method.id === 'mixto') {
+                                  if (cajaMixedPayments.length < 2) {
+                                    const singleChoices = availableCajaPaymentMethods.filter(
+                                      (m: any) => m.id !== 'mixto' && m.id !== 'credito' && normalizeMethodCode(m.id) !== 'credito'
+                                    );
+                                    const m1 = singleChoices.find((m: any) => normalizeMethodCode(m.id) === 'cash') || singleChoices[0];
+                                    const m2 = singleChoices.find((m: any) => m.id !== m1?.id && normalizeMethodCode(m.id) === 'pago_movil') || singleChoices.find((m: any) => m.id !== m1?.id) || m1;
+                                    const half1 = Number((cajaPayingTotalUSD / 2).toFixed(2));
+                                    const half2 = Number((cajaPayingTotalUSD - half1).toFixed(2));
+                                    setCajaMixedPayments([
+                                      {
+                                        id: `mx-1-${Date.now()}`,
+                                        method: m1?.id || 'cash',
+                                        amountUSD: half1 > 0 ? String(half1) : '',
+                                        reference: '',
+                                        accountId: findAccountsForMethod(activeFinanceAccounts, m1?.id || 'cash', m1)[0]?.id || activeFinanceAccounts[0]?.id || '',
+                                        senderBank: '',
+                                        senderPhone: ''
+                                      },
+                                      {
+                                        id: `mx-2-${Date.now()}`,
+                                        method: m2?.id || 'pago_movil',
+                                        amountUSD: half2 > 0 ? String(half2) : '',
+                                        reference: '',
+                                        accountId: findAccountsForMethod(activeFinanceAccounts, m2?.id || 'pago_movil', m2)[0]?.id || activeFinanceAccounts[0]?.id || '',
+                                        senderBank: '',
+                                        senderPhone: ''
+                                      }
+                                    ]);
+                                  }
+                                  return;
+                                }
                                 setCajaPaymentCurrency(defaultCurr);
                                 if (norm === 'pesos_cop') {
                                   setCajaChangeCurrency('COP');
@@ -5321,7 +5527,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                         })}
                       </div>
 
-                      {cajaPaymentMethod !== 'credito' && activeFinanceAccounts.length > 0 && (
+                      {cajaPaymentMethod !== 'credito' && cajaPaymentMethod !== 'mixto' && activeFinanceAccounts.length > 0 && (
                         <div className="pt-2 border-t border-slate-100 space-y-1">
                           <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block">
                             Banco / Caja Receptora (Tesorería)
@@ -5497,8 +5703,193 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                             </div>
                           )}
 
+                          {/* Pago Mixto Split Builder */}
+                          {cajaPaymentMethod === 'mixto' && (() => {
+                            const singleMethods = availableCajaPaymentMethods.filter(
+                              (m: any) => m.id !== 'mixto' && m.id !== 'credito' && normalizeMethodCode(m.id) !== 'credito'
+                            );
+                            const sumAssigned = cajaMixedPayments.reduce((s, l) => s + (Number(l.amountUSD) || 0), 0);
+                            const diffUSD = Number((cajaPayingTotalUSD - sumAssigned).toFixed(2));
+                            return (
+                              <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs space-y-4">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span className="text-[11px] font-black uppercase tracking-wider text-slate-800">
+                                    2. División de Pago Mixto
+                                  </span>
+                                  <span className={`text-[10px] font-black px-2.5 py-1 rounded-full font-mono ${
+                                    Math.abs(diffUSD) <= 0.01
+                                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                      : 'bg-amber-50 text-amber-800 border border-amber-200'
+                                  }`}>
+                                    {Math.abs(diffUSD) <= 0.01
+                                      ? '✓ Cuadrado'
+                                      : diffUSD > 0
+                                        ? `Faltan ${formatPrice(diffUSD)}`
+                                        : `Excede ${formatPrice(Math.abs(diffUSD))}`}
+                                  </span>
+                                </div>
+
+                                <div className="space-y-3">
+                                  {cajaMixedPayments.map((leg, idx) => {
+                                    const legMeta = singleMethods.find((m: any) => m.id === leg.method);
+                                    const legNorm = normalizeMethodCode(leg.method);
+                                    const legReqRef = legMeta ? Boolean(legMeta.requiresReference) : ['pago_movil', 'punto', 'zelle', 'bank_transfer'].includes(legNorm);
+                                    const legAmt = Math.max(0, Number(leg.amountUSD) || 0);
+                                    const legIgtf = cajaIncludeIgtf && (settings as any)?.igtfEnabled !== false && isIgtfEligibleMethod(leg.method, legMeta?.currency, legMeta)
+                                      ? Number((legAmt * 0.03).toFixed(2))
+                                      : 0;
+                                    return (
+                                      <div key={leg.id} className="bg-slate-50 border border-slate-200/80 rounded-2xl p-3 space-y-2.5">
+                                        <div className="flex items-center justify-between gap-2">
+                                          <span className="text-[10px] font-black uppercase text-slate-500">Pago #{idx + 1}</span>
+                                          <div className="flex items-center gap-2">
+                                            {Math.abs(diffUSD) > 0.01 && diffUSD > 0 && (
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  setCajaMixedPayments(prev => prev.map(p => p.id === leg.id
+                                                    ? { ...p, amountUSD: String(Number((legAmt + diffUSD).toFixed(2))) }
+                                                    : p
+                                                  ));
+                                                }}
+                                                className="text-[10px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-2 py-0.5 rounded-lg cursor-pointer"
+                                              >
+                                                Completar resto
+                                              </button>
+                                            )}
+                                            {cajaMixedPayments.length > 2 && (
+                                              <button
+                                                type="button"
+                                                onClick={() => setCajaMixedPayments(prev => prev.filter(p => p.id !== leg.id))}
+                                                className="text-[10px] font-bold text-rose-600 hover:bg-rose-50 px-2 py-0.5 rounded-lg cursor-pointer"
+                                              >
+                                                Quitar
+                                              </button>
+                                            )}
+                                          </div>
+                                        </div>
+
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                          <div>
+                                            <label className="text-[9px] font-bold text-slate-500 uppercase block mb-1">Método</label>
+                                            <select
+                                              value={leg.method}
+                                              onChange={e => {
+                                                const newMethodId = e.target.value;
+                                                const newMeta = singleMethods.find((m: any) => m.id === newMethodId);
+                                                const suggestedAcc = findAccountsForMethod(activeFinanceAccounts, newMethodId, newMeta)[0]?.id || activeFinanceAccounts[0]?.id || '';
+                                                setCajaMixedPayments(prev => prev.map(p => p.id === leg.id ? { ...p, method: newMethodId, accountId: suggestedAcc } : p));
+                                              }}
+                                              className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-800 outline-none focus:border-indigo-600 cursor-pointer"
+                                            >
+                                              {singleMethods.map((m: any) => (
+                                                <option key={m.id} value={m.id}>{m.name}</option>
+                                              ))}
+                                            </select>
+                                          </div>
+                                          <div>
+                                            <label className="text-[9px] font-bold text-slate-500 uppercase block mb-1">Monto Base ({currencySymbol})</label>
+                                            <NumericInput
+                                              step="0.01"
+                                              min="0"
+                                              value={leg.amountUSD}
+                                              onChange={e => setCajaMixedPayments(prev => prev.map(p => p.id === leg.id ? { ...p, amountUSD: e.target.value } : p))}
+                                              placeholder="0.00"
+                                              className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-mono font-bold text-slate-900 outline-none focus:border-indigo-600"
+                                            />
+                                            <span className="text-[10px] text-slate-500 font-mono block mt-0.5">
+                                              {formatBs(legAmt * exchangeRate)}{legIgtf > 0 ? ` · +IGTF ${formatPrice(legIgtf)}` : ''}
+                                            </span>
+                                          </div>
+                                        </div>
+
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                          {activeFinanceAccounts.length > 0 && (
+                                            <div>
+                                              <label className="text-[9px] font-bold text-slate-500 uppercase block mb-1">Caja / Banco</label>
+                                              <select
+                                                value={leg.accountId}
+                                                onChange={e => setCajaMixedPayments(prev => prev.map(p => p.id === leg.id ? { ...p, accountId: e.target.value } : p))}
+                                                className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-800 outline-none focus:border-indigo-600 cursor-pointer"
+                                              >
+                                                {activeFinanceAccounts.map(acc => (
+                                                  <option key={acc.id} value={acc.id}>{acc.name}</option>
+                                                ))}
+                                              </select>
+                                            </div>
+                                          )}
+                                          {legReqRef && (
+                                            <div>
+                                              <label className="text-[9px] font-bold text-slate-500 uppercase block mb-1">Nº de Referencia <span className="text-rose-500">*</span></label>
+                                              <input
+                                                type="text"
+                                                value={leg.reference}
+                                                onChange={e => setCajaMixedPayments(prev => prev.map(p => p.id === leg.id ? { ...p, reference: e.target.value } : p))}
+                                                placeholder="Ej. 849201"
+                                                className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-mono font-bold text-slate-900 outline-none focus:border-indigo-600"
+                                              />
+                                            </div>
+                                          )}
+                                        </div>
+
+                                        {legNorm === 'pago_movil' && (
+                                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                            <div>
+                                              <label className="text-[9px] font-bold text-slate-500 uppercase block mb-1">Banco Emisor</label>
+                                              <select
+                                                value={leg.senderBank || ''}
+                                                onChange={e => setCajaMixedPayments(prev => prev.map(p => p.id === leg.id ? { ...p, senderBank: e.target.value } : p))}
+                                                className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-800 outline-none focus:border-indigo-600 cursor-pointer"
+                                              >
+                                                <option value="">Seleccionar banco...</option>
+                                                {VE_PAGO_MOVIL_BANKS.map(b => <option key={b} value={b}>{b}</option>)}
+                                              </select>
+                                            </div>
+                                            <div>
+                                              <label className="text-[9px] font-bold text-slate-500 uppercase block mb-1">Teléfono del Cliente</label>
+                                              <input
+                                                type="tel"
+                                                value={leg.senderPhone || ''}
+                                                onChange={e => setCajaMixedPayments(prev => prev.map(p => p.id === leg.id ? { ...p, senderPhone: e.target.value } : p))}
+                                                placeholder="0414-1234567"
+                                                className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-mono font-bold text-slate-900 outline-none focus:border-indigo-600"
+                                              />
+                                            </div>
+                                          </div>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const fallback = singleMethods[0];
+                                    const rem = Math.max(0, Number((cajaPayingTotalUSD - sumAssigned).toFixed(2)));
+                                    setCajaMixedPayments(prev => [
+                                      ...prev,
+                                      {
+                                        id: `mx-${Date.now()}-${prev.length}`,
+                                        method: fallback?.id || 'cash',
+                                        amountUSD: rem > 0 ? String(rem) : '',
+                                        reference: '',
+                                        accountId: findAccountsForMethod(activeFinanceAccounts, fallback?.id || 'cash', fallback)[0]?.id || activeFinanceAccounts[0]?.id || '',
+                                        senderBank: '',
+                                        senderPhone: ''
+                                      }
+                                    ]);
+                                  }}
+                                  className="w-full py-2.5 rounded-xl border border-dashed border-slate-300 hover:border-slate-500 bg-slate-50 hover:bg-slate-100 text-xs font-extrabold text-slate-700 cursor-pointer"
+                                >
+                                  + Agregar otro método de pago
+                                </button>
+                              </div>
+                            );
+                          })()}
+
                           {/* 2. Transaction Verification Box */}
-                          {!isFullCajaAbono && (
+                          {!isFullCajaAbono && cajaPaymentMethod !== 'credito' && cajaPaymentMethod !== 'mixto' && (
                             <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs space-y-4">
                               <span className="text-[11px] font-black uppercase tracking-wider text-slate-800 block">
                                 2. Verificación de Transacción
@@ -5534,17 +5925,52 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                                 </div>
                               </div>
 
+                              {normCajaMethod === 'pago_movil' && (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                                  <div>
+                                    <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
+                                      Banco Emisor
+                                    </label>
+                                    <select
+                                      value={cajaPagoMovilBank}
+                                      onChange={e => setCajaPagoMovilBank(e.target.value)}
+                                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:border-indigo-600 focus:bg-white cursor-pointer"
+                                    >
+                                      <option value="">Seleccionar banco...</option>
+                                      {VE_PAGO_MOVIL_BANKS.map(bank => (
+                                        <option key={bank} value={bank}>{bank}</option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                  <div>
+                                    <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
+                                      Teléfono Emisor del Cliente
+                                    </label>
+                                    <input
+                                      type="tel"
+                                      value={cajaPagoMovilPhone}
+                                      onChange={e => setCajaPagoMovilPhone(e.target.value)}
+                                      placeholder="Ej. 0414-1234567"
+                                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold font-mono text-slate-900 outline-none focus:border-indigo-600 focus:bg-white"
+                                    />
+                                  </div>
+                                </div>
+                              )}
+
                               {/* COP Calculator if pesos_cop or COP currency */}
                               {isCopSelected && (() => {
-                                const totalCopDue = Math.round(toCOP(dueAfterCajaAbono));
-                                const receivedCop = Math.round(Number(cajaCashReceivedCOP) || 0);
+                                const copIgtfUSD = (cajaIncludeIgtf && (settings as any)?.igtfEnabled !== false && isIgtfEligibleMethod(cajaPaymentMethod, 'COP', selectedCajaMethodObj))
+                                  ? Number((dueAfterCajaAbono * 0.03).toFixed(2))
+                                  : 0;
+                                const totalCopDue = Math.round(toCOP(dueAfterCajaAbono + copIgtfUSD));
+                                const receivedCop = Math.round(Number(String(cajaCashReceivedCOP).replace(/[^0-9]/g, '')) || 0);
                                 const changeCop = receivedCop - totalCopDue;
                                 const changeUsdFromCop = changeCop > 0 ? changeCop / (copRate > 0 ? copRate : 4000) : 0;
                                 return (
                                   <div className="bg-amber-50/75 border border-amber-200 rounded-2xl p-4 space-y-3">
                                     <div className="flex flex-wrap items-center justify-between gap-2">
                                       <span className="text-[10px] font-black uppercase tracking-wider text-amber-950">
-                                        🇨🇴 Cobro en Pesos COP (Tasa: {copRate.toLocaleString('es-CO')} / {currencySymbol})
+                                        🇨🇴 Cobro en Pesos COP (Tasa: {copRate.toLocaleString('es-CO')} / {currencySymbol}){copIgtfUSD > 0 ? ' · +3% IGTF' : ''}
                                       </span>
                                       <span className="text-xs font-black font-mono text-amber-950 bg-white px-2.5 py-1 rounded-lg border border-amber-200">
                                         Total: {formatCOP(totalCopDue)}
@@ -5563,7 +5989,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                                         <button
                                           key={bill}
                                           type="button"
-                                          onClick={() => setCajaCashReceivedCOP(String((Number(cajaCashReceivedCOP) || 0) + bill))}
+                                          onClick={() => setCajaCashReceivedCOP(prev => String((Number(String(prev).replace(/[^0-9]/g, '')) || 0) + bill))}
                                           className="px-2 py-1 bg-white hover:bg-amber-100 text-amber-900 border border-amber-200 rounded text-[10px] font-bold transition-colors cursor-pointer"
                                         >
                                           +${(bill / 1000).toFixed(0)}k
@@ -5585,6 +6011,7 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                                         Pesos Recibidos del Cliente (COP)
                                       </label>
                                       <NumericInput
+                                        allowDecimal={false}
                                         step="100"
                                         min="0"
                                         value={cajaCashReceivedCOP}
@@ -6015,9 +6442,19 @@ export default function CajaView({ currentUser, onViewChange }: { currentUser?: 
                                     ? `Confirmar con Saldo a Favor (${formatPrice(cajaPayingTotalUSD)})`
                                     : cajaPaymentMethod === 'credito'
                                       ? `Confirmar Crédito CxC (${formatPrice(cajaPayingTotalUSD)})`
-                                      : appliedCajaAbono > 0
-                                        ? `Confirmar Pago (Cobrar ${formatPrice(dueAfterCajaAbono)})`
-                                        : `Confirmar Pago (${formatPrice(cajaPayingTotalUSD + (normCajaMethod === 'cash' && cajaIncludeIgtf && (settings as any)?.igtfEnabled !== false ? Number((cajaPayingTotalUSD * 0.03).toFixed(2)) : 0))})`}
+                                      : cajaPaymentMethod === 'mixto'
+                                        ? (() => {
+                                            const mxIgtf = cajaIncludeIgtf && (settings as any)?.igtfEnabled !== false
+                                              ? Number(cajaMixedPayments.reduce((s, l) => {
+                                                  const lm = availableCajaPaymentMethods.find((m: any) => m.id === l.method);
+                                                  return s + (isIgtfEligibleMethod(l.method, lm?.currency, lm) ? (Math.max(0, Number(l.amountUSD) || 0) * 0.03) : 0);
+                                                }, 0).toFixed(2))
+                                              : 0;
+                                            return `Confirmar Pago Mixto (${formatPrice(cajaPayingTotalUSD + mxIgtf)})`;
+                                          })()
+                                        : appliedCajaAbono > 0
+                                          ? `Confirmar Pago (Cobrar ${formatPrice(dueAfterCajaAbono + (isIgtfEligibleMethod(cajaPaymentMethod, cajaPaymentCurrency, selectedCajaMethodObj) && cajaIncludeIgtf && (settings as any)?.igtfEnabled !== false ? Number((dueAfterCajaAbono * 0.03).toFixed(2)) : 0))})`
+                                          : `Confirmar Pago (${formatPrice(cajaPayingTotalUSD + (isIgtfEligibleMethod(cajaPaymentMethod, cajaPaymentCurrency, selectedCajaMethodObj) && cajaIncludeIgtf && (settings as any)?.igtfEnabled !== false ? Number((cajaPayingTotalUSD * 0.03).toFixed(2)) : 0))})`}
                                 </span>
                               </>
                             )}
@@ -7346,7 +7783,7 @@ function PendingPaymentCard({
   );
 }
 
-function CajaTableSessionCard({ session, tables, exchangeRate, onViewDelivery, onViewPreBill, onOpenTransfer, onPayAndCloseSession, onCancelSession }: { key?: any; session: any; tables: any[]; exchangeRate: number; onViewDelivery?: (session: any) => void; onViewPreBill?: (session: any) => void; onOpenTransfer?: (session: any) => void; onPayAndCloseSession?: (session: any) => void; onCancelSession?: (session: any) => void }) {
+function CajaTableSessionCard({ session, tables, exchangeRate, serviceChargeEnabled = true, serviceChargePercent = 10, onViewDelivery, onViewPreBill, onOpenTransfer, onPayAndCloseSession, onCancelSession }: { key?: any; session: any; tables: any[]; exchangeRate: number; serviceChargeEnabled?: boolean; serviceChargePercent?: number; onViewDelivery?: (session: any) => void; onViewPreBill?: (session: any) => void; onOpenTransfer?: (session: any) => void; onPayAndCloseSession?: (session: any) => void; onCancelSession?: (session: any) => void }) {
   const { formatPrice } = useCurrency();
   const isDelivery = session.type === 'delivery' || session.tableId?.startsWith('delivery');
   const [orders, setOrders] = useState<any[]>([]);
@@ -7511,14 +7948,21 @@ function CajaTableSessionCard({ session, tables, exchangeRate, onViewDelivery, o
 
       <div className="space-y-4">
         {accounts.map((acc: any) => (
-          <CajaAccountRow key={acc.id} sessionId={session.id} account={acc} exchangeRate={exchangeRate} />
+          <CajaAccountRow
+            key={acc.id}
+            sessionId={session.id}
+            account={acc}
+            exchangeRate={exchangeRate}
+            serviceChargeEnabled={serviceChargeEnabled}
+            serviceChargePercent={serviceChargePercent}
+          />
         ))}
       </div>
     </div>
   );
 }
 
-function CajaAccountRow({ sessionId, account, exchangeRate }: { key?: any; sessionId: string; account: any; exchangeRate: number }) {
+function CajaAccountRow({ sessionId, account, exchangeRate, serviceChargeEnabled = true, serviceChargePercent = 10 }: { key?: any; sessionId: string; account: any; exchangeRate: number; serviceChargeEnabled?: boolean; serviceChargePercent?: number }) {
   const { formatPrice } = useCurrency();
   const [orders, setOrders] = useState<any[]>([]);
 
@@ -7532,7 +7976,11 @@ function CajaAccountRow({ sessionId, account, exchangeRate }: { key?: any; sessi
     return () => unsub();
   }, [sessionId, account.id]);
 
-  const totalUSD = orders.reduce((acc, o) => acc + ((o.price || 0) * (o.quantity || 1)), 0);
+  const subtotalUSD = orders.reduce((acc, o) => acc + ((o.price || 0) * (o.quantity || 1)), 0);
+  const serviceUSD = serviceChargeEnabled && subtotalUSD > 0
+    ? Number((subtotalUSD * (serviceChargePercent / 100)).toFixed(2))
+    : 0;
+  const totalUSD = Number((subtotalUSD + serviceUSD).toFixed(2));
   const totalBs = totalUSD * exchangeRate;
 
   // Group status counts
@@ -7572,6 +8020,11 @@ function CajaAccountRow({ sessionId, account, exchangeRate }: { key?: any; sessi
 
       <div className="text-right flex flex-col items-end shrink-0">
         <span className="text-sm font-black text-slate-900">{formatPrice(totalUSD)}</span>
+        {serviceUSD > 0 && (
+          <span className="text-[9px] font-semibold text-slate-500">
+            Sub {formatPrice(subtotalUSD)} + {serviceChargePercent}% ({formatPrice(serviceUSD)})
+          </span>
+        )}
         <span className="text-[9px] font-bold text-rose-600">Bs. {totalBs.toFixed(2)}</span>
       </div>
     </div>

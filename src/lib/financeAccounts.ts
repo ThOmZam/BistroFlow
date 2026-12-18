@@ -138,8 +138,31 @@ export function normalizeMethodCode(method?: string): string {
 export function getPaymentMethodDisplayName(methodId: string): string {
   const normalized = normalizeMethodCode(methodId);
   if (normalized === 'saldo_favor') return 'Saldo a Favor (CRM)';
+  if (normalized === 'ajuste_inventario') return 'Ajuste de Inventario';
   const found = PAYMENT_METHOD_DEFINITIONS.find(d => d.id === normalized);
   return found ? found.shortLabel : methodId;
+}
+
+/**
+ * Determines whether a payment method incurs Venezuelan 3% IGTF (foreign currency cash/COP/Zelle/foreign wallets).
+ * Excludes VES/Bs methods, crédito (no cash collected yet), saldo_favor (pre-collected), mixto (per-leg), and ajuste_inventario.
+ */
+export function isIgtfEligibleMethod(
+  methodId?: string,
+  currency?: string,
+  methodMeta?: { currency?: string; type?: string } | null
+): boolean {
+  const raw = (methodId || '').trim().toLowerCase();
+  const norm = normalizeMethodCode(raw);
+  if (!norm) return false;
+  if (['credito', 'saldo_favor', 'ajuste_inventario', 'mixto', 'por_cobrar'].includes(norm)) return false;
+  const curr = (currency || methodMeta?.currency || '').trim().toUpperCase();
+  if (curr === 'VES' || curr === 'BS') return false;
+  if (['pago_movil', 'punto', 'efectivo_bs', 'bank_transfer'].includes(norm)) return false;
+  if (['cash', 'pesos_cop', 'zelle'].includes(norm)) return true;
+  if (curr === 'COP' || methodMeta?.type === 'pesos_cop') return true;
+  if (['USD', 'EUR', 'USDT'].includes(curr)) return true;
+  return false;
 }
 
 export function getDefaultFinanceAccounts(settings?: any): Omit<FinanceAccount, 'id'>[] {
@@ -359,10 +382,15 @@ export function computeAccountBalances(
   const unassignedEntries: typeof entries = [];
   let unassignedNet = 0;
 
-  // 1. Apply sales & manual ledger entries (skip credit-only and pre-deposited abono redemptions)
+  // 1. Apply sales & manual ledger entries (skip credit-only, pre-deposited abono redemptions, and non-cash inventory adjustments)
   entries.forEach((entry, idx) => {
     const methodLower = (entry.paymentMethod || '').toLowerCase();
-    if (methodLower === 'credito' || methodLower === 'saldo_favor' || methodLower === 'abono_crm') return;
+    if (
+      methodLower === 'credito' ||
+      methodLower === 'saldo_favor' ||
+      methodLower === 'abono_crm' ||
+      methodLower === 'ajuste_inventario'
+    ) return;
 
     const amt = Number(entry.amount || 0);
     const matched = findAccountForEntry(activeAccounts, entry);

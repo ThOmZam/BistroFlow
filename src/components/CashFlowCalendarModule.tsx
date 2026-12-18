@@ -40,7 +40,8 @@ import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
   ComputedFinanceAccount,
   FinanceAccount,
-  findAccountForEntry
+  findAccountForEntry,
+  isIgtfEligibleMethod
 } from '../lib/financeAccounts';
 import {
   extractRifTerminalDigit,
@@ -287,9 +288,8 @@ export default function CashFlowCalendarModule({
       if (e.igtfAmount !== undefined && e.igtfAmount !== null) {
         return Math.max(0, Number(e.igtfAmount));
       }
-      const m = (e.paymentMethod || '').toLowerCase();
-      const isForeignCash = (m === 'cash' || m === 'divisa' || m === 'efectivo_usd' || m === 'efectivo_eur') && e.currency !== 'VES';
-      return isForeignCash && Number(e.amount || 0) > 0 ? Number(e.amount || 0) * 0.03 : 0;
+      const isForeignIgtf = isIgtfEligibleMethod(e.paymentMethod, e.currency);
+      return isForeignIgtf && Number(e.amount || 0) > 0 ? Number(e.amount || 0) * 0.03 : 0;
     };
 
     allEntries.forEach(e => {
