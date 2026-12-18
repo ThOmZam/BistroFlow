@@ -196,6 +196,8 @@ export default function FinanceView() {
     igtfUSD: number;
     retencionesBs: number;
     retencionesUSD: number;
+    ivaNetoAPagarBs?: number;
+    ivaNetoAPagarUSD?: number;
   } | null>(null);
 
   // Exportación Contable state
@@ -755,6 +757,39 @@ Referencia:  ${reference}
     return computeAccountBalances(financeAccounts, allEntries, accountTransfers);
   }, [financeAccounts, allEntries, accountTransfers]);
 
+  // Build fast lookup to recognize expense reversals (e.g. cancelled wastes) retroactively & for new entries
+  const entriesById = useMemo(() => {
+    const map = new Map<string, FinanceEntry>();
+    allEntries.forEach(e => {
+      if (e.id) map.set(e.id, e);
+    });
+    return map;
+  }, [allEntries]);
+
+  const isExpenseReversalEntry = (entry: FinanceEntry): boolean => {
+    if (entry.type !== 'income') return false;
+    if ((entry as any).isExpenseReversal || (entry as any).isWasteReversal) return true;
+    if (entry.reversedEntryId) {
+      const orig = entriesById.get(entry.reversedEntryId);
+      if (orig && orig.type === 'expense') return true;
+    }
+    if (entry.category === 'Anulación / Reverso' && /merma/i.test(entry.description || '')) {
+      return true;
+    }
+    return false;
+  };
+
+  const getReversedExpenseCategory = (entry: FinanceEntry): string => {
+    const explicit = (entry as any).reversedCategory;
+    if (explicit) return explicit;
+    if (entry.reversedEntryId) {
+      const orig = entriesById.get(entry.reversedEntryId);
+      if (orig?.category) return orig.category;
+    }
+    if (/merma/i.test(entry.description || '')) return 'Mermas y Desperdicios';
+    return 'Anulación / Reverso';
+  };
+
   // Calculate stats based on ALL entries
   const stats = useMemo(() => {
     let totalIncomes = 0;
@@ -763,8 +798,17 @@ Referencia:  ${reference}
     // Taxes accumulation
     let totalIvaDebito = 0; // VAT collected (from sales/income)
     let totalIvaCredito = 0; // VAT paid (from expenses)
-    let totalIgtfCollected = 0; // 3% for cash USD or mobile transactions if configured
+    let totalIgtfCollected = 0; // 3% for foreign cash USD/EUR
     let totalWithholdings = 0; // ISLR withheld
+
+    const calcEntryIgtf = (entry: FinanceEntry): number => {
+      if (entry.igtfAmount !== undefined && entry.igtfAmount !== null) {
+        return Math.max(0, Number(entry.igtfAmount));
+      }
+      const norm = normalizeMethodCode(entry.paymentMethod);
+      const isForeignCash = (norm === 'cash') && entry.currency !== 'VES';
+      return isForeignCash && entry.amount > 0 ? entry.amount * 0.03 : 0;
+    };
 
     allEntries.forEach(entry => {
       const isSalesReversal = Boolean(
@@ -777,31 +821,37 @@ Referencia:  ${reference}
         if (entry.category === 'Abono / Saldo a Favor Cliente') {
           return;
         }
+        // Reversal of a previously recorded expense (e.g. cancelled waste): deduct from expenses, NOT income/IGTF
+        if (isExpenseReversalEntry(entry)) {
+          totalExpenses -= entry.amount;
+          if (entry.isFiscal) {
+            const rate = entry.taxRate || 16;
+            totalIvaCredito -= entry.amount * (rate / (100 + rate));
+          }
+          if (entry.withholdingAmount) {
+            totalWithholdings -= entry.withholdingAmount;
+          }
+          return;
+        }
         totalIncomes += entry.amount;
         if (entry.isFiscal) {
           // Assume 16% is inside the amount
           const rate = entry.taxRate || 16;
           totalIvaDebito += entry.amount * (rate / (100 + rate));
-        }
-        // If payment was cash USD, collect IGTF 3% as reference
-        if (normalizeMethodCode(entry.paymentMethod) === 'cash' && entry.amount > 0) {
-          totalIgtfCollected += entry.amount * 0.03;
+          totalIgtfCollected += calcEntryIgtf(entry);
         }
       } else if (isSalesReversal) {
-        // Nota de Crédito / Reverso de Venta: descuenta ingresos e IVA Débito sin inflar compras/IVA Crédito
+        // Nota de Crédito / Reverso de Venta: descuenta ingresos, IVA Débito e IGTF sin inflar compras/IVA Crédito
         totalIncomes -= entry.amount;
         if (entry.isFiscal) {
           const rate = entry.taxRate || 16;
           totalIvaDebito -= entry.amount * (rate / (100 + rate));
-        }
-        if (normalizeMethodCode(entry.paymentMethod) === 'cash' && entry.amount > 0) {
-          totalIgtfCollected -= entry.amount * 0.03;
+          totalIgtfCollected -= calcEntryIgtf(entry);
         }
       } else {
         totalExpenses += entry.amount;
         if (entry.isFiscal) {
           const rate = entry.taxRate || 16;
-          // Expenses usually exclude tax or include it. Let's assume tax rate is added
           totalIvaCredito += entry.amount * (rate / (100 + rate));
         }
         if (entry.withholdingAmount) {
@@ -810,9 +860,25 @@ Referencia:  ${reference}
       }
     });
 
+    // Include pending fiscal supplierBills in IVA Crédito so Resumen matches SeniatFiscalModule
+    const recordedBillIds = new Set(
+      allEntries.filter(e => e.type === 'expense' && (e as any).supplierBillId).map(e => (e as any).supplierBillId)
+    );
+    (supplierBills || [])
+      .filter(b => b && b.isFiscal && b.status === 'pending' && Number(b.amount || 0) > 0 && !(b.id && recordedBillIds.has(b.id)))
+      .forEach(b => {
+        const rate = Number((b as any).taxRate ?? 16);
+        if (rate > 0) {
+          totalIvaCredito += Number(b.amount || 0) * (rate / (100 + rate));
+        }
+      });
+
     totalIncomes = Math.max(0, totalIncomes);
+    totalExpenses = Math.max(0, totalExpenses);
     totalIvaDebito = Math.max(0, totalIvaDebito);
+    totalIvaCredito = Math.max(0, totalIvaCredito);
     totalIgtfCollected = Math.max(0, totalIgtfCollected);
+    totalWithholdings = Math.max(0, totalWithholdings);
 
     // If there are no raw material entries logged, simulate food cost
     // to give a realistic baseline
@@ -909,7 +975,11 @@ Referencia:  ${reference}
         dailyMap[dateStr] = { date: dateStr, ingresos: 0, egresos: 0 };
       }
       if (entry.type === 'income') {
-        dailyMap[dateStr].ingresos += entry.amount;
+        if (isExpenseReversalEntry(entry)) {
+          dailyMap[dateStr].egresos = Math.max(0, dailyMap[dateStr].egresos - entry.amount);
+        } else {
+          dailyMap[dateStr].ingresos += entry.amount;
+        }
       } else if (isSalesReversal) {
         dailyMap[dateStr].ingresos = Math.max(0, dailyMap[dateStr].ingresos - entry.amount);
       } else {
@@ -918,9 +988,9 @@ Referencia:  ${reference}
     });
 
     return Object.values(dailyMap).slice(-10); // last 10 active days
-  }, [allEntries]);
+  }, [allEntries, entriesById]);
 
-  // Category breakdown data for charts
+  // Category breakdown data for charts (net of waste/expense reversals)
   const categoryBreakdown = useMemo(() => {
     const breakdown: Record<string, number> = {};
     allEntries.forEach(entry => {
@@ -929,14 +999,17 @@ Referencia:  ${reference}
       );
       if (entry.type === 'expense' && !isSalesReversal) {
         breakdown[entry.category] = (breakdown[entry.category] || 0) + entry.amount;
+      } else if (isExpenseReversalEntry(entry)) {
+        const origCat = getReversedExpenseCategory(entry);
+        breakdown[origCat] = (breakdown[origCat] || 0) - entry.amount;
       }
     });
 
-    return Object.entries(breakdown).map(([name, value]) => ({
-      name,
-      value
-    })).sort((a, b) => b.value - a.value);
-  }, [allEntries]);
+    return Object.entries(breakdown)
+      .filter(([, value]) => value > 0.005)
+      .map(([name, value]) => ({ name, value }))
+      .sort((a, b) => b.value - a.value);
+  }, [allEntries, entriesById]);
 
   // Handle Form Input Changes with auto-calculated taxes
   const handleFormChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
@@ -1691,10 +1764,14 @@ Referencia:  ${reference}
                   <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-700">IVA Neto / Fiscal</span>
                   <div className="mt-2">
                     <div className="text-lg sm:text-xl font-extrabold font-mono tabular-nums text-indigo-900">
-                      {formatPrice(stats.ivaToPay)}
+                      {formatPrice(
+                        seniatSummary
+                          ? (seniatSummary.ivaNetoAPagarUSD ?? Math.max(0, seniatSummary.ivaDebitoUSD - seniatSummary.ivaCreditoUSD))
+                          : stats.ivaToPay
+                      )}
                     </div>
                     <div className="text-[11px] font-mono tabular-nums text-indigo-600/80 mt-0.5">
-                      IGTF: {formatPrice(stats.totalIgtfCollected)}
+                      IGTF: {formatPrice(seniatSummary ? seniatSummary.igtfUSD : stats.totalIgtfCollected)}
                     </div>
                   </div>
                 </button>
@@ -1720,7 +1797,11 @@ Referencia:  ${reference}
               {/* Recaudación por Método de Pago (Exact Reference Frame 004 card) */}
               {(() => {
                 const incomeEntries = allEntries.filter(
-                  e => e.type === 'income' && !e.isVoided && e.category !== 'Abono / Saldo a Favor Cliente'
+                  e =>
+                    e.type === 'income' &&
+                    !e.isVoided &&
+                    e.category !== 'Abono / Saldo a Favor Cliente' &&
+                    !isExpenseReversalEntry(e)
                 );
                 const sumBy = (pred: (m: string) => boolean) =>
                   incomeEntries.filter(e => pred((e.paymentMethod || '').toLowerCase())).reduce((s, e) => s + (e.amount || 0), 0);
@@ -2114,12 +2195,12 @@ Referencia:  ${reference}
                             </td>
 
                             {/* Timestamp */}
-                            <td className="py-4 text-slate-500 font-mono text-[11px]">
+                            <td className="py-4 pr-4 text-slate-500 font-mono text-[11px] whitespace-nowrap">
                               {new Date(entry.timestamp).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}
                             </td>
 
                             {/* Fiscal invoice status */}
-                            <td className="py-4">
+                            <td className="py-4 pr-3 whitespace-nowrap">
                               {entry.isFiscal ? (
                                 <div className="space-y-0.5">
                                   <span className="text-[10px] bg-slate-900 text-white font-mono px-1.5 py-0.5 rounded uppercase font-black">

@@ -973,6 +973,8 @@ export default function InventoryView() {
         if (!existingRevSnap.empty) continue;
 
         const orig = docSnapshot.data() as any;
+        const origCategory = orig.category || 'Mermas y Desperdicios';
+        const isOrigExpense = orig.type !== 'income';
         reversalsToCreate.push({
           type: orig.type === 'income' ? 'expense' : 'income',
           category: 'Anulación / Reverso',
@@ -982,7 +984,10 @@ export default function InventoryView() {
           paymentMethod: orig.paymentMethod || 'cash',
           ...(orig.accountId ? { accountId: orig.accountId } : {}),
           isFiscal: false,
-          reversedEntryId: docSnapshot.id
+          reversedEntryId: docSnapshot.id,
+          reversedCategory: origCategory,
+          isExpenseReversal: isOrigExpense,
+          isWasteReversal: true
         });
       }
 

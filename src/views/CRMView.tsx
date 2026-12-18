@@ -64,6 +64,14 @@ export default function CRMView() {
   
   const [isLoading, setIsLoading] = useState(true);
   const [activeProfileTab, setActiveProfileTab] = useState<'history' | 'abonos' | 'details'>('history');
+  const [deleteConfirmClient, setDeleteConfirmClient] = useState<{ id: string; name: string } | null>(null);
+  const [isDeletingClient, setIsDeletingClient] = useState(false);
+  const [crmToast, setCrmToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null);
+
+  const showCrmToast = (msg: string, type: 'success' | 'error' = 'success') => {
+    setCrmToast({ msg, type });
+    setTimeout(() => setCrmToast(null), 3500);
+  };
 
   // Listen for global search selection
   useEffect(() => {
@@ -535,15 +543,27 @@ export default function CRMView() {
     }
   };
 
-  // Delete client
-  const handleDeleteClient = async (id: string) => {
-    if (confirm('¿Estás seguro de que deseas eliminar permanentemente este cliente de la base de datos? Se borrará su historial del CRM.')) {
-      try {
-        await deleteDoc(doc(db, 'clients', id));
+  // Delete client (in-app confirmation modal)
+  const handleDeleteClient = (id: string) => {
+    const target = clients.find(c => c.id === id);
+    setDeleteConfirmClient({ id, name: target?.name || 'este cliente' });
+  };
+
+  const executeDeleteClient = async () => {
+    if (!deleteConfirmClient || isDeletingClient) return;
+    setIsDeletingClient(true);
+    try {
+      await deleteDoc(doc(db, 'clients', deleteConfirmClient.id));
+      if (selectedClientId === deleteConfirmClient.id) {
         setSelectedClientId(null);
-      } catch (err) {
-        console.error('Error deleting client:', err);
       }
+      showCrmToast(`Cliente "${deleteConfirmClient.name}" eliminado del CRM.`, 'success');
+      setDeleteConfirmClient(null);
+    } catch (err) {
+      console.error('Error deleting client:', err);
+      showCrmToast('No se pudo eliminar el cliente.', 'error');
+    } finally {
+      setIsDeletingClient(false);
     }
   };
 
@@ -623,53 +643,53 @@ export default function CRMView() {
 
       {/* GLOBAL METRICS / CLIENT METRICS BENTO GRID */}
       {!selectedClient ? (
-        <div className="grid grid-cols-2 lg:grid-cols-5 gap-4 shrink-0">
-          <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3.5">
-            <div className="w-11 h-11 rounded-xl bg-brand-soft text-brand border border-brand-soft flex items-center justify-center shrink-0">
-              <Users size={20} />
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5 shrink-0">
+          <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-brand-soft text-brand border border-brand-soft flex items-center justify-center shrink-0">
+              <Users size={19} />
             </div>
             <div className="min-w-0">
-              <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider truncate">Clientes Totales</span>
+              <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wide leading-tight">Clientes Totales</span>
               <span className="text-xl font-extrabold text-slate-900 tracking-tight mt-0.5 block tabular-nums">{globalMetrics.totalCount}</span>
             </div>
           </div>
 
-          <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3.5">
-            <div className="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100/80 flex items-center justify-center shrink-0">
-              <Smile size={20} />
+          <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100/80 flex items-center justify-center shrink-0">
+              <Smile size={19} />
             </div>
             <div className="min-w-0">
-              <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider truncate">Índice Satisfacción</span>
+              <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wide leading-tight">Satisfacción</span>
               <span className="text-xl font-extrabold text-emerald-600 tracking-tight mt-0.5 block tabular-nums">{globalMetrics.happyPercent}%</span>
             </div>
           </div>
 
-          <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3.5">
-            <div className="w-11 h-11 rounded-xl bg-rose-50 text-rose-600 border border-rose-100/80 flex items-center justify-center shrink-0">
-              <Coins size={20} />
+          <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-rose-50 text-rose-600 border border-rose-100/80 flex items-center justify-center shrink-0">
+              <Coins size={19} />
             </div>
             <div className="min-w-0">
-              <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider truncate">Cuentas por Cobrar</span>
+              <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wide leading-tight">Por Cobrar (CxC)</span>
               <span className="text-xl font-extrabold text-rose-600 tracking-tight mt-0.5 block tabular-nums">{formatPrice(globalMetrics.totalDebtAmount)}</span>
             </div>
           </div>
 
-          <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3.5">
-            <div className="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200/70 flex items-center justify-center shrink-0">
-              <Wallet size={20} />
+          <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200/70 flex items-center justify-center shrink-0">
+              <Wallet size={19} />
             </div>
             <div className="min-w-0">
-              <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider truncate">Saldos a Favor</span>
+              <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wide leading-tight">Saldos a Favor</span>
               <span className="text-xl font-extrabold text-emerald-700 tracking-tight mt-0.5 block tabular-nums">{formatPrice(globalMetrics.totalCreditBalanceAmount)}</span>
             </div>
           </div>
 
-          <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3.5 col-span-2 lg:col-span-1">
-            <div className="w-11 h-11 rounded-xl bg-sky-50 text-sky-600 border border-sky-100/80 flex items-center justify-center shrink-0">
-              <TrendingUp size={20} />
+          <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3 col-span-2 lg:col-span-1">
+            <div className="w-10 h-10 rounded-xl bg-sky-50 text-sky-600 border border-sky-100/80 flex items-center justify-center shrink-0">
+              <TrendingUp size={19} />
             </div>
             <div className="min-w-0">
-              <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider truncate">LTV Promedio</span>
+              <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wide leading-tight">LTV Promedio</span>
               <span className="text-xl font-extrabold text-slate-900 tracking-tight mt-0.5 block tabular-nums">{formatPrice(globalMetrics.averageLTV)}</span>
             </div>
           </div>
@@ -1887,6 +1907,61 @@ export default function CRMView() {
               </form>
           </div>
         </motion.div>
+      )}
+
+      {deleteConfirmClient && (
+        <div
+          className="fixed inset-0 z-[130] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => !isDeletingClient && setDeleteConfirmClient(null)}
+        >
+          <div
+            className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full p-6 space-y-4"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-rose-50 text-rose-600 border border-rose-200 flex items-center justify-center shrink-0">
+                <Trash2 size={18} />
+              </div>
+              <div>
+                <h4 className="text-base font-black text-slate-900">Eliminar Cliente del CRM</h4>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  ¿Estás seguro de eliminar permanentemente a <strong>{deleteConfirmClient.name}</strong>? Se borrará su ficha del CRM.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={isDeletingClient}
+                onClick={() => setDeleteConfirmClient(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingClient}
+                onClick={executeDeleteClient}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black cursor-pointer disabled:opacity-50"
+              >
+                {isDeletingClient ? 'Eliminando...' : 'Sí, Eliminar'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {crmToast && (
+        <div
+          className={`fixed bottom-6 right-6 z-[140] px-4 py-3 rounded-2xl shadow-xl border text-xs font-bold flex items-center gap-2 ${
+            crmToast.type === 'error'
+              ? 'bg-rose-900 text-white border-rose-700'
+              : 'bg-slate-900 text-white border-slate-700'
+          }`}
+        >
+          {crmToast.type === 'error' ? <AlertCircle size={15} className="text-rose-300" /> : <CheckCircle size={15} className="text-emerald-400" />}
+          <span>{crmToast.msg}</span>
+        </div>
       )}
 
     </div>

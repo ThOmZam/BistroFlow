@@ -59,7 +59,24 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
   const [activeCurrency, setActiveCurrencyState] = useState<CurrencyCode>(() => {
     return (localStorage.getItem('resto_active_currency') as CurrencyCode) || 'USD';
   });
-  const [rates, setRates] = useState<AppCurrencyRates>(DEFAULT_RATES);
+  const [rates, setRates] = useState<AppCurrencyRates>(() => {
+    try {
+      const raw = localStorage.getItem('resto_cached_rates');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.USD?.rate > 0 && parsed?.EUR?.rate > 0 && parsed?.USDT?.rate > 0) {
+          return {
+            USD: { ...DEFAULT_RATES.USD, ...parsed.USD },
+            EUR: { ...DEFAULT_RATES.EUR, ...parsed.EUR },
+            USDT: { ...DEFAULT_RATES.USDT, ...parsed.USDT },
+          };
+        }
+      }
+    } catch {
+      // Ignore malformed cache
+    }
+    return DEFAULT_RATES;
+  });
   const [copRate, setCopRate] = useState<number>(() => {
     const saved = Number(localStorage.getItem('resto_cop_rate'));
     return saved > 0 ? saved : 4000;
@@ -98,13 +115,28 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
             if (Number.isFinite(parsedGeneralRate) && parsedGeneralRate > 0) {
               next[curr] = { ...next[curr], rate: parsedGeneralRate };
             }
+            try {
+              localStorage.setItem('resto_cached_rates', JSON.stringify(next));
+              localStorage.setItem('resto_exchange_rate', String(next[curr]?.rate || parsedGeneralRate));
+            } catch {
+              // ignore storage quota errors
+            }
             return next;
           });
         } else if (Number.isFinite(parsedGeneralRate) && parsedGeneralRate > 0) {
-          setRates(prev => ({
-            ...prev,
-            [curr]: { ...prev[curr], rate: parsedGeneralRate }
-          }));
+          setRates(prev => {
+            const next: AppCurrencyRates = {
+              ...prev,
+              [curr]: { ...prev[curr], rate: parsedGeneralRate }
+            };
+            try {
+              localStorage.setItem('resto_cached_rates', JSON.stringify(next));
+              localStorage.setItem('resto_exchange_rate', String(parsedGeneralRate));
+            } catch {
+              // ignore storage quota errors
+            }
+            return next;
+          });
         }
 
         if (data.copRate !== undefined && Number(data.copRate) > 0) {

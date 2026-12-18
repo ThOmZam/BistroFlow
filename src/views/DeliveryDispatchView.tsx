@@ -32,11 +32,13 @@ import {
   Navigation,
   Sparkles,
   Inbox,
-  UserCheck
+  UserCheck,
+  X
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { playClickSound, playCashSound, playSuccessSound, playErrorSound } from '../lib/audio';
 import { logAction } from '../lib/logger';
+import { inventoryService } from '../services/inventoryService';
 import ERPPageHeader from '../components/ERPPageHeader';
 import ERPSubMenuTabs from '../components/ERPSubMenuTabs';
 
@@ -58,6 +60,24 @@ export default function DeliveryDispatchView({ currentUser, onViewChange }: Deli
   const [customDriverMap, setCustomDriverMap] = useState<{ [sessionId: string]: { name: string; phone: string } }>({});
   const [isDispatchingId, setIsDispatchingId] = useState<string | null>(null);
   const [isSettlingDriverId, setIsSettlingDriverId] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState<{ text: string; type: 'success' | 'error' | 'info' } | null>(null);
+  const [confirmModal, setConfirmModal] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    tone?: 'danger' | 'primary';
+    onConfirm: () => Promise<void> | void;
+  } | null>(null);
+  const [cancellingDeliveryModal, setCancellingDeliveryModal] = useState<{
+    session: any;
+    reason: string;
+    isSubmitting: boolean;
+  } | null>(null);
+
+  const showToast = (text: string, type: 'success' | 'error' | 'info' = 'success') => {
+    setToastMsg({ text, type });
+    setTimeout(() => setToastMsg(null), 4000);
+  };
 
   // Strict predicate: ONLY real delivery orders that require dispatch (excludes Pick Up / Para Llevar, mesas, and cancelled)
   const isStrictDeliveryForDispatch = (s: any) => {
@@ -218,7 +238,7 @@ Buen viaje y conduce con precaución. Al entregar, confírmalo en tu panel móvi
   const handleAssignAndDispatch = async (session: any) => {
     const selectedDriverId = selectedDriverMap[session.id] || session.assignedDriverId || (drivers.length === 0 ? '__custom__' : '');
     if (!selectedDriverId) {
-      alert('Por favor selecciona un repartidor antes de despachar.');
+      showToast('Por favor selecciona un repartidor antes de despachar.', 'error');
       return;
     }
 
@@ -230,7 +250,7 @@ Buen viaje y conduce con precaución. Al entregar, confírmalo en tu panel móvi
       const custom = customDriverMap[session.id];
       const customName = custom?.name?.trim() || '';
       if (!customName) {
-        alert('Ingresa el nombre del repartidor o motorizado externo para despachar.');
+        showToast('Ingresa el nombre del repartidor o motorizado externo para despachar.', 'error');
         return;
       }
       resolvedDriverId = `ext_${customName.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`;
@@ -259,41 +279,93 @@ Buen viaje y conduce con precaución. Al entregar, confírmalo en tu panel móvi
       await logAction('order', currentUser?.name || 'Cajero', 'Despachó pedido delivery', `Pedido #${session.orderNumber || session.id.slice(-4)} asignado a ${driverName}`);
 
       playSuccessSound();
+      showToast(`Pedido #${session.orderNumber || session.id.slice(-4).toUpperCase()} despachado con ${driverName}.`, 'success');
 
-      // Open WhatsApp directly to driver if phone available
+      // Copy WhatsApp message safely if available (avoid blocking popups in iframe)
       const message = generateWhatsAppMessage(session, driverName);
-      if (driverPhone) {
-        const cleanPhone = driverPhone.startsWith('58') ? driverPhone : `58${driverPhone.replace(/^0/, '')}`;
-        window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`, '_blank');
-      } else {
-        // Fallback: prompt or copy
-        window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(message)}`, '_blank');
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(message).catch(() => {});
       }
+      const waUrl = driverPhone
+        ? `https://wa.me/${driverPhone.startsWith('58') ? driverPhone : `58${driverPhone.replace(/^0/, '')}`}?text=${encodeURIComponent(message)}`
+        : `https://api.whatsapp.com/send?text=${encodeURIComponent(message)}`;
+      window.open(waUrl, '_blank', 'noopener,noreferrer');
     } catch (err) {
       console.error('Error dispatching delivery:', err);
       playErrorSound();
-      alert('Error al despachar el pedido delivery.');
+      showToast('Error al despachar el pedido delivery.', 'error');
     } finally {
       setIsDispatchingId(null);
     }
   };
 
-  // Settle driver wallet in cash drawer
-  const handleSettleDriverWallet = async (driverData: any) => {
-    if (driverData.totalUnsettledUSD <= 0) {
-      alert('Este repartidor no tiene efectivo pendiente por liquidar.');
+  // Void / Cancel active delivery order and restore inventory
+  const executeCancelDelivery = async () => {
+    if (!cancellingDeliveryModal || cancellingDeliveryModal.isSubmitting) return;
+    const { session, reason } = cancellingDeliveryModal;
+    const cleanReason = reason.trim();
+    if (!cleanReason) {
+      showToast('Indica el motivo de la anulación.', 'error');
       return;
     }
 
-    const formattedAmount = formatPrice(driverData.totalUnsettledUSD);
-    const confirmMsg = `¿Confirmas que recibiste ${formattedAmount} en efectivo de ${driverData.driverName}? Este monto ingresará automáticamente al arqueo de caja.`;
-    if (!confirm(confirmMsg)) return;
+    setCancellingDeliveryModal(prev => (prev ? { ...prev, isSubmitting: true } : null));
+    const orderNum = session.orderNumber || session.id.slice(-4).toUpperCase();
+    const reviewerName = currentUser?.name || 'Despacho';
+    const nowIso = new Date().toISOString();
 
+    try {
+      let restoredCount = 0;
+      try {
+        const accountIds = Array.isArray(session.accounts)
+          ? session.accounts.map((a: any) => a?.id).filter(Boolean)
+          : [];
+        const restoreRes = await inventoryService.restoreSessionOrdersAndInventory(
+          session.id,
+          accountIds,
+          `Anulación Pedido Delivery #${orderNum}: ${cleanReason} (por ${reviewerName})`
+        );
+        restoredCount = restoreRes.restoredIngredientsCount;
+      } catch (invErr) {
+        console.error('Error restoring inventory on delivery cancel:', invErr);
+      }
+
+      await updateDoc(doc(db, 'sessions', session.id), {
+        status: 'cancelled',
+        deliveryStatus: 'cancelled',
+        cancelledAt: nowIso,
+        cancelReason: cleanReason,
+        cancelledBy: reviewerName
+      });
+
+      await logAction(
+        'order',
+        reviewerName,
+        'Anuló Pedido Delivery',
+        `Pedido #${orderNum} — Motivo: ${cleanReason}${restoredCount > 0 ? ` (${restoredCount} ${restoredCount === 1 ? 'insumo' : 'insumos'} devueltos)` : ''}`
+      );
+
+      playSuccessSound();
+      setCancellingDeliveryModal(null);
+      showToast(
+        `Pedido #${orderNum} anulado${restoredCount > 0 ? ` · Stock devuelto (${restoredCount} ${restoredCount === 1 ? 'insumo' : 'insumos'})` : ''}.`,
+        'success'
+      );
+    } catch (err) {
+      console.error('Error cancelling delivery:', err);
+      playErrorSound();
+      setCancellingDeliveryModal(prev => (prev ? { ...prev, isSubmitting: false } : null));
+      showToast('No se pudo anular el pedido delivery.', 'error');
+    }
+  };
+
+  // Settle driver wallet in cash drawer (in-app confirmation modal)
+  const executeSettleDriverWallet = async (driverData: any) => {
+    const formattedAmount = formatPrice(driverData.totalUnsettledUSD);
     setIsSettlingDriverId(driverData.driverId);
     playClickSound();
 
     try {
-      // Mark all sessions as settled
       const unsettledSessions = driverData.sessions.filter((s: any) => !s.driverSettledWithCashier && (s.driverCollectedAmount > 0 || s.paymentMethod === 'cash'));
       
       for (const s of unsettledSessions) {
@@ -304,7 +376,6 @@ Buen viaje y conduce con precaución. Al entregar, confírmalo en tu panel móvi
         });
       }
 
-      // Automatically register income in Finance / Cashier drawer
       await addDoc(collection(db, 'finance_entries'), {
         type: 'income',
         category: 'Cobranza Delivery',
@@ -319,14 +390,30 @@ Buen viaje y conduce con precaución. Al entregar, confírmalo en tu panel móvi
       await logAction('finance', currentUser?.name || 'Cajero', 'Liquidó billetera de repartidor', `Recibió ${formattedAmount} de ${driverData.driverName}`);
 
       playCashSound();
-      alert(`✅ Billetera de ${driverData.driverName} liquidada con éxito por ${formattedAmount}.`);
+      showToast(`Billetera de ${driverData.driverName} liquidada por ${formattedAmount}.`, 'success');
     } catch (err) {
       console.error('Error settling driver wallet:', err);
       playErrorSound();
-      alert('Error al liquidar la billetera del repartidor.');
+      showToast('Error al liquidar la billetera del repartidor.', 'error');
     } finally {
       setIsSettlingDriverId(null);
     }
+  };
+
+  const handleSettleDriverWallet = (driverData: any) => {
+    if (driverData.totalUnsettledUSD <= 0) {
+      showToast('Este repartidor no tiene efectivo pendiente por liquidar.', 'info');
+      return;
+    }
+
+    const formattedAmount = formatPrice(driverData.totalUnsettledUSD);
+    setConfirmModal({
+      title: 'Liquidar Billetera de Repartidor',
+      message: `¿Confirmas que recibiste ${formattedAmount} en efectivo de ${driverData.driverName}? Este monto ingresará automáticamente al arqueo de caja.`,
+      confirmLabel: 'Confirmar y Liquidar',
+      tone: 'primary',
+      onConfirm: () => executeSettleDriverWallet(driverData)
+    });
   };
 
   return (
@@ -604,15 +691,27 @@ Buen viaje y conduce con precaución. Al entregar, confírmalo en tu panel móvi
                       </div>
                     </div>
 
-                    {/* Action button */}
-                    <button
-                      onClick={() => handleAssignAndDispatch(session)}
-                      disabled={isDispatchingId === session.id}
-                      className="w-full py-3.5 bg-black hover:bg-slate-900 text-white rounded-2xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-md transition-all cursor-pointer disabled:opacity-50"
-                    >
-                      <Send size={15} className="text-amber-400" />
-                      <span>{isDispatchingId === session.id ? 'Despachando...' : '⚡ Despachar & Notificar WhatsApp'}</span>
-                    </button>
+                    {/* Action buttons */}
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setCancellingDeliveryModal({ session, reason: '', isSubmitting: false })}
+                        className="px-3.5 py-3.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-2xl font-black text-xs flex items-center justify-center gap-1 transition-all cursor-pointer shrink-0"
+                        title="Anular pedido y devolver stock"
+                      >
+                        <X size={14} />
+                        <span>Anular</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleAssignAndDispatch(session)}
+                        disabled={isDispatchingId === session.id}
+                        className="flex-1 py-3.5 bg-black hover:bg-slate-900 text-white rounded-2xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-md transition-all cursor-pointer disabled:opacity-50"
+                      >
+                        <Send size={15} className="text-amber-400" />
+                        <span>{isDispatchingId === session.id ? 'Despachando...' : 'Despachar & WhatsApp'}</span>
+                      </button>
+                    </div>
                   </div>
                 );
               })}
@@ -692,23 +791,42 @@ Buen viaje y conduce con precaución. Al entregar, confírmalo en tu panel móvi
                       </div>
                     </div>
 
-                    {/* Quick Manual Complete if driver cannot access app */}
-                    <button
-                      onClick={async () => {
-                        if (confirm(`¿Marcar pedido #${orderNum} como entregado manualmente?`)) {
-                          await updateDoc(doc(db, 'sessions', session.id), {
-                            deliveryStatus: 'delivered',
-                            deliveryDeliveredAt: new Date().toISOString(),
-                            status: 'completed'
+                    {/* Actions */}
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setCancellingDeliveryModal({ session, reason: '', isSubmitting: false })}
+                        className="px-3.5 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl font-bold text-xs flex items-center justify-center gap-1 cursor-pointer transition-colors shrink-0"
+                        title="Anular pedido y devolver stock"
+                      >
+                        <X size={14} />
+                        <span>Anular</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmModal({
+                            title: 'Confirmar Entrega Manual',
+                            message: `¿Marcar pedido #${orderNum} como entregado manualmente en caja?`,
+                            confirmLabel: 'Sí, Marcar Entregado',
+                            tone: 'primary',
+                            onConfirm: async () => {
+                              await updateDoc(doc(db, 'sessions', session.id), {
+                                deliveryStatus: 'delivered',
+                                deliveryDeliveredAt: new Date().toISOString(),
+                                status: 'completed'
+                              });
+                              playSuccessSound();
+                              showToast(`Pedido #${orderNum} marcado como entregado.`, 'success');
+                            }
                           });
-                          playSuccessSound();
-                        }
-                      }}
-                      className="w-full py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-xs flex items-center justify-center gap-2 cursor-pointer transition-colors"
-                    >
-                      <CheckCircle2 size={14} className="text-emerald-600" />
-                      <span>Confirmar Entrega Manualmente en Caja</span>
-                    </button>
+                        }}
+                        className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-xs flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                      >
+                        <CheckCircle2 size={14} className="text-emerald-600" />
+                        <span>Confirmar Entrega Manual</span>
+                      </button>
+                    </div>
                   </div>
                 );
               })}
@@ -860,6 +978,128 @@ Buen viaje y conduce con precaución. Al entregar, confírmalo en tu panel móvi
               ))
             )}
           </div>
+        </div>
+      )}
+      {cancellingDeliveryModal && (
+        <div
+          className="fixed inset-0 z-[130] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => !cancellingDeliveryModal.isSubmitting && setCancellingDeliveryModal(null)}
+        >
+          <div
+            className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full p-6 space-y-4"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h4 className="text-base font-black text-slate-900">
+                  Anular Pedido #{cancellingDeliveryModal.session.orderNumber || cancellingDeliveryModal.session.id.slice(-4).toUpperCase()}
+                </h4>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Se cancelará el despacho y se devolverán automáticamente los insumos al inventario (Kardex).
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={cancellingDeliveryModal.isSubmitting}
+                onClick={() => setCancellingDeliveryModal(null)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-400 cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div>
+              <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500 mb-1.5">
+                Motivo de la anulación *
+              </label>
+              <textarea
+                rows={3}
+                value={cancellingDeliveryModal.reason}
+                onChange={e =>
+                  setCancellingDeliveryModal(prev => (prev ? { ...prev, reason: e.target.value } : null))
+                }
+                placeholder="Ej. Cliente canceló el pedido, error de dirección..."
+                className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium outline-none focus:border-rose-500"
+              />
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={cancellingDeliveryModal.isSubmitting}
+                onClick={() => setCancellingDeliveryModal(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                Volver
+              </button>
+              <button
+                type="button"
+                disabled={cancellingDeliveryModal.isSubmitting}
+                onClick={executeCancelDelivery}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black cursor-pointer disabled:opacity-50"
+              >
+                {cancellingDeliveryModal.isSubmitting ? 'Anulando...' : 'Confirmar Anulación'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirmModal && (
+        <div
+          className="fixed inset-0 z-[130] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setConfirmModal(null)}
+        >
+          <div
+            className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full p-6 space-y-4"
+            onClick={e => e.stopPropagation()}
+          >
+            <div>
+              <h4 className="text-base font-black text-slate-900">{confirmModal.title}</h4>
+              <p className="text-xs text-slate-600 mt-1 leading-relaxed">{confirmModal.message}</p>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setConfirmModal(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const fn = confirmModal.onConfirm;
+                  setConfirmModal(null);
+                  await fn();
+                }}
+                className={`px-4 py-2 rounded-xl text-white text-xs font-black cursor-pointer ${
+                  confirmModal.tone === 'danger'
+                    ? 'bg-rose-600 hover:bg-rose-700'
+                    : 'bg-emerald-600 hover:bg-emerald-700'
+                }`}
+              >
+                {confirmModal.confirmLabel}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {toastMsg && (
+        <div
+          className={`fixed bottom-6 right-6 z-[140] px-4 py-3 rounded-2xl shadow-xl border text-xs font-bold flex items-center gap-2 ${
+            toastMsg.type === 'error'
+              ? 'bg-rose-900 text-white border-rose-700'
+              : toastMsg.type === 'info'
+                ? 'bg-indigo-900 text-white border-indigo-700'
+                : 'bg-slate-900 text-white border-slate-700'
+          }`}
+        >
+          {toastMsg.type === 'error' ? (
+            <AlertCircle size={15} className="text-rose-300" />
+          ) : (
+            <CheckCircle2 size={15} className="text-emerald-400" />
+          )}
+          <span>{toastMsg.text}</span>
         </div>
       )}
     </div>

@@ -132,6 +132,8 @@ export interface SeniatFiscalKpiSummary {
   igtfUSD: number;
   retencionesBs: number;
   retencionesUSD: number;
+  ivaNetoAPagarBs?: number;
+  ivaNetoAPagarUSD?: number;
 }
 
 interface SeniatFiscalModuleProps {
@@ -1341,9 +1343,11 @@ export default function SeniatFiscalModule({
       igtfBs: forma30.casilla70,
       igtfUSD: forma30.casilla70 / safeRate,
       retencionesBs,
-      retencionesUSD: retencionesBs / safeRate
+      retencionesUSD: retencionesBs / safeRate,
+      ivaNetoAPagarBs: forma30.ivaNetoAPagar,
+      ivaNetoAPagarUSD: forma30.ivaNetoAPagar / safeRate
     });
-  }, [onFiscalSummaryChange, companyInfo.periodLabel, forma30.casilla42, forma30.casilla51, forma30.casilla70, allPurchaseRows, safeRate]);
+  }, [onFiscalSummaryChange, companyInfo.periodLabel, forma30.casilla42, forma30.casilla51, forma30.casilla70, forma30.ivaNetoAPagar, allPurchaseRows, safeRate]);
 
   const handleCopyForma30 = async () => {
     const text = [
@@ -1843,6 +1847,7 @@ export default function SeniatFiscalModule({
         const outConsumptionUnits = inUnits > 0 ? Number((inUnits * 0.72).toFixed(2)) : 0;
         const initialUnits = Math.max(0, Number((finalUnits - inUnits + outConsumptionUnits + wasteUnits).toFixed(2)));
 
+        const round2 = (v: number) => Math.round(v * 100) / 100;
         return {
           id: item.id,
           code: `INV-${String(idx + 1).padStart(4, '0')}`,
@@ -1854,18 +1859,19 @@ export default function SeniatFiscalModule({
           wasteUnits,
           finalUnits,
           unitCostBs,
-          initialValueBs: initialUnits * unitCostBs,
-          inValueBs: inUnits * unitCostBs,
-          outValueBs: outConsumptionUnits * unitCostBs,
-          wasteValueBs: wasteUnits * unitCostBs,
-          finalValueBs: finalUnits * unitCostBs
+          initialValueBs: round2(initialUnits * unitCostBs),
+          inValueBs: round2(inUnits * unitCostBs),
+          outValueBs: round2(outConsumptionUnits * unitCostBs),
+          wasteValueBs: round2(wasteUnits * unitCostBs),
+          finalValueBs: round2(finalUnits * unitCostBs)
         };
       })
       .sort((a, b) => b.finalValueBs - a.finalValueBs);
   }, [inventoryItems, inventoryWastes, manualEntries, safeRate, selectedPeriod, showAllPeriods]);
 
   const art177Totals = useMemo(() => {
-    return art177Rows.reduce(
+    const round2 = (v: number) => Math.round(v * 100) / 100;
+    const raw = art177Rows.reduce(
       (acc, r) => {
         acc.initial += r.initialValueBs;
         acc.in += r.inValueBs;
@@ -1876,6 +1882,13 @@ export default function SeniatFiscalModule({
       },
       { initial: 0, in: 0, out: 0, waste: 0, final: 0 }
     );
+    return {
+      initial: round2(raw.initial),
+      in: round2(raw.in),
+      out: round2(raw.out),
+      waste: round2(raw.waste),
+      final: round2(raw.final)
+    };
   }, [art177Rows]);
 
   // =====================================================================
@@ -2725,21 +2738,21 @@ export default function SeniatFiscalModule({
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
-                    <th className="px-2.5 py-3">#</th>
-                    <th className="px-2.5 py-3">Fecha</th>
-                    <th className="px-2.5 py-3">RIF/C.I.</th>
-                    <th className="px-2.5 py-3">Razón Social</th>
-                    <th className="px-2.5 py-3">Doc</th>
-                    <th className="px-2.5 py-3">N° Factura</th>
-                    <th className="px-2.5 py-3">N° Control</th>
-                    <th className="px-2.5 py-3 text-right">Total Ventas (Bs)</th>
-                    <th className="px-2.5 py-3 text-right">Exento (Bs)</th>
-                    <th className="px-2.5 py-3 text-right">Base Imp. (Bs)</th>
-                    <th className="px-2.5 py-3 text-right">%</th>
-                    <th className="px-2.5 py-3 text-right">IVA (Bs)</th>
-                    <th className="px-2.5 py-3 text-right">IGTF 3% (Bs)</th>
-                    <th className="px-2.5 py-3 text-right">IVA Ret. (Bs)</th>
-                    <th className="px-2.5 py-3 text-right sticky right-0 bg-slate-50 shadow-[-6px_0_12px_-6px_rgba(15,23,42,0.08)]">Acciones</th>
+                    <th className="px-2 py-2.5 whitespace-nowrap">#</th>
+                    <th className="px-2 py-2.5 whitespace-nowrap">Fecha</th>
+                    <th className="px-2 py-2.5 whitespace-nowrap">RIF/C.I.</th>
+                    <th className="px-2 py-2.5 whitespace-nowrap">Razón Social</th>
+                    <th className="px-2 py-2.5 whitespace-nowrap">Doc</th>
+                    <th className="px-2 py-2.5 whitespace-nowrap">N° Factura</th>
+                    <th className="px-2 py-2.5 whitespace-nowrap">N° Control</th>
+                    <th className="px-2 py-2.5 text-right whitespace-nowrap">Total Ventas (Bs)</th>
+                    <th className="px-2 py-2.5 text-right whitespace-nowrap">Exento (Bs)</th>
+                    <th className="px-2 py-2.5 text-right whitespace-nowrap">Base Imp. (Bs)</th>
+                    <th className="px-2 py-2.5 text-right whitespace-nowrap">%</th>
+                    <th className="px-2 py-2.5 text-right whitespace-nowrap">IVA (Bs)</th>
+                    <th className="px-2 py-2.5 text-right whitespace-nowrap">IGTF 3% (Bs)</th>
+                    <th className="px-2 py-2.5 text-right whitespace-nowrap">IVA Ret. (Bs)</th>
+                    <th className="px-2 py-2.5 text-right whitespace-nowrap bg-slate-50">Acciones</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -2803,16 +2816,16 @@ export default function SeniatFiscalModule({
                         <td className="p-3 text-right font-bold text-slate-500">
                           {row.aliquotPercent}%
                         </td>
-                        <td className="p-3 text-right font-mono font-bold text-rose-600 whitespace-nowrap">
+                        <td className="px-2 py-2.5 text-right font-mono font-bold text-rose-600 whitespace-nowrap">
                           Bs. {formatBsPlain(sign * Math.abs(row.ivaBs))}
                         </td>
-                        <td className="p-3 text-right font-mono text-indigo-600 whitespace-nowrap">
+                        <td className="px-2 py-2.5 text-right font-mono text-indigo-600 whitespace-nowrap">
                           Bs. {formatBsPlain(sign * Math.abs(row.igtfBs))}
                         </td>
-                        <td className="p-3 text-right font-mono text-emerald-700 whitespace-nowrap">
+                        <td className="px-2 py-2.5 text-right font-mono text-emerald-700 whitespace-nowrap">
                           Bs. {formatBsPlain(sign * Math.abs(row.ivaRetenidoClienteBs))}
                         </td>
-                        <td className="px-2.5 py-3 text-right whitespace-nowrap sticky right-0 bg-white shadow-[-6px_0_12px_-6px_rgba(15,23,42,0.08)]">
+                        <td className="px-2 py-2.5 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1">
                             {!row.isGroupedSummary && (
                               <button
@@ -3091,7 +3104,7 @@ export default function SeniatFiscalModule({
                 className="px-4 py-2 btn-brand rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
               >
                 <Plus size={14} />
-                <span>+ Registrar Factura de Compra con RIF</span>
+                <span>Registrar Factura de Compra con RIF</span>
               </button>
               <button
                 type="button"
@@ -3537,21 +3550,21 @@ export default function SeniatFiscalModule({
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
-                  <th className="px-2.5 py-3">#</th>
-                  <th className="px-2.5 py-3">Fecha</th>
-                  <th className="px-2.5 py-3">RIF Proveedor</th>
-                  <th className="px-2.5 py-3">Razón Social</th>
-                  <th className="px-2.5 py-3">Tipo</th>
-                  <th className="px-2.5 py-3">N° Factura</th>
-                  <th className="px-2.5 py-3">N° Control</th>
-                  <th className="px-2.5 py-3 text-right">Total Compra (Bs)</th>
-                  <th className="px-2.5 py-3 text-right">Exento (Bs)</th>
-                  <th className="px-2.5 py-3 text-right">Base Imp. (Bs)</th>
-                  <th className="px-2.5 py-3 text-right">%</th>
-                  <th className="px-2.5 py-3 text-right">IVA Créd. (Bs)</th>
-                  <th className="px-2.5 py-3 text-right">% Ret.</th>
-                  <th className="px-2.5 py-3 text-right">IVA Ret. (Bs)</th>
-                  <th className="px-2.5 py-3 text-right sticky right-0 bg-slate-50 shadow-[-6px_0_12px_-6px_rgba(15,23,42,0.08)]">Editar</th>
+                  <th className="px-2 py-2.5 whitespace-nowrap">#</th>
+                  <th className="px-2 py-2.5 whitespace-nowrap">Fecha</th>
+                  <th className="px-2 py-2.5 whitespace-nowrap">RIF Proveedor</th>
+                  <th className="px-2 py-2.5 whitespace-nowrap">Razón Social</th>
+                  <th className="px-2 py-2.5 whitespace-nowrap">Tipo</th>
+                  <th className="px-2 py-2.5 whitespace-nowrap">N° Factura</th>
+                  <th className="px-2 py-2.5 whitespace-nowrap">N° Control</th>
+                  <th className="px-2 py-2.5 text-right whitespace-nowrap">Total Compra (Bs)</th>
+                  <th className="px-2 py-2.5 text-right whitespace-nowrap">Exento (Bs)</th>
+                  <th className="px-2 py-2.5 text-right whitespace-nowrap">Base Imp. (Bs)</th>
+                  <th className="px-2 py-2.5 text-right whitespace-nowrap">%</th>
+                  <th className="px-2 py-2.5 text-right whitespace-nowrap">IVA Créd. (Bs)</th>
+                  <th className="px-2 py-2.5 text-right whitespace-nowrap">% Ret.</th>
+                  <th className="px-2 py-2.5 text-right whitespace-nowrap">IVA Ret. (Bs)</th>
+                  <th className="px-2 py-2.5 text-right whitespace-nowrap bg-slate-50">Editar</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -3594,11 +3607,11 @@ export default function SeniatFiscalModule({
                       <td className="p-3 text-right font-mono font-bold text-emerald-700 whitespace-nowrap">
                         Bs. {formatBsPlain(sign * Math.abs(p.ivaCreditoBs))}
                       </td>
-                      <td className="p-3 text-right font-bold text-indigo-600">{p.ivaRetentionPercent}%</td>
-                      <td className="p-3 text-right font-mono font-bold text-indigo-700 whitespace-nowrap">
+                      <td className="px-2 py-2.5 text-right font-bold text-indigo-600 whitespace-nowrap">{p.ivaRetentionPercent}%</td>
+                      <td className="px-2 py-2.5 text-right font-mono font-bold text-indigo-700 whitespace-nowrap">
                         Bs. {formatBsPlain(sign * Math.abs(p.ivaRetenidoBs))}
                       </td>
-                      <td className="px-2.5 py-3 text-right sticky right-0 bg-white shadow-[-6px_0_12px_-6px_rgba(15,23,42,0.08)]">
+                      <td className="px-2 py-2.5 text-right whitespace-nowrap">
                         <button
                           type="button"
                           onClick={() => setEditingPurchaseRow({ ...p })}

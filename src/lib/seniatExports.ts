@@ -254,7 +254,8 @@ export function generateRetentionVoucherNumber(periodYYYYMM: string, sequence: n
 }
 
 export function formatBsPlain(val: number): string {
-  const num = Number.isFinite(val) ? val : 0;
+  const raw = Number.isFinite(val) ? val : 0;
+  const num = Math.abs(raw) < 0.005 ? 0 : raw;
   return num.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 

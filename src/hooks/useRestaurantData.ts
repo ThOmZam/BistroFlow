@@ -180,13 +180,19 @@ export function useRestaurantData() {
   const [flashDeals, setFlashDeals] = useState<FlashDeal[]>([]);
   const [activeSessions, setActiveSessions] = useState<Session[]>([]);
   const [financeAccounts, setFinanceAccounts] = useState<FinanceAccount[]>([]);
-  const [exchangeRate, setExchangeRate] = useState<number>(874.73); // Default Bs/divisa
+  const [exchangeRate, setExchangeRate] = useState<number>(() => {
+    const saved = Number(localStorage.getItem('resto_exchange_rate'));
+    return Number.isFinite(saved) && saved > 0 ? saved : 874.73;
+  });
   const [copRate, setCopRate] = useState<number>(() => {
     const saved = Number(localStorage.getItem('resto_cop_rate'));
     return saved > 0 ? saved : 4000;
   });
   const [settings, setSettings] = useState({
-    exchangeRate: 874.73,
+    exchangeRate: (() => {
+      const saved = Number(localStorage.getItem('resto_exchange_rate'));
+      return Number.isFinite(saved) && saved > 0 ? saved : 874.73;
+    })(),
     copRate: 4000,
     pagoMovilBanco: 'Banesco',
     pagoMovilPhone: '0412-1234567',
@@ -315,6 +321,11 @@ export function useRestaurantData() {
           rate = Number(data.currencyRates[activeCurr].rate);
         }
         setExchangeRate(rate);
+        try {
+          localStorage.setItem('resto_exchange_rate', String(rate));
+        } catch {
+          // ignore storage quota errors
+        }
         const parsedCopRate = data.copRate !== undefined && Number(data.copRate) > 0 ? Number(data.copRate) : 4000;
         setCopRate(parsedCopRate);
         setSettings({

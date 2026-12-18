@@ -3208,7 +3208,7 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                     <div className="my-2">
                       <div className="flex items-baseline gap-1">
                         <span className="text-[11px] font-extrabold opacity-70 uppercase tracking-widest">MESA</span>
-                        <span className="text-2xl font-black tracking-tight">
+                        <span className="text-2xl font-black tracking-tight uppercase">
                           {stripMesaPrefix(table.number).padStart(2, '0')}
                         </span>
                       </div>
@@ -3296,11 +3296,16 @@ export default function WaiterView({ currentUser }: { currentUser?: any }) {
                         className="bg-white border-2 border-amber-400 rounded-2xl p-3.5 shadow-sm hover:shadow-md transition-all flex flex-col justify-between text-left cursor-pointer group relative overflow-hidden"
                       >
                         <div className="flex items-center justify-between gap-2 mb-2">
-                          <span className="bg-amber-100 text-amber-900 text-[10px] font-black uppercase px-2.5 py-0.5 rounded-lg flex items-center gap-1">
-                            <ShoppingBag size={11} /> LLEVAR / DELIVERY
-                          </span>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="bg-amber-100 text-amber-900 text-[10px] font-black uppercase px-2 py-0.5 rounded-lg flex items-center gap-1 shrink-0">
+                              <ShoppingBag size={11} /> {session.deliveryType === 'pickup' ? 'LLEVAR' : 'DELIVERY'}
+                            </span>
+                            <span className="font-mono text-[10px] font-black text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded-md border border-slate-200 shrink-0">
+                              #{session.orderNumber || session.id.slice(-4).toUpperCase()}
+                            </span>
+                          </div>
                           {durationMinutes !== null && (
-                            <span className="text-[10px] font-extrabold text-slate-400 flex items-center gap-1">
+                            <span className="text-[10px] font-extrabold text-slate-400 flex items-center gap-1 shrink-0">
                               <Clock size={10} /> {durationMinutes}m
                             </span>
                           )}

@@ -277,16 +277,42 @@ export default function CashFlowCalendarModule({
     let retencionesProveedoresUsd = 0;
     let taxesAlreadyPaidUsd = 0;
 
+    const recordedBillIds = new Set(
+      allEntries
+        .filter(e => e.type === 'expense' && e.supplierBillId)
+        .map(e => e.supplierBillId)
+    );
+
+    const calcIgtfUsd = (e: any): number => {
+      if (e.igtfAmount !== undefined && e.igtfAmount !== null) {
+        return Math.max(0, Number(e.igtfAmount));
+      }
+      const m = (e.paymentMethod || '').toLowerCase();
+      const isForeignCash = (m === 'cash' || m === 'divisa' || m === 'efectivo_usd' || m === 'efectivo_eur') && e.currency !== 'VES';
+      return isForeignCash && Number(e.amount || 0) > 0 ? Number(e.amount || 0) * 0.03 : 0;
+    };
+
     allEntries.forEach(e => {
       const eMonth = toIsoDate(e.timestamp).slice(0, 7);
       if (eMonth !== monthYM) return;
+
+      const isSalesReversal = Boolean(
+        e.type === 'expense' &&
+        e.isFiscal &&
+        e.fiscalDocType === '03' &&
+        (e.reversedTransactionId || (e.reversedEntryId && e.reversedEntryId.startsWith('sale-')))
+      );
+
       if (e.type === 'income' && e.isFiscal) {
+        if (e.category === 'Abono / Saldo a Favor Cliente') return;
+        if (e.isExpenseReversal || e.isWasteReversal) return;
         const rate = e.taxRate ?? 16;
         debitoUsd += Number(e.amount || 0) * (rate / (100 + rate));
-        if (e.igtfAmount) igtfUsd += Number(e.igtfAmount || 0);
-        else if (e.paymentMethod === 'cash' || e.paymentMethod === 'divisa') {
-          igtfUsd += Number(e.amount || 0) * 0.03;
-        }
+        igtfUsd += calcIgtfUsd(e);
+      } else if (isSalesReversal) {
+        const rate = e.taxRate ?? 16;
+        debitoUsd -= Number(e.amount || 0) * (rate / (100 + rate));
+        igtfUsd -= calcIgtfUsd(e);
       } else if (e.type === 'expense') {
         if (e.isFiscal) {
           const rate = e.taxRate ?? 16;
@@ -304,15 +330,34 @@ export default function CashFlowCalendarModule({
       }
     });
 
+    // Include pending fiscal supplierBills matching SeniatFiscalModule Libro de Compras
+    (supplierBills || [])
+      .filter(b => b && b.isFiscal && b.status === 'pending' && Number(b.amount || 0) > 0 && !(b.id && recordedBillIds.has(b.id)))
+      .forEach(b => {
+        const bMonth = toIsoDate(b.timestamp || b.dueDate).slice(0, 7);
+        if (bMonth !== monthYM) return;
+        const rate = Number(b.taxRate ?? 16);
+        if (rate > 0) {
+          creditoUsd += Number(b.amount || 0) * (rate / (100 + rate));
+        }
+      });
+
+    debitoUsd = Math.max(0, debitoUsd);
+    igtfUsd = Math.max(0, igtfUsd);
+
     // Factor in manual NC/ND adjustments for the month
     seniatAdjustments.forEach(adj => {
       if ((adj.period || toIsoDate(adj.date).slice(0, 7)) !== monthYM) return;
       if (adj.kind === 'nota_credito') {
         debitoUsd -= Number(adj.ivaBs || 0) / safeRate;
+        igtfUsd -= Number(adj.igtfBs || 0) / safeRate;
       } else if (adj.kind === 'nota_debito') {
         debitoUsd += Number(adj.ivaBs || 0) / safeRate;
+        igtfUsd += Number(adj.igtfBs || 0) / safeRate;
       }
     });
+    debitoUsd = Math.max(0, debitoUsd);
+    igtfUsd = Math.max(0, igtfUsd);
 
     const excessPrevUsd = Number(fiscalSettings?.excessCreditByPeriod?.[monthYM] || 0) / safeRate;
     const ivaNetUsd = Math.max(0, debitoUsd - creditoUsd - excessPrevUsd);
@@ -373,7 +418,7 @@ export default function CashFlowCalendarModule({
         dateIso: firstQuincenaDate,
         kind: 'seniat',
         direction: 'out',
-        title: `SENIAT 1ra Quincena (IVA / Retenciones / IGTF)`,
+        title: `SENIAT 1ra Quinc. · IVA / IGTF`,
         subtitle: `Vencimiento Terminal RIF ${digit} (${companyRif})`,
         invoiceOrRef: `SENIAT-1Q-${monthYM}`,
         amountUsd: halfTax,
@@ -389,7 +434,7 @@ export default function CashFlowCalendarModule({
         dateIso: secondQuincenaDate,
         kind: 'seniat',
         direction: 'out',
-        title: `SENIAT 2da Quincena (IVA / Retenciones / IGTF)`,
+        title: `SENIAT 2da Quinc. · IVA / IGTF`,
         subtitle: `Vencimiento Terminal RIF ${digit} (${companyRif})`,
         invoiceOrRef: `SENIAT-2Q-${monthYM}`,
         amountUsd: Math.max(0, Number((totalMonthTaxUsd - halfTax).toFixed(2))),
@@ -1863,7 +1908,7 @@ export default function CashFlowCalendarModule({
           onClick={closePdfPreview}
         >
           <div
-            className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden"
+            className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-6xl w-full max-h-[90vh] flex flex-col overflow-hidden"
             onClick={e => e.stopPropagation()}
           >
             <div className="p-5 bg-slate-900 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1926,16 +1971,16 @@ export default function CashFlowCalendarModule({
               </div>
 
               <div className="overflow-x-auto border border-slate-200 rounded-2xl">
-                <table className="w-full text-left border-collapse text-xs">
+                <table className="w-full min-w-[720px] text-left border-collapse text-xs">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
-                      <th className="p-3">Fecha</th>
+                      <th className="p-3 whitespace-nowrap">Fecha</th>
                       <th className="p-3">Concepto</th>
-                      <th className="p-3">Tipo</th>
-                      <th className="p-3">Cuenta</th>
-                      <th className="p-3 text-right">Entrada (+)</th>
-                      <th className="p-3 text-right">Salida (-)</th>
-                      <th className="p-3 text-right">Saldo Proy.</th>
+                      <th className="p-3 whitespace-nowrap">Tipo</th>
+                      <th className="p-3 whitespace-nowrap">Cuenta</th>
+                      <th className="p-3 text-right whitespace-nowrap">Entrada (+)</th>
+                      <th className="p-3 text-right whitespace-nowrap">Salida (-)</th>
+                      <th className="p-3 text-right whitespace-nowrap">Saldo Proy.</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
