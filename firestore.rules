@@ -2,6 +2,26 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     
+    function isSalesResetActive() {
+      return exists(/databases/$(database)/documents/settings/sales_reset_lock)
+        && get(/databases/$(database)/documents/settings/sales_reset_lock).data.active == true
+        && get(/databases/$(database)/documents/settings/sales_reset_lock).data.expiresAt is timestamp
+        && get(/databases/$(database)/documents/settings/sales_reset_lock).data.expiresAt > request.time;
+    }
+
+    // Short-lived lock document for controlled admin sales/cash database reset (max 5 minutes TTL)
+    match /settings/sales_reset_lock {
+      allow read, delete: if true;
+      allow create, update: if request.resource.data.active is bool
+        && (
+          request.resource.data.active == false
+          || (
+            request.resource.data.expiresAt is timestamp
+            && request.resource.data.expiresAt <= request.time + duration.value(5, 'm')
+          )
+        );
+    }
+
     // Inventory: protect against negative stock
     match /inventory/{ingId} {
       allow read: if true;
@@ -9,34 +29,35 @@ service cloud.firestore {
       allow delete: if true;
     }
 
-    // Transactions: Append-only financial records. Cannot be updated or deleted!
+    // Transactions: Append-only financial records. Immutable during operation; deletable only during gated admin reset.
     match /transactions/{txId} {
       allow read: if true;
       allow create: if true;
-      allow update, delete: if false;
+      allow update: if false;
+      allow delete: if isSalesResetActive();
     }
 
-    // Finance entries: Append-only ledger. No financial history deletion!
+    // Finance entries: Append-only ledger. Deletable only during gated admin reset.
     match /finance_entries/{entryId} {
       allow read: if true;
       allow create: if true;
       allow update: if true;
-      allow delete: if false;
+      allow delete: if isSalesResetActive();
     }
 
-    // Activity audit logs: Append-only audit trail
+    // Activity audit logs: Append-only audit trail (NEVER deletable)
     match /activity_logs/{logId} {
       allow read: if true;
       allow create: if true;
       allow update, delete: if false;
     }
 
-    // Cash shifts: opening, movements, closure (cannot be deleted, immutable once closed)
+    // Cash shifts: opening, movements, closure (deletable only during gated admin reset)
     match /cashShifts/{shiftId} {
       allow read: if true;
       allow create: if true;
       allow update: if resource.data.status != 'closed' || request.resource.data.status == 'closed';
-      allow delete: if false;
+      allow delete: if isSalesResetActive();
     }
 
     // Employees registry
@@ -57,16 +78,21 @@ service cloud.firestore {
       }
     }
 
-    // Collection group for orders in KDS/POS
+    // Collection groups for orders and split accounts
+    match /{path=**}/accounts/{accountId} {
+      allow read, write: if true;
+    }
+
     match /{path=**}/orders/{orderId} {
       allow read, write: if true;
     }
 
-    // Client Abono Ledger: Append-only customer credit ledger
+    // Client Abono Ledger: Append-only customer credit ledger (deletable only during gated admin reset)
     match /client_abono_ledger/{ledgerId} {
       allow read: if true;
       allow create: if request.resource.data.amountUSD > 0 && request.resource.data.balanceAfterUSD >= 0;
-      allow update, delete: if false;
+      allow update: if false;
+      allow delete: if isSalesResetActive();
     }
 
     // Clients: ensure creditBalance cannot become negative

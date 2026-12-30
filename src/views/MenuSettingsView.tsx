@@ -3264,7 +3264,7 @@ export default function MenuSettingsView({ currentUser }: { currentUser?: any })
       )}
 
       {activeTab === 'database' && (
-        <FirebaseDatabaseSettings brandColor={brandColor} />
+        <FirebaseDatabaseSettings brandColor={brandColor} currentUser={currentUser} />
       )}
         </>
       )}

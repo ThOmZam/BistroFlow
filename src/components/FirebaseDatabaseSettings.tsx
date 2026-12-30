@@ -17,6 +17,12 @@ import {
   ClipboardPaste,
   ShieldCheck,
   ExternalLink,
+  Trash2,
+  Lock,
+  Package,
+  X,
+  Loader2,
+  ShieldAlert,
 } from 'lucide-react';
 import {
   activeFirebaseConfig,
@@ -32,6 +38,15 @@ import {
   testFirebaseConnection,
   type FirebaseRuntimeConfig,
 } from '../lib/firebase';
+import {
+  authorizeAdminSalesReset,
+  executeSalesAndCashReset,
+  getSalesResetPreviewCounts,
+  type SalesResetOptions,
+  type SalesResetPreviewCounts,
+  type SalesResetProgress,
+  type SalesResetResult,
+} from '../lib/salesResetService';
 import { playClickSound, playErrorSound, playSuccessSound } from '../lib/audio';
 
 interface TestResult {
@@ -41,7 +56,13 @@ interface TestResult {
   details?: string;
 }
 
-export default function FirebaseDatabaseSettings({ brandColor = '#2563eb' }: { brandColor?: string }) {
+export default function FirebaseDatabaseSettings({
+  brandColor = '#2563eb',
+  currentUser,
+}: {
+  brandColor?: string;
+  currentUser?: { id?: string; name?: string; email?: string; role?: string } | null;
+}) {
   const [form, setForm] = useState<FirebaseRuntimeConfig>({ ...activeFirebaseConfig });
   const [showApiKey, setShowApiKey] = useState(false);
   const [rawSnippet, setRawSnippet] = useState('');
@@ -54,6 +75,99 @@ export default function FirebaseDatabaseSettings({ brandColor = '#2563eb' }: { b
   const [copiedMode, setCopiedMode] = useState<'env' | 'json' | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [saveMessage, setSaveMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  // Operational Sales & Cash Reset State (Admin-only, strictly preserves Inventory/Menu/Settings)
+  const isAdmin = String(currentUser?.role || '').toLowerCase() === 'admin';
+  const [resetOptions, setResetOptions] = useState<SalesResetOptions>({
+    resetClientBalances: true,
+    resetAccountInitialBalances: true,
+    clearFeedback: true,
+    clearClientsDirectory: false,
+  });
+  const [isResetModalOpen, setIsResetModalOpen] = useState(false);
+  const [isLoadingCounts, setIsLoadingCounts] = useState(false);
+  const [previewCounts, setPreviewCounts] = useState<SalesResetPreviewCounts | null>(null);
+  const [resetConfirmPhrase, setResetConfirmPhrase] = useState('');
+  const [resetAdminEmail, setResetAdminEmail] = useState(currentUser?.email || '');
+  const [resetAdminPin, setResetAdminPin] = useState('');
+  const [resetAuthError, setResetAuthError] = useState<string | null>(null);
+  const [isRunningSalesReset, setIsRunningSalesReset] = useState(false);
+  const [resetProgress, setResetProgress] = useState<SalesResetProgress | null>(null);
+  const [resetResult, setResetResult] = useState<SalesResetResult | null>(null);
+
+  const handleOpenSalesResetModal = async () => {
+    if (!isAdmin) return;
+    playClickSound();
+    setResetConfirmPhrase('');
+    setResetAdminEmail(currentUser?.email || '');
+    setResetAdminPin('');
+    setResetAuthError(null);
+    setResetProgress(null);
+    setResetResult(null);
+    setIsResetModalOpen(true);
+    setIsLoadingCounts(true);
+    try {
+      const counts = await getSalesResetPreviewCounts();
+      setPreviewCounts(counts);
+    } catch {
+      setPreviewCounts(null);
+    } finally {
+      setIsLoadingCounts(false);
+    }
+  };
+
+  const handleConfirmSalesReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAdmin || isRunningSalesReset) return;
+    setResetAuthError(null);
+
+    if (resetConfirmPhrase.trim().toUpperCase() !== 'REINICIAR VENTAS') {
+      playErrorSound();
+      setResetAuthError('Escribe exactamente REINICIAR VENTAS para confirmar.');
+      return;
+    }
+    if (!resetAdminEmail.trim() || resetAdminPin.trim().length < 4) {
+      playErrorSound();
+      setResetAuthError('Ingresa tu correo y PIN de administrador para autorizar.');
+      return;
+    }
+
+    setIsRunningSalesReset(true);
+    try {
+      const authRes = await authorizeAdminSalesReset({
+        email: resetAdminEmail,
+        pin: resetAdminPin,
+        confirmationPhrase: resetConfirmPhrase,
+      });
+
+      if (!authRes.ok || !authRes.authorizedBy || !authRes.resetId) {
+        playErrorSound();
+        setResetAuthError(authRes.error || 'No se pudo verificar la autorización de administrador.');
+        setIsRunningSalesReset(false);
+        return;
+      }
+
+      const result = await executeSalesAndCashReset({
+        resetId: authRes.resetId,
+        authorizedBy: authRes.authorizedBy,
+        options: resetOptions,
+        onProgress: (prog) => setResetProgress(prog),
+      });
+
+      setResetResult(result);
+      setResetAdminPin('');
+      if (result.success) {
+        playSuccessSound();
+      } else {
+        playErrorSound();
+      }
+    } catch (err: any) {
+      playErrorSound();
+      setResetAuthError(err?.message || 'Ocurrió un error inesperado al reiniciar los datos.');
+    } finally {
+      setIsRunningSalesReset(false);
+    }
+  };
 
   const sourceMeta = {
     local_override: {
@@ -617,6 +731,451 @@ export default function FirebaseDatabaseSettings({ brandColor = '#2563eb' }: { b
           )}
         </div>
       </div>
+
+      {/* Operational Sales & Cash Reset Card (Admin-only — preserves Inventory, Menu & Settings) */}
+      {isAdmin && (
+        <div className="bg-white rounded-[32px] p-6 sm:p-8 shadow-sm border border-rose-200/80 space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-5 border-b border-rose-100">
+            <div className="flex items-start gap-3.5">
+              <div className="w-12 h-12 rounded-2xl bg-rose-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                <Trash2 size={21} />
+              </div>
+              <div>
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-extrabold uppercase tracking-wider mb-1.5">
+                  <ShieldAlert size={11} />
+                  <span>Zona Administrativa · Inicio desde Cero</span>
+                </div>
+                <h4 className="text-lg font-extrabold text-slate-900 tracking-tight">
+                  Reiniciar Ventas, Caja y Finanzas
+                </h4>
+                <p className="text-xs text-slate-500 mt-1 leading-relaxed max-w-2xl">
+                  Limpia todas las ventas, comandas, turnos de caja, movimientos contables y reportes fiscales para iniciar operaciones en cero — <strong className="text-emerald-700">sin tocar tu inventario, menú, recetas, mesas ni configuración</strong>.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Clear comparison: What gets cleared vs what stays intact */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="bg-rose-50/60 border border-rose-200/70 rounded-2xl p-4 space-y-2.5">
+              <div className="flex items-center gap-2 text-xs font-extrabold text-rose-900">
+                <Trash2 size={14} className="text-rose-600 shrink-0" />
+                <span>Se eliminará / pondrá en $0.00</span>
+              </div>
+              <ul className="space-y-1.5 text-[11px] text-rose-900/85 font-medium leading-snug">
+                <li>• Ventas, facturas y cobros registrados (<span className="font-mono">transactions</span>)</li>
+                <li>• Comandas, pedidos delivery/salón y subcuentas (<span className="font-mono">sessions, orders</span>)</li>
+                <li>• Turnos de caja, movimientos y arqueos Z (<span className="font-mono">cashShifts</span>)</li>
+                <li>• Libro Mayor, ingresos, egresos, CxP y transferencias (<span className="font-mono">finance_entries, supplier_bills, account_transfers</span>)</li>
+                <li>• Abonos de clientes y reportes fiscales SENIAT (<span className="font-mono">client_abono_ledger, seniat_*</span>)</li>
+                <li>• Mesas del salón liberadas a estado <strong>Disponible</strong></li>
+              </ul>
+            </div>
+
+            <div className="bg-emerald-50/60 border border-emerald-200/70 rounded-2xl p-4 space-y-2.5">
+              <div className="flex items-center gap-2 text-xs font-extrabold text-emerald-900">
+                <Package size={14} className="text-emerald-600 shrink-0" />
+                <span>Se conserva 100% intacto</span>
+              </div>
+              <ul className="space-y-1.5 text-[11px] text-emerald-900/85 font-medium leading-snug">
+                <li>• <strong>Todo el Inventario</strong>: stock actual, costos, kardex, producciones y mermas</li>
+                <li>• <strong>Menú completo</strong>: platos, precios, fotos, extras, combos y recetas</li>
+                <li>• <strong>Mesas y códigos QR</strong> configurados en el salón</li>
+                <li>• <strong>Personal y Nómina</strong>: empleados, PINs, horarios y asistencias</li>
+                <li>• <strong>Configuración</strong>: tasa BCV, métodos de pago, zonas delivery y marca</li>
+                <li>• <strong>Bitácora de Auditoría</strong> (se registrará quién ejecutó el reinicio)</li>
+              </ul>
+            </div>
+          </div>
+
+          {/* Optional Reset Switches */}
+          <div className="bg-slate-50 border border-slate-200/70 rounded-2xl p-4 space-y-3">
+            <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 block">
+              Opciones adicionales del reinicio
+            </span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <label className="flex items-start gap-2.5 p-2.5 rounded-xl bg-white border border-slate-200/80 cursor-pointer hover:border-slate-300 transition-colors">
+                <input
+                  type="checkbox"
+                  checked={resetOptions.resetClientBalances}
+                  disabled={resetOptions.clearClientsDirectory}
+                  onChange={(e) => setResetOptions(prev => ({ ...prev, resetClientBalances: e.target.checked }))}
+                  className="mt-0.5 accent-rose-600 cursor-pointer"
+                />
+                <span className="text-xs text-slate-700 leading-snug">
+                  <strong className="block text-slate-900">Reiniciar saldos de clientes CRM a $0.00</strong>
+                  <span className="text-[11px] text-slate-500">Limpia deudas (CxC) y saldos a favor conservando nombres y teléfonos.</span>
+                </span>
+              </label>
+
+              <label className="flex items-start gap-2.5 p-2.5 rounded-xl bg-white border border-slate-200/80 cursor-pointer hover:border-slate-300 transition-colors">
+                <input
+                  type="checkbox"
+                  checked={resetOptions.resetAccountInitialBalances}
+                  onChange={(e) => setResetOptions(prev => ({ ...prev, resetAccountInitialBalances: e.target.checked }))}
+                  className="mt-0.5 accent-rose-600 cursor-pointer"
+                />
+                <span className="text-xs text-slate-700 leading-snug">
+                  <strong className="block text-slate-900">Poner saldo inicial de cuentas en $0.00</strong>
+                  <span className="text-[11px] text-slate-500">Conserva tus bancos y cajas configurados, pero inicia sus saldos en cero.</span>
+                </span>
+              </label>
+
+              <label className="flex items-start gap-2.5 p-2.5 rounded-xl bg-white border border-slate-200/80 cursor-pointer hover:border-slate-300 transition-colors">
+                <input
+                  type="checkbox"
+                  checked={resetOptions.clearFeedback}
+                  onChange={(e) => setResetOptions(prev => ({ ...prev, clearFeedback: e.target.checked }))}
+                  className="mt-0.5 accent-rose-600 cursor-pointer"
+                />
+                <span className="text-xs text-slate-700 leading-snug">
+                  <strong className="block text-slate-900">Borrar reseñas / feedback de pedidos</strong>
+                  <span className="text-[11px] text-slate-500">Elimina calificaciones de comensales de pruebas o períodos anteriores.</span>
+                </span>
+              </label>
+
+              <label className="flex items-start gap-2.5 p-2.5 rounded-xl bg-white border border-slate-200/80 cursor-pointer hover:border-rose-300 transition-colors">
+                <input
+                  type="checkbox"
+                  checked={resetOptions.clearClientsDirectory}
+                  onChange={(e) =>
+                    setResetOptions(prev => ({
+                      ...prev,
+                      clearClientsDirectory: e.target.checked,
+                      resetClientBalances: e.target.checked ? true : prev.resetClientBalances,
+                    }))
+                  }
+                  className="mt-0.5 accent-rose-600 cursor-pointer"
+                />
+                <span className="text-xs text-slate-700 leading-snug">
+                  <strong className="block text-rose-800">Eliminar también directorio de clientes CRM</strong>
+                  <span className="text-[11px] text-slate-500">Opcional: borra por completo los perfiles de clientes registrados.</span>
+                </span>
+              </label>
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+            <div className="flex items-center gap-2 text-[11px] text-slate-500">
+              <Lock size={13} className="text-rose-500 shrink-0" />
+              <span>Requiere frase de confirmación y verificación de PIN de Administrador. Acción irreversible.</span>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleOpenSalesResetModal}
+              className="px-5 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 shadow-sm transition-all shrink-0 cursor-pointer"
+            >
+              <Trash2 size={14} />
+              <span>Reiniciar Ventas y Caja desde Cero</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Custom In-App Confirmation & Execution Modal */}
+      {isResetModalOpen && (
+        <div
+          className="fixed inset-0 z-[120] bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => {
+            if (!isRunningSalesReset) setIsResetModalOpen(false);
+          }}
+        >
+          <div
+            className="bg-white w-full max-w-lg rounded-3xl shadow-2xl border border-slate-200 overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div className="px-6 py-5 bg-rose-50 border-b border-rose-100 flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-rose-600 text-white flex items-center justify-center shrink-0">
+                  <ShieldAlert size={20} />
+                </div>
+                <div>
+                  <h4 className="text-base font-extrabold text-slate-900">
+                    Confirmar Reinicio de Ventas y Caja
+                  </h4>
+                  <p className="text-[11px] text-rose-800/80 font-mono mt-0.5 break-all">
+                    Proyecto: {activeFirebaseConfig.projectId} · DB: {activeFirebaseConfig.firestoreDatabaseId || '(default)'}
+                  </p>
+                </div>
+              </div>
+              {!isRunningSalesReset && (
+                <button
+                  type="button"
+                  onClick={() => setIsResetModalOpen(false)}
+                  className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-white/80 cursor-pointer"
+                  aria-label="Cerrar"
+                >
+                  <X size={18} />
+                </button>
+              )}
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-6 space-y-5 max-h-[78vh] overflow-y-auto">
+              {/* Result View */}
+              {resetResult ? (
+                <div className="space-y-4">
+                  <div
+                    className={`p-4 rounded-2xl border flex items-start gap-3 ${
+                      resetResult.success
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                        : 'bg-amber-50 border-amber-200 text-amber-900'
+                    }`}
+                  >
+                    {resetResult.success ? (
+                      <CheckCircle2 size={20} className="text-emerald-600 shrink-0 mt-0.5" />
+                    ) : (
+                      <AlertTriangle size={20} className="text-amber-600 shrink-0 mt-0.5" />
+                    )}
+                    <div className="text-xs space-y-1">
+                      <p className="font-extrabold">
+                        {resetResult.success
+                          ? '¡Reinicio completado con éxito!'
+                          : 'Reinicio completado parcialmente (reglas de seguridad activas)'}
+                      </p>
+                      <p className="leading-relaxed">
+                        Se eliminaron <strong>{resetResult.totalDeleted}</strong> registros operativos/financieros y se reiniciaron{' '}
+                        <strong>{resetResult.totalReset}</strong> entidades (mesas/saldos). Tu <strong>Inventario, Menú y Configuración</strong> quedaron intactos.
+                      </p>
+                    </div>
+                  </div>
+
+                  {resetResult.blockedCollections.length > 0 && (
+                    <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-900 space-y-1.5">
+                      <p className="font-extrabold">Colecciones bloqueadas por Reglas de Firestore:</p>
+                      <p className="font-mono text-[11px] bg-white/80 px-2.5 py-1.5 rounded-lg border border-rose-200">
+                        {resetResult.blockedCollections.join(', ')}
+                      </p>
+                      <p className="text-[11px] leading-relaxed">
+                        Estas colecciones estaban protegidas contra borrado en las reglas desplegadas anteriormente. Publica el archivo <span className="font-mono font-bold">firestore.rules</span> actualizado en Firebase Console y vuelve a ejecutar el reinicio para limpiar los registros restantes.
+                      </p>
+                    </div>
+                  )}
+
+                  <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-4 space-y-2">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 block">
+                      Detalle del Reinicio
+                    </span>
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                      <div className="flex justify-between bg-white px-3 py-2 rounded-xl border border-slate-100">
+                        <span className="text-slate-600">Ventas / Facturas</span>
+                        <span className="font-mono font-bold text-slate-900">{resetResult.deletedCounts.transactions || 0}</span>
+                      </div>
+                      <div className="flex justify-between bg-white px-3 py-2 rounded-xl border border-slate-100">
+                        <span className="text-slate-600">Comandas / Pedidos</span>
+                        <span className="font-mono font-bold text-slate-900">
+                          {(resetResult.deletedCounts.sessions || 0) + (resetResult.deletedCounts.orders || 0)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between bg-white px-3 py-2 rounded-xl border border-slate-100">
+                        <span className="text-slate-600">Turnos de Caja</span>
+                        <span className="font-mono font-bold text-slate-900">{resetResult.deletedCounts.cashShifts || 0}</span>
+                      </div>
+                      <div className="flex justify-between bg-white px-3 py-2 rounded-xl border border-slate-100">
+                        <span className="text-slate-600">Libro Mayor / Finanzas</span>
+                        <span className="font-mono font-bold text-slate-900">
+                          {(resetResult.deletedCounts.finance_entries || 0) +
+                            (resetResult.deletedCounts.supplier_bills || 0) +
+                            (resetResult.deletedCounts.account_transfers || 0)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between bg-white px-3 py-2 rounded-xl border border-slate-100">
+                        <span className="text-slate-600">Mesas Liberadas</span>
+                        <span className="font-mono font-bold text-emerald-700">{resetResult.resetCounts.tables || 0}</span>
+                      </div>
+                      <div className="flex justify-between bg-white px-3 py-2 rounded-xl border border-slate-100">
+                        <span className="text-slate-600">Inventario / Menú</span>
+                        <span className="font-bold text-emerald-700">Intacto</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2.5 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsResetModalOpen(false)}
+                      className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer"
+                    >
+                      Cerrar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => window.location.reload()}
+                      className="px-5 py-2.5 bg-slate-900 hover:bg-black text-white rounded-xl text-xs font-extrabold flex items-center gap-2 cursor-pointer"
+                    >
+                      <RefreshCw size={14} />
+                      <span>Recargar Sistema</span>
+                    </button>
+                  </div>
+                </div>
+              ) : isRunningSalesReset ? (
+                /* Live Progress View */
+                <div className="py-6 space-y-4 text-center">
+                  <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
+                    <Loader2 size={24} className="animate-spin" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-extrabold text-slate-900">
+                      Limpiando ventas, caja y movimientos financieros...
+                    </p>
+                    <p className="text-xs text-slate-500 mt-1">
+                      {resetProgress?.label || 'Verificando credenciales de administrador...'}
+                    </p>
+                  </div>
+                  {resetProgress && (
+                    <div className="space-y-1.5 max-w-sm mx-auto">
+                      <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-rose-600 transition-all duration-300 rounded-full"
+                          style={{ width: `${Math.round((resetProgress.step / Math.max(1, resetProgress.totalSteps)) * 100)}%` }}
+                        />
+                      </div>
+                      <span className="text-[11px] font-mono font-bold text-slate-500 block">
+                        Paso {resetProgress.step} de {resetProgress.totalSteps}
+                      </span>
+                    </div>
+                  )}
+                  <p className="text-[11px] text-amber-700 font-semibold">
+                    No cierres esta ventana hasta que finalice el proceso.
+                  </p>
+                </div>
+              ) : (
+                /* Verification Form View */
+                <form onSubmit={handleConfirmSalesReset} className="space-y-4">
+                  {/* Live Record Count Preview */}
+                  <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-4 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-slate-500">
+                        Registros detectados actualmente
+                      </span>
+                      {isLoadingCounts && <Loader2 size={13} className="animate-spin text-slate-400" />}
+                    </div>
+                    {previewCounts ? (
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+                        <div className="bg-white border border-slate-100 rounded-xl p-2">
+                          <span className="text-sm font-black font-mono text-rose-700 block">{previewCounts.transactions}</span>
+                          <span className="text-[10px] font-bold text-slate-500">Ventas</span>
+                        </div>
+                        <div className="bg-white border border-slate-100 rounded-xl p-2">
+                          <span className="text-sm font-black font-mono text-rose-700 block">
+                            {previewCounts.sessions + previewCounts.orders}
+                          </span>
+                          <span className="text-[10px] font-bold text-slate-500">Comandas</span>
+                        </div>
+                        <div className="bg-white border border-slate-100 rounded-xl p-2">
+                          <span className="text-sm font-black font-mono text-rose-700 block">{previewCounts.cashShifts}</span>
+                          <span className="text-[10px] font-bold text-slate-500">Turnos Caja</span>
+                        </div>
+                        <div className="bg-white border border-slate-100 rounded-xl p-2">
+                          <span className="text-sm font-black font-mono text-rose-700 block">
+                            {previewCounts.financeEntries + previewCounts.supplierBills + previewCounts.accountTransfers}
+                          </span>
+                          <span className="text-[10px] font-bold text-slate-500">Mov. Finanzas</span>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-slate-500">
+                        {isLoadingCounts ? 'Contando registros en Firestore...' : 'Listo para limpiar registros operativos y financieros.'}
+                      </p>
+                    )}
+                    <p className="text-[11px] text-emerald-700 font-bold flex items-center gap-1.5 pt-1">
+                      <Package size={13} className="shrink-0" />
+                      <span>Tu inventario, recetas, menú y configuración NO serán modificados.</span>
+                    </p>
+                  </div>
+
+                  {/* Confirmation Phrase */}
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                      1. Escribe <span className="font-mono text-rose-600 bg-rose-50 px-1.5 py-0.5 rounded">REINICIAR VENTAS</span> para confirmar
+                    </label>
+                    <input
+                      type="text"
+                      value={resetConfirmPhrase}
+                      onChange={(e) => {
+                        setResetConfirmPhrase(e.target.value);
+                        setResetAuthError(null);
+                      }}
+                      placeholder="REINICIAR VENTAS"
+                      autoComplete="off"
+                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold text-slate-900 outline-none focus:border-rose-500 focus:bg-white uppercase"
+                    />
+                  </div>
+
+                  {/* Admin Credentials Re-Verification */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                        2. Correo de Administrador
+                      </label>
+                      <input
+                        type="email"
+                        required
+                        value={resetAdminEmail}
+                        onChange={(e) => {
+                          setResetAdminEmail(e.target.value);
+                          setResetAuthError(null);
+                        }}
+                        placeholder="admin@..."
+                        className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 outline-none focus:border-slate-900 focus:bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                        3. PIN de Administrador
+                      </label>
+                      <input
+                        type="password"
+                        required
+                        inputMode="numeric"
+                        value={resetAdminPin}
+                        onChange={(e) => {
+                          setResetAdminPin(e.target.value);
+                          setResetAuthError(null);
+                        }}
+                        placeholder="••••"
+                        autoComplete="current-password"
+                        className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold text-slate-900 outline-none focus:border-slate-900 focus:bg-white"
+                      />
+                    </div>
+                  </div>
+
+                  {resetAuthError && (
+                    <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex items-center gap-2">
+                      <AlertTriangle size={15} className="shrink-0 text-rose-600" />
+                      <span>{resetAuthError}</span>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => setIsResetModalOpen(false)}
+                      className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={
+                        resetConfirmPhrase.trim().toUpperCase() !== 'REINICIAR VENTAS' ||
+                        !resetAdminEmail.trim() ||
+                        resetAdminPin.trim().length < 4
+                      }
+                      className="px-5 py-2.5 bg-rose-600 hover:bg-rose-700 disabled:opacity-40 text-white rounded-xl text-xs font-extrabold flex items-center gap-2 shadow-sm transition-all cursor-pointer"
+                    >
+                      <Trash2 size={14} />
+                      <span>Confirmar y Borrar Ventas/Caja</span>
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
